@@ -54,7 +54,8 @@ Prompt 资产化、Subagent 专家架构、Extensions 扩展机制）在后续�
 | 观察 | 反馈输入：工具结果回填进状态，供下一轮决策 | tool role 消息回填 messages（4.5） |
 | 记忆 | 状态持久化：跨轮次 / 跨会话保留状态 | ⚠️ AgentClaw 缺失（5.3 补全设计） |
 
-状态变量就是 4.5 讲的 messages 数组：`S_t --(LLM 决策 + 工具执行)--> S_{t+1}`。
+messages 数组就是这个模型里的状态变量（4.5）——精确的闭环刻画见 1.2：
+`S_t → C_t → A_t → O_t → S_{t+1}`。
 
 **用户感知到的"有记忆、能自主运行的智能体"，是 Harness 制造出来的。**
 "记忆感"来自上下文重放（未来加上 5.3 的持久化），"自主感"来自循环在
@@ -71,7 +72,120 @@ Harness 让文本变成对世界的操作，再让世界的变化回流为新的
 之后再看 LangChain / Claude Code / Pi，看到的都是这 87 行的工程化放大。
 各家框架之争，本质是 Harness 设计之争（对照 7.6 Pi 的"极简内核"路线）。
 
-### 1.2 两种范式：ReAct vs Plan-and-Execute
+### 1.2 Agent 是闭环动态系统：S / P / LLM / Tool / δ
+
+**本节回答的问题：1.1 说清了 Agent 有哪些零件，但这些零件凭什么能
+"连续工作、显得有记忆"？——组件视角不回答运行机制。**
+
+【写书钩子】"Agent = LLM + Tools + Loop"只告诉我们有什么零件，好比
+"汽车 = 发动机 + 轮胎 + 方向盘"——没错，但没解释汽车**为什么能跑**。
+把 Agent 从"一个会调用工具的大模型"提升为"一个闭环动态系统"，
+才进入运行机制层。
+
+**核心循环**（五符号闭环）：
+
+```
+S_t --P--> C_t --LLM--> A_t --Tool--> O_t --δ--> S_{t+1} --P--> C_{t+1} → ...
+```
+
+| 符号 | 全称 | 人话 |
+|------|------|------|
+| S_t | State | 完整状态：真实世界与 Agent 内部世界的全部记录（历史、副作用、配置） |
+| C_t | Context | 这一轮真正交给模型的内容——"Agent 这一刻看到的世界" |
+| A_t | Action | 模型的决策：下一步做什么 |
+| O_t | Observation | 环境反馈：动作执行后世界实际发生了什么 |
+| P | Projection | 状态投影函数：从巨大 S_t 中挑选"现在需要知道什么" |
+| δ | transition | 状态转移：旧状态 + 动作 + 反馈 → 新状态 |
+
+> **State ≠ Context ≠ Action ≠ Observation。** 很多 Agent 系统设计混乱，
+> 恰恰是把这四样混在了一起。
+
+**第一条：`C_t = P(S_t)`——整套模型最重要的一条。**
+
+S_t 可能巨大（以 37 轮的编码任务为例：用户需求、system prompt、37 轮对话史、
+读过的 27 个文件、改过的 8 个文件、Git diff、bash 历史、失败尝试、token
+用量……二十来项），不可能全塞给模型。Harness 用 P 投影出这一轮的 C_t：
+system prompt + 当前任务 + 压缩摘要 + 正在改的 3 个文件 + 上一轮
+tool result + 可用工具定义。
+
+- **State 是世界，Context 是 Agent 这一刻看到的世界。**
+- Context Engineering 就是设计 P：Prompt Engineering 问"这句话怎么写"，
+  Context Engineering 问"**这一刻，到底该让模型知道什么？**"
+- 工程上更完整的形式是 `C_t = P(S_t, G, B, R)`——Goal / token Budget /
+  Rules 在约束投影。5.2 的上下文预算管理，本质就是在 B 约束下设计 P；
+  AgentClaw v0.1 的 P 是**恒等投影**（messages 原样全量回放），这正是
+  溢出缺陷（5.1/5.2）的模型化解释。
+
+**第二条：`A_t = LLM(C_t)`——LLM 是瞬时决策函数。**
+
+模型只看 C_t，不保存任何东西。"Agent 在思考"的准确说法是：**Harness 反复
+调用 LLM，让它在不同状态投影下做一系列瞬时决策**——一个不断被唤醒的
+决策 CPU，每次醒来："这是现在的情况 C_t，你决定下一步干什么？"答毕即眠。
+"我是谁、刚才干了什么、失败几次、改到哪里"原则上全部由 Harness 保存，
+下一轮重新告诉它（1.1"无状态→有状态化"在机制层的展开）。
+
+**第三条：`O_t = Tool(A_t)`——想做的和实际发生的要分开。**
+
+Action 是 Agent 想做什么；Observation 是世界告诉它做完后发生了什么，
+二者不能混。模型自己不改变世界，执行永远在 Harness 侧。4.3 的
+"错误即反馈"就是把失败的 O_t 也合法地回流进循环。
+
+**第四条：`S_{t+1} = δ(S_t, A_t, O_t)`——Harness Engineering 的核心。**
+
+δ 里大量逻辑应该是**确定性程序**，不要什么都问 LLM：
+
+```
+连续失败 > 5      → 触发 Loop Breaker
+token > 80%       → 触发 Compaction
+权限不足          → 拒绝 Action
+超过最大运行时间   → Terminate
+```
+
+问 LLM"你觉得自己是不是循环太多次了？"是荒谬的——Harness 自己知道
+`if retry_count >= MAX_RETRIES: terminate()`。
+
+> **优秀的 Agent = 概率决策（LLM）+ 确定性控制（δ 的 Guard 部分）。**
+
+循环直到 `S_t ∈ F`（SUCCESS / FAILED / CANCELLED / TIMEOUT / ABORTED）——
+4.4 的两级终止条件就是 AgentClaw 最简的终止状态集 F。
+
+**感知→决策→行动→反馈的闭环**，与机器人 / 自动驾驶 / 控制系统同构：
+摄像头→环境状态→决策模型→方向盘→车辆运动→新环境，对照
+代码/测试/Git→Context→LLM→read/edit/bash→代码变化→新的测试结果。
+Agent 的本质从"聊天机器人"变成**环境中的闭环执行系统**。
+
+**用五盒子解剖 AgentClaw**（拿着模型读代码，而不是跟着代码走）：
+
+| 五盒子 | AgentClaw 对应 | 备注 |
+|--------|----------------|------|
+| S_t | messages 数组 + plan 黑板 | ⚠️ 工具对世界的真实副作用（如已写入的文件）不在 S 里——状态记录不全 |
+| P | v0.1 = 恒等投影（全量回放）；v0.2 = `_build_context()` | 恒等投影 = 5.2 溢出缺陷的根源 |
+| LLM | `client.chat.completions.create(...)` | 每次调用即一次唤醒 |
+| Tool | TOOL_FUNCTIONS + execute_tool（4.2/4.3） | |
+| δ | 工具结果回填 messages + plan 状态 pending→in_progress→done | δ 逻辑隐式散落，未集中 |
+| Guard | max_iterations（4.4） | 唯一显式的确定性控制 |
+
+**概念归位**（有了模型，长期混乱的术语各就各位）：
+
+| 概念 | 在模型中的位置 | AgentClaw 现状 |
+|------|----------------|----------------|
+| Session | S_t 的持久化载体 | ⚠️ 无（进程退出即失忆，5.3 M1） |
+| Memory | S_t 中长期可恢复的信息 | ⚠️ 无（5.3 M2） |
+| Context | C_t = P(S_t) | messages |
+| Context Engineering | 设计 P | 5.2 |
+| Tool | A_t → O_t 的通道 | tools.py |
+| Agent Loop | S→C→A→O→S′ 的递归 | run_agent |
+| Harness Engineering | 设计整个闭环：State + P + Loop + Tool + Guard + Persistence | 本书主线 |
+
+**与 5.4 的衔接**：P 的多专家形态——每个 Soul 有自己的 ContextProjector，
+同一份 Shared State 投影出不同角色看到的 C_t，即 `C_t^i = P_i(S_t)`。
+
+**待深挖 open question**：S_t 本身怎么分层？文件系统状态、Session 状态、
+任务状态、Conversation 状态、Memory 状态并不是同一种 State——拆开之后，
+Session Tree / Context / Compaction 这类设计的动机会更清楚。
+（与 5.4 的"Soul 递归深度"并列的另一 open question。）
+
+### 1.3 两种范式：ReAct vs Plan-and-Execute
 
 **本节回答的问题：同样是"LLM + Harness + Tools"，规划放在哪里决定了什么？**
 
@@ -99,7 +213,7 @@ LLM 调用**——Planner 不带工具纯推理（想清楚），Executor 带工
 先让一个便宜模型判断任务复杂度，再决定走哪条流水线。
 （这一形态已展开为完整设计，见 5.5 范式路由。）
 
-### 1.3 项目文件地图
+### 1.4 项目文件地图
 
 **本节回答的问题：这个项目有哪些零件，各自管什么？**
 
@@ -128,7 +242,7 @@ demo.py ──────────────────────→ to
 （三个入口都先过 console.setup_utf8_console）
 ```
 
-### 1.4 端到端时序（真实运行记录）
+### 1.5 端到端时序（真实运行记录）
 
 **本节回答的问题：一次"用户提问 → Agent 回答"中间到底发生了什么？**
 
@@ -775,7 +889,7 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 
 ### 5.5 范式路由：入口处判断走 ReAct 还是 Plan-and-Execute【设计】
 
-**本节回答的问题：两范式各有代价（1.2 实测：简单任务 Plan 多付一倍税，
+**本节回答的问题：两范式各有代价（1.3 实测：简单任务 Plan 多付一倍税，
 复杂任务 ReAct 绕路），能否在入口自动选对？**
 
 **问题**：v0.1 与 v0.2 是两个独立入口，用户必须自己选对。生产形态应是
@@ -865,7 +979,7 @@ input 事件钩子的第一个真实用户。
 
 4. **规划显式化**：复杂任务把"想清楚"（Planner 纯推理）和"动手做"
    （Executor 带工具）拆成独立调用（v0.2 三阶段；反例：ReAct 在多步任务里
-   走一步看一步绕路）。附代价意识：简单任务付"规划税"不划算（1.2 实测 2 倍调用）。
+   走一步看一步绕路）。附代价意识：简单任务付"规划税"不划算（1.3 实测 2 倍调用）。
 
 5. **沙箱意识**：教学项目也要有安全边界——AGENT_WORKSPACE +
    `relative_to` 前缀校验（tools.py:150-154）。附诚实的局限：symlink 逃逸无防护，
@@ -979,7 +1093,8 @@ input 事件钩子的第一个真实用户。
 
 | 章节 | 依赖的代码事实 | 版本状态 |
 |------|----------------|----------|
-| 1.4 / 4.x 运行记录 | demo.py、agent-v0.1.py、agent.py 输出 | 2026-10-08 实测 |
+| 1.5 / 4.x 运行记录 | demo.py、agent-v0.1.py、agent.py 输出 | 2026-10-08 实测 |
+| 1.2 闭环动态系统模型 | 用户提供的文章（五符号 S/P/LLM/Tool/δ、C_t=P(S_t)、概率决策+确定性控制、概念归位表） | 2026-10-08 用户提供 |
 | 2.2 工具表 | tools.py 337 行、5 工具 | 2026-10-08 |
 | 2.4 三级降级 | planner.py:52-88 | 2026-10-08 |
 | 2.6 死代码 | agent.py:22,61,77-112 | 2026-10-08 评审 diff 确认 |
@@ -987,15 +1102,18 @@ input 事件钩子的第一个真实用户。
 | 5.3 Hermes 数据 | 字符上限/延迟/架构 | 2026-10-08 检索 |
 | 7.4-7.6 路线 | 三处硬编码 prompt 常量；run_agent 的 runtime 通用性；双注册表可原子化 | 2026-10-08 会话讨论 |
 | 5.4 Subagent 专家架构 | 用户提供的 AI SRE Team 设计稿（Lead+4 专家/Soul+Runtime/证据模型/分层状态机/演进路径） | 2026-10-08 用户提供 |
-| 5.5 范式路由 | 两范式实测对比（1.2）+ Router 接口设计 | 2026-10-08 会话讨论 |
+| 5.5 范式路由 | 两范式实测对比（1.3）+ Router 接口设计 | 2026-10-08 会话讨论 |
 
 ### 8.2 中英术语表
 
 | 英文 | 中文 | 首现 |
 |------|------|------|
 | tool call | 工具调用 | 1.1 |
-| ReAct | 推理-行动循环 | 1.2 |
-| Plan-and-Execute | 规划-执行 | 1.2 |
+| ReAct | 推理-行动循环 | 1.3 |
+| Plan-and-Execute | 规划-执行 | 1.3 |
+| projection (P) | 状态投影函数 | 1.2 |
+| observation (O_t) | 环境反馈 / 观察 | 1.2 |
+| closed-loop system | 闭环动态系统 | 1.2 |
 | messages | 消息数组 | 3.1 |
 | system prompt | 系统提示词 | 2.3 |
 | compaction | 上下文压缩 | 5.2 |
@@ -1027,6 +1145,8 @@ input 事件钩子的第一个真实用户。
 - Pi Extensions 官方文档（ExtensionAPI / 事件 / 注册接口）：
   https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md
 - Pi 扩展系统两种能力形态解析（中文）：https://blog.mushroom.cv/blog/pi-agent-extension-design/
+- Agent 闭环动态系统五符号模型（S / P / LLM / Tool / δ）文章：用户提供，
+  未注明公开出处（2026-10-08）——1.2 全节的母本
 
 ### 8.4 同项目其他文档
 
