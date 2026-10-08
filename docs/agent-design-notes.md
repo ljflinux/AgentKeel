@@ -18,8 +18,8 @@
 - 每节开头的"本节回答的问题"就是未来图书小节标题的候选
 - 标注 `【写书钩子】` 的句子是提炼好的观点/金句，可直接发展为图书论述
 
-**毕业规则**：第 7 章的演进主题（多厂商适配、安全/HITL、MCP/Skills）在后续会话
-完成设计后，迁入第 5 章成为完整设计章节。
+**毕业规则**：第 7 章的演进主题（多厂商适配、安全/HITL、MCP/Skills、
+Prompt 资产化、Subagent 专家架构）在后续会话完成设计后，迁入第 5 章。
 
 ---
 
@@ -697,7 +697,41 @@ compaction 共享技术）。此后 recall 可同时检索"事实记忆"和"历�
   5. 安全：接入第三方 MCP server 的信任边界（衔接 7.2）
   6. 图书叙事："从 5 个工具到无限工具"的扩张故事线
 
-### 7.4 其他预留
+### 7.4 Prompt 资产化（从代码中独立）
+- **范围**：把硬编码在 .py 里的 prompt 字符串常量抽到独立文件（如 `prompts/*.md`），
+  配加载器与模板变量（goal / 可用工具清单），prompt 获得与代码同级的版本管理
+- **接口点**：planner.py:16-35（`PLANNER_SYSTEM`）、executor.py:17-33
+  （`EXECUTOR_SYSTEM` / `SYNTHESIZER_SYSTEM`）—— 三处常量是现成迁移对象
+- **素材连接点**：2.4"prompt 即接口"、6.6"schema 即 prompt"的直接延伸；
+  也是 7.6 的前置依赖（prompt 埋在代码里就无法派生专家变体）
+- **待 brainstorm**：
+  1. 文件格式（纯 markdown？带前置元数据 name/tools/model？）
+  2. 模板变量机制（str.format / jinja2 / 自定义占位符）
+  3. prompt 版本与代码版本的对应关系（同一 commit 里怎么追溯）
+  4. 加载失败/缺失的降级策略（对照 planner.py 三级降级的风格）
+  5. 温度等调用参数跟 prompt 走还是跟代码走（planner 0.3 / synthesize 0.5 的归属）
+  6. 图书叙事："prompt 是源代码"——论证 prompt 工程的工程化
+
+### 7.5 Subagent 专家架构
+- **范围**：runtime 复用不变，用不同的 prompt + 角色设计派生多个专家 subagent
+  （搜索专家 / 代码专家 / 写作专家…），主 agent 负责路由与编排
+- **接口点**：v0.1 的 `run_agent()` 已经是通用 runtime（messages + tools 进，
+  答案出）——专家化只需换 system prompt 与工具子集；tools.py 双注册表
+  天然支持按专家裁剪 TOOL_SCHEMA
+- **素材连接点**：v0.2 的 Planner/Executor/Synthesizer 就是史上最早的三个
+  "subagent"（角色由代码常量定义）；1.2"规划岗/执行岗分离"升级为"专家分工"；
+  外部实例：Claude Code 的 Agent tool（subagent_type = prompt + tools + model 组合）
+- **待 brainstorm**：
+  1. 专家定义的配置形态（prompt 文件 + 工具子集 + 模型选择 的三元组？）
+  2. 主 agent 怎么发现与路由专家（写死清单 vs 动态注册成工具）
+  3. 上下文隔离与结果回传（子 messages 不进主循环，只回传结论——衔接 5.2 预算）
+  4. 多专家并行派发（顺带解 executor 顺序执行的局限，见 2.5）
+  5. 专家结论冲突时的仲裁机制
+  6. 成本核算（每专家独立 token 计量）
+  7. 递归深度限制（专家还能不能再派专家）
+  8. 图书叙事："runtime 是复数，角色是变量"
+
+### 7.6 其他预留
 评测（eval）、多 Agent 协作、RAG、流式输出——各一行占位，有素材再立项。
 
 ---
@@ -714,6 +748,7 @@ compaction 共享技术）。此后 recall 可同时检索"事实记忆"和"历�
 | 2.6 死代码 | agent.py:22,61,77-112 | 2026-10-08 评审 diff 确认 |
 | 5.1 排错案例 | 401/429 报文、ZAI_BASE_URL 修复 | 2026-10-08 实测 |
 | 5.3 Hermes 数据 | 字符上限/延迟/架构 | 2026-10-08 检索 |
+| 7.4/7.5 路线 | 三处硬编码 prompt 常量；run_agent 的 runtime 通用性 | 2026-10-08 会话讨论 |
 
 ### 8.2 中英术语表
 
