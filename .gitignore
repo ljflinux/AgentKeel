@@ -1,0 +1,18 @@
+# 环境变量与密钥
+.env
+.env.local
+*API*Key*.txt
+*.key
+secrets/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+venv/
+
+# 编辑器
+.vscode/
+.idea/

@@ -1,0 +1,122 @@
+"""Plan-and-Execute Agent（v0.2 三阶段流程，v0.3 起走 provider 层）。
+
+流程：
+1. Planner 把用户目标拆成 3-7 个子任务
+2. Executor 逐个执行子任务（每个子任务内部可用工具）
+3. Synthesizer 综合所有子任务输出，得到最终回答
+
+和 v0.1 (ReAct) 的区别：
+- v0.1：每次 LLM 调用临时决定下一步，规划在脑子里
+- v0.2：先把完整计划显式生成出来，再按计划执行
+
+v0.3 变化：
+- client 与配置由 provider 层创建，各阶段签名统一为 (client, cfg, ...)
+- 子任务执行循环接入上下文窗口守卫（fit_context）
+"""
+import json
+
+# 必须在所有 print 之前调用
+from console import setup_utf8_console
+setup_utf8_console()
+
+from executor import _build_context, synthesize
+from planner import create_plan
+from provider import create_client, fit_context, load_provider_config
+from tools import TOOL_SCHEMA, execute_tool
+
+
+def hr(title: str) -> None:
+    print()
+    print("─" * 70)
+    print(f"  {title}")
+    print("─" * 70)
+
+
+def run_agent(user_input: str, client, cfg) -> str:
+    """Plan-and-Execute 主流程。"""
+    hr(f"用户目标: {user_input}")
+
+    # ─── 阶段 1：规划 ───
+    hr("阶段 1: Planner — 把目标拆成子任务")
+    plan = create_plan(client, cfg, user_input)
+    for t in plan:
+        t["status"] = "pending"
+        t["output"] = ""
+    print(f"  生成 {len(plan)} 个子任务：")
+    for t in plan:
+        print(f"    {t['id']}. {t['task']}")
+
+    # ─── 阶段 2：执行 ───
+    hr("阶段 2: Executor — 按顺序执行每个子任务")
+    for subtask in plan:
+        print(f"\n>>> 步骤 {subtask['id']}/{len(plan)}: {subtask['task']}")
+        subtask["status"] = "in_progress"
+        # 复用 executor 的上下文构建，但打印更详细
+        subtask["output"] = _execute_subtask_verbose(
+            client, cfg, user_input, plan, subtask["id"]
+        )
+        subtask["status"] = "done"
+        output_preview = subtask["output"][:150].replace("\n", " ")
+        print(f"    输出: {output_preview}{'...' if len(subtask['output']) > 150 else ''}")
+
+    # ─── 阶段 3：综合 ───
+    hr("阶段 3: Synthesizer — 综合所有子任务结果")
+    return synthesize(client, cfg, user_input, plan)
+
+
+def _execute_subtask_verbose(client, cfg, goal, plan, current_id, max_iter=5):
+    """执行单个子任务，带详细打印。"""
+    context = _build_context(goal, plan, current_id)
+    messages = [
+        {"role": "system", "content": "你是任务执行器。完成当前子任务，可用工具辅助。"},
+        {"role": "user", "content": context},
+    ]
+
+    for it in range(1, max_iter + 1):
+        messages = fit_context(cfg, messages)   # 超窗守卫
+        response = client.chat.completions.create(
+            model=cfg.model,
+            messages=messages,
+            tools=TOOL_SCHEMA,
+        )
+        message = response.choices[0].message
+        messages.append(message)
+
+        if not message.tool_calls:
+            return message.content or ""
+
+        for tc in message.tool_calls:
+            args = json.loads(tc.function.arguments or "{}")
+            print(f"      [iter {it}] tool: {tc.function.name}({args})")
+            result = execute_tool(tc.function.name, args)
+            print(f"        -> {result[:100]}{'...' if len(result) > 100 else ''}")
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tc.id,
+                "content": result,
+            })
+
+    return f"[步骤 {current_id}] 未完成"
+
+
+def main():
+    cfg = load_provider_config()
+    client = create_client(cfg)
+
+    print(f"\n[Agent v0.3 — Plan-and-Execute] provider={cfg.provider} "
+          f"| model={cfg.model} | context_window={cfg.context_window}")
+    print("[Agent] 输入目标开始，输入 q 退出。\n")
+
+    while True:
+        user_input = input("你: ").strip()
+        if user_input.lower() in {"q", "quit", "exit"}:
+            break
+        if not user_input:
+            continue
+
+        answer = run_agent(user_input, client, cfg)
+        print(f"\n>>> 最终回答:\n{answer}\n")
+
+
+if __name__ == "__main__":
+    main()
