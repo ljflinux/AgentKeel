@@ -836,7 +836,7 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 - **接口点**：planner.py:16-35（`PLANNER_SYSTEM`）、executor.py:17-33
   （`EXECUTOR_SYSTEM` / `SYNTHESIZER_SYSTEM`）—— 三处常量是现成迁移对象
 - **素材连接点**：2.4"prompt 即接口"、6.6"schema 即 prompt"的直接延伸；
-  也是 7.6 的前置依赖（prompt 埋在代码里就无法派生专家变体）
+  也是 7.5 的前置依赖（prompt 埋在代码里就无法派生专家变体）
 - **待 brainstorm**：
   1. 文件格式（纯 markdown？带前置元数据 name/tools/model？）
   2. 模板变量机制（str.format / jinja2 / 自定义占位符）
@@ -849,7 +849,27 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 （2026-10-08 依据用户提供的 AI SRE Team 设计稿完成设计并迁入第 5 章。
 遗留 open question：递归深度限制——Soul 能否再派生 Soul。）
 
-### 7.6 其他预留
+### 7.6 Extensions 能力扩展机制
+- **范围**：仿 Pi Agent（badlogic/pi-mono）的扩展系统设计 ExtensionAPI——
+  事件钩子（监听并介入）+ 能力注册（register_tool / register_command），
+  让"加工具 / 改行为"从改源码降为装扩展
+- **接口点**：run_agent 循环埋钩子点；execute_tool 唯一收口 = tool_call 事件
+  天然拦截位；双注册表 = register_tool 的种子——`register_tool(schema, func)`
+  一次注册两表，顺手消灭 3.3 的手动同步契约
+- **素材连接点**：Pi 的两种扩展形态（事件介入 / 注册新能力）；"Skill vs
+  Extension"分工表（Extension 在宿主进程跑代码故能保护秘密，Skill 由 LLM 经
+  bash 跑故看得到一切）；7.2 确认门、5.2 预算钩子（before_llm_request 即
+  L2/L3 实现位）、7.3 MCP、5.4 Subagent 在 Pi 里全部是扩展实现的
+  （"内核不做决定，把决定权留给扩展"）
+- **待 brainstorm**：
+  1. 事件语义分级：notify / transform / block 的返回值约定怎么设计
+  2. 多扩展同事件的处理顺序与 tool_result 改写链的组合规则
+  3. 发现机制：目录扫描 + importlib 还是显式清单（对照 Pi 信任目录 + trust 门槛）
+  4. Python 侧沙箱的诚实取舍：Pi 不沙箱化靠信任，AgentClaw 学不学
+  5. 事件最小集选哪些（before_llm_request 直接服务 5.2 预算管理）
+  6. 图书叙事："极简内核 + 一切皆扩展"对照"大而全内置"的哲学之争
+
+### 7.7 其他预留
 评测（eval）、多 Agent 协作、RAG、流式输出——各一行占位，有素材再立项。
 
 ---
@@ -866,7 +886,7 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 | 2.6 死代码 | agent.py:22,61,77-112 | 2026-10-08 评审 diff 确认 |
 | 5.1 排错案例 | 401/429 报文、ZAI_BASE_URL 修复 | 2026-10-08 实测 |
 | 5.3 Hermes 数据 | 字符上限/延迟/架构 | 2026-10-08 检索 |
-| 7.4/7.5 路线 | 三处硬编码 prompt 常量；run_agent 的 runtime 通用性 | 2026-10-08 会话讨论 |
+| 7.4-7.6 路线 | 三处硬编码 prompt 常量；run_agent 的 runtime 通用性；双注册表可原子化 | 2026-10-08 会话讨论 |
 | 5.4 Subagent 专家架构 | 用户提供的 AI SRE Team 设计稿（Lead+4 专家/Soul+Runtime/证据模型/分层状态机/演进路径） | 2026-10-08 用户提供 |
 
 ### 8.2 中英术语表
@@ -886,6 +906,7 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 | FTS5 (Full-Text Search 5) | 全文检索第 5 版 | 5.3 |
 | frozen snapshot | 冻结快照 | 5.3 |
 | blackboard | 黑板模式 | 3.2 |
+| extension (Extension API) | 扩展（扩展接口） | 7.6 |
 
 ### 8.3 参考来源（检索于 2026-10-08）
 
@@ -900,6 +921,10 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 - 智谱 GLM 编程套餐端点说明（项目内 GLM-API-Key.txt，2026-06-15 存档）：
   通用端点 https://open.bigmodel.cn/api/paas/v4 ；
   Coding 端点 https://open.bigmodel.cn/api/coding/paas/v4
+- Pi（pi.dev）官网与 "What we didn't build" 清单：https://pi.dev/
+- Pi Extensions 官方文档（ExtensionAPI / 事件 / 注册接口）：
+  https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md
+- Pi 扩展系统两种能力形态解析（中文）：https://blog.mushroom.cv/blog/pi-agent-extension-design/
 
 ### 8.4 同项目其他文档
 
