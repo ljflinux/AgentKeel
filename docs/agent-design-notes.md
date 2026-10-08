@@ -19,36 +19,61 @@
 - 标注 `【写书钩子】` 的句子是提炼好的观点/金句，可直接发展为图书论述
 
 **毕业规则**：第 7 章的演进主题（多厂商适配、安全/HITL、MCP/Skills、
-Prompt 资产化、Subagent 专家架构）在后续会话完成设计后，迁入第 5 章。
+Prompt 资产化、Subagent 专家架构、Extensions 扩展机制）在后续会话完成设计后，迁入第 5 章。
 
 ---
 
 ## 1. 全景与心智模型
 
-### 1.1 Agent 的最小构成
+### 1.1 Agent = LLM + Harness + Tools
 
 **本节回答的问题：去掉所有框架包装，Agent 的不可再减的构成是什么？**
 
-三件套：**LLM + 循环 + 工具**。
+一个公式：**Agent = LLM + Harness + Tools**。
 
-```
-LLM     —— 负责决策：下一步做什么（输出结构化的 tool_calls JSON）
-循环    —— 负责延续：把工具结果喂回 LLM，直到它不再要求调工具
-工具    —— 负责行动：真正touching世界（HTTP 请求、文件 IO、时钟）
-```
+| 构件 | 角色比喻 | 职责 |
+|------|----------|------|
+| LLM | 大脑 | 决策：下一步做什么（输出结构化 tool_calls JSON） |
+| Harness | 骨架 / 驱动器 | 有状态化：用循环、提示词工程、记忆、工具调用、观察把模型变成状态机 |
+| Tools | 手脚 | 行动：真正触达世界（HTTP 请求、文件 IO、时钟） |
 
-AgentClaw 的 v0.1（`agent-v0.1.py`）用 87 行实现了这三件套，且能真实工作。
-这证明：**Agent 的本质不是某个重型框架，而是一个模式**。
+**先立一个关键事实：LLM 是无状态（stateless）服务。**
 
-【写书钩子】Agent 不是"更聪明的模型"，而是"模型 + 外循环"——智能在模型里，
-**行动力在循环里**。模型只能输出文本，循环让文本变成对世界的操作。
+每次 API 调用都是孤立的：服务器不记得上一轮说过什么，调用结束即遗忘。
+所谓"对话"，是客户端每轮把全部历史重新发一遍的重放（replay）——模型
+表现出的"记得"，只是它看到了上下文里的历史文本。
+
+**Harness 的全部使命，就是把无状态的 LLM 有状态化**——把一个纯函数包装成
+一台会持续推进的状态机。五个机制各司其职：
+
+| Harness 机制 | 状态机角色 | AgentClaw 对应 |
+|--------------|------------|----------------|
+| 循环 | 转移驱动力：一遍遍调用 LLM，让状态向前推进 | run_agent 的 while 循环（2.3） |
+| 提示词工程 | 初态设定：system prompt 决定状态机的起始行为模式 | PLANNER_SYSTEM 等常量（2.4 / 7.4） |
+| 工具调用 | 行动输出：文本意图 → 现实操作 | TOOL_SCHEMA / execute_tool（4.1-4.3） |
+| 观察 | 反馈输入：工具结果回填进状态，供下一轮决策 | tool role 消息回填 messages（4.5） |
+| 记忆 | 状态持久化：跨轮次 / 跨会话保留状态 | ⚠️ AgentClaw 缺失（5.3 补全设计） |
+
+状态变量就是 4.5 讲的 messages 数组：`S_t --(LLM 决策 + 工具执行)--> S_{t+1}`。
+
+**用户感知到的"有记忆、能自主运行的智能体"，是 Harness 制造出来的。**
+"记忆感"来自上下文重放（未来加上 5.3 的持久化），"自主感"来自循环在
+无人干预下持续推进。模型没有变聪明——是骨架让智能变得可用。
+
+AgentClaw 的 v0.1（`agent-v0.1.py`）用 87 行实现了这套 Harness 的最小形态，
+且能真实工作。这证明：**Agent 的本质不是某个重型框架，而是一个模式**。
+
+【写书钩子】Agent 不是"更聪明的模型"，而是"模型 + 骨架 + 手脚"——
+智能在模型里，**状态在 Harness 里，行动力在 Tools 里**。模型只能输出文本，
+Harness 让文本变成对世界的操作，再让世界的变化回流为新的状态。
 
 【写书钩子】理解 Agent 的正确方式不是读框架源码，而是先手写 87 行裸循环——
-之后再看 LangChain/Claude Code，看到的都是这 87 行的工程化放大。
+之后再看 LangChain / Claude Code / Pi，看到的都是这 87 行的工程化放大。
+各家框架之争，本质是 Harness 设计之争（对照 7.6 Pi 的"极简内核"路线）。
 
 ### 1.2 两种范式：ReAct vs Plan-and-Execute
 
-**本节回答的问题：同样是"LLM + 循环 + 工具"，规划放在哪里决定了什么？**
+**本节回答的问题：同样是"LLM + Harness + Tools"，规划放在哪里决定了什么？**
 
 | 维度 | v0.1 ReAct（agent-v0.1.py） | v0.2 Plan-and-Execute（agent.py） |
 |------|------------------------------|-----------------------------------|
@@ -72,6 +97,7 @@ LLM 调用**——Planner 不带工具纯推理（想清楚），Executor 带工
 【写书钩子】范式没有优劣，只有匹配：简单查询用 ReAct，多步复杂目标才值得
 付 Plan-and-Execute 的"规划税"。生产系统的常见形态是**自适应路由**——
 先让一个便宜模型判断任务复杂度，再决定走哪条流水线。
+（这一形态已展开为完整设计，见 5.5 范式路由。）
 
 ### 1.3 项目文件地图
 
@@ -747,6 +773,79 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 + Multiple Souls`——Multi-Agent 的准确说法不是"多个 Agent"，
 而是"一套环境，多种认知角色"。
 
+### 5.5 范式路由：入口处判断走 ReAct 还是 Plan-and-Execute【设计】
+
+**本节回答的问题：两范式各有代价（1.2 实测：简单任务 Plan 多付一倍税，
+复杂任务 ReAct 绕路），能否在入口自动选对？**
+
+**问题**：v0.1 与 v0.2 是两个独立入口，用户必须自己选对。生产形态应是
+单一入口 + 路由器（router）：先判断任务形态，再派发给对应范式执行。
+
+**统一入口流程**：
+
+```
+用户输入 → Router 判断 → mode = "react" → run_agent 循环（v0.1 内核）
+                       → mode = "plan"  → create_plan + run_plan（v0.2 内核）
+        → 统一格式返回最终回答
+```
+
+**判断信号**（哪些任务特征指向哪种范式）：
+
+| 信号 | → ReAct | → Plan |
+|------|---------|--------|
+| 目标结构 | 一问一答 / 单点查询（"现在几点"） | 多步骤且步骤间有依赖（调研→分析→成文） |
+| 工具需求 | 0-1 次工具调用即可达成 | 需要多种工具多次组合 |
+| 交付物 | 答案本身 | 中间产物 + 最终成品（清单 / 报告 / 方案） |
+| 失败代价 | 答错重来成本低 | 中途偏离浪费大量已付调用 |
+
+**两级实现**（先便宜后聪明）：
+
+M0 启发式路由（零成本，规则先行）：
+
+```python
+def route_heuristic(user_input: str) -> Decision:
+    # 输入长 / 含序列连接词（"然后""再""最后"）/ 含交付物名词
+    # （报告、清单、方案）→ plan；否则 react
+```
+
+M1 LLM 判别路由（一次轻量调用，temperature=0）：
+
+```python
+@dataclass
+class Decision:
+    mode: str      # "react" | "plan"
+    reason: str    # 判断依据（进日志，是路由准确率评测的标注素材）
+
+def route(client, model, user_input: str) -> Decision:
+    # ROUTER_SYSTEM 要求只输出 {"mode": "...", "reason": "..."} 严格 JSON；
+    # 解析失败按 planner.py _parse_plan 的三级降级风格处理：
+    # 剥代码围栏 → 正则提取 mode 字段 → 兜底 Decision(mode="react")
+
+# 入口派发：
+decision = route(client, model, user_input)
+if decision.mode == "plan":
+    plan = create_plan(client, model, user_input)
+    answer = run_plan(client, model, plan)
+else:
+    answer = run_agent(client, model, user_input)   # v0.1 内核
+```
+
+**设计要点**：
+- 兜底默认 ReAct：日常输入以短任务为主，先验命中率最高；且其判错代价
+  （多绕几步）相对可控，Plan 判错则是每题都交固定规划税
+- reason 字段不是装饰：持久化到日志，是后续做路由准确率评测的标注基础
+- 路由粒度先按消息级（每条输入判一次）；会话级锁定模式待实测再定
+
+**深层连接**：Router 是 5.4 Subagent 编排的最简形——只做"派给谁"一个决策，
+Soul 退化为两个（ReAct 灵魂 / Plan 灵魂），共享同一 runtime。范式选择
+本身就是一种编排决策。route() 挂在输入入口，也正好是 7.6 Extensions
+input 事件钩子的第一个真实用户。
+
+**待解决问题**：
+1. 混合任务（先查资料再写文件）：单次路由不够，plan 执行中能否降级 / 重路由
+2. 执行中重路由的触发条件（如 Executor 连续失败 N 次 → 回 Router 重判）
+3. 路由准确率评测（标注集从 reason 日志来，衔接 7.7 eval 占位）
+
 ---
 
 ## 6. 设计原则提炼（写书的观点矿）
@@ -888,6 +987,7 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 | 5.3 Hermes 数据 | 字符上限/延迟/架构 | 2026-10-08 检索 |
 | 7.4-7.6 路线 | 三处硬编码 prompt 常量；run_agent 的 runtime 通用性；双注册表可原子化 | 2026-10-08 会话讨论 |
 | 5.4 Subagent 专家架构 | 用户提供的 AI SRE Team 设计稿（Lead+4 专家/Soul+Runtime/证据模型/分层状态机/演进路径） | 2026-10-08 用户提供 |
+| 5.5 范式路由 | 两范式实测对比（1.2）+ Router 接口设计 | 2026-10-08 会话讨论 |
 
 ### 8.2 中英术语表
 
@@ -907,6 +1007,8 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 | frozen snapshot | 冻结快照 | 5.3 |
 | blackboard | 黑板模式 | 3.2 |
 | extension (Extension API) | 扩展（扩展接口） | 7.6 |
+| harness | 智能体骨架（使 LLM 有状态化的运行时框架） | 1.1 |
+| router | 范式路由器 | 5.5 |
 
 ### 8.3 参考来源（检索于 2026-10-08）
 
