@@ -25,6 +25,8 @@ from openai import OpenAI
 # 仅登记核实过官方文档的模型（docs.bigmodel.cn「模型概览」，2026-10-08 核对）。
 # 未登记的模型走保守兜底值——窗口宁小勿大，或直接在 .env 显式配置 LLM_CONTEXT_WINDOW。
 MODEL_REGISTRY: dict[str, int] = {
+    "glm-5.3": 200_000,
+    "glm-5.3-flash": 200_000,   # coding 端点的实际服务模型（非 5.3 请求均路由至此）
     "glm-5.1": 200_000,
     "glm-5": 200_000,
     "glm-5-turbo": 200_000,
