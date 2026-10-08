@@ -1,0 +1,753 @@
+# AgentClaw 设计笔记 —— Agent 设计开发素材库
+
+> **代码版本**：2026-10-08（本文所有代码摘录、行数、行为描述均对应此版本的仓库状态）
+> **素材采集**：2026-10-08 技术会话（含真实运行记录与外部案例检索）
+> **定位**：图书素材库 —— 不是教程，不是成稿。每节自成一体，写书时按主题检索取材。
+
+---
+
+## 0. 使用说明
+
+**这是什么**：AgentClaw 项目（一个约 500 行的智谱 GLM 学习型 Agent）的完整设计解析，
+覆盖架构原理、代码逻辑、数据结构、模块划分、已知缺陷与演进设计。
+
+**这不是什么**：不是从零教程（默认读者会 Python），不是 API 文档，不是书的章节草稿。
+
+**怎么用**：
+- 写书时按章检索：要讲"工具调用机制"直接翻第 4 章；要讲"记忆系统设计"翻 5.3
+- 每节开头的"本节回答的问题"就是未来图书小节标题的候选
+- 标注 `【写书钩子】` 的句子是提炼好的观点/金句，可直接发展为图书论述
+
+**毕业规则**：第 7 章的演进主题（多厂商适配、安全/HITL、MCP/Skills）在后续会话
+完成设计后，迁入第 5 章成为完整设计章节。
+
+---
+
+## 1. 全景与心智模型
+
+### 1.1 Agent 的最小构成
+
+**本节回答的问题：去掉所有框架包装，Agent 的不可再减的构成是什么？**
+
+三件套：**LLM + 循环 + 工具**。
+
+```
+LLM     —— 负责决策：下一步做什么（输出结构化的 tool_calls JSON）
+循环    —— 负责延续：把工具结果喂回 LLM，直到它不再要求调工具
+工具    —— 负责行动：真正touching世界（HTTP 请求、文件 IO、时钟）
+```
+
+AgentClaw 的 v0.1（`agent-v0.1.py`）用 87 行实现了这三件套，且能真实工作。
+这证明：**Agent 的本质不是某个重型框架，而是一个模式**。
+
+【写书钩子】Agent 不是"更聪明的模型"，而是"模型 + 外循环"——智能在模型里，
+**行动力在循环里**。模型只能输出文本，循环让文本变成对世界的操作。
+
+【写书钩子】理解 Agent 的正确方式不是读框架源码，而是先手写 87 行裸循环——
+之后再看 LangChain/Claude Code，看到的都是这 87 行的工程化放大。
+
+### 1.2 两种范式：ReAct vs Plan-and-Execute
+
+**本节回答的问题：同样是"LLM + 循环 + 工具"，规划放在哪里决定了什么？**
+
+| 维度 | v0.1 ReAct（agent-v0.1.py） | v0.2 Plan-and-Execute（agent.py） |
+|------|------------------------------|-----------------------------------|
+| 规划位置 | 隐式，在 LLM"脑子里"，每轮临时决定 | 显式，先由 Planner 生成子任务清单 |
+| 执行方式 | 单循环，走一步看一步 | Planner → Executor → Synthesizer 三阶段 |
+| 上下文结构 | 一个 messages 滚雪球 | 每个子任务独立 messages，互不污染 |
+| 复杂任务表现 | 容易绕路、中途偏离目标 | 按清单执行，全局目标始终在 context 里 |
+| 简单任务开销 | 1-2 次 LLM 调用，最省 | 至少 3 次（规划+执行+综合），有固定税 |
+| 类比 | 无 GPS 的司机，凭路感边走边找 | 先看地图定路线，再逐段开 |
+
+【写书钩子】Plan-and-Execute 的本质是**把"想清楚"和"动手做"拆成两次独立的
+LLM 调用**——Planner 不带工具纯推理（想清楚），Executor 带工具少推理（动手做）。
+角色分离带来的专注度提升，和人类组织里的"规划岗/执行岗"分离是同构的。
+
+**实测对比**（2026-10-08 采集，同一问题"现在几点了"）：
+
+- v0.1：2 次 LLM 调用（iter 1 调工具 → iter 2 出答案）
+- v0.2：4 次 LLM 调用（Planner 生成 1 个子任务 → Executor iter 1 调工具 →
+  Executor 输出子任务结果 → Synthesizer 综合）——简单问题上多付一倍税
+
+【写书钩子】范式没有优劣，只有匹配：简单查询用 ReAct，多步复杂目标才值得
+付 Plan-and-Execute 的"规划税"。生产系统的常见形态是**自适应路由**——
+先让一个便宜模型判断任务复杂度，再决定走哪条流水线。
+
+### 1.3 项目文件地图
+
+**本节回答的问题：这个项目有哪些零件，各自管什么？**
+
+| 文件 | 职责 | 行数级 |
+|------|------|--------|
+| `console.py` | Windows 终端 UTF-8 编码修复（环境工程） | 60 |
+| `tools.py` | 工具层：5 个工具本体 + TOOL_SCHEMA + TOOL_FUNCTIONS + execute_tool 分发 | 337 |
+| `agent-v0.1.py` | ReAct 最小循环（load_config / run_agent / main） | 87 |
+| `planner.py` | 目标 → 子任务 JSON 清单（纯推理，不带工具） | 88 |
+| `executor.py` | 子任务执行 + 结果综合（execute_subtask / synthesize） | 121 |
+| `agent.py` | v0.2 Plan-and-Execute 入口（三阶段流程 + 详细打印） | 134 |
+| `demo.py` | 逐轮打印 messages 演化的可视化教学入口 | 122 |
+| `agent-v0.2.py` | ⚠️ `agent.py` 的逐字节副本（历史遗留，diff 确认 IDENTICAL） | 134 |
+
+**已知局限**：`agent-v0.2.py` 副本没有任何独立价值，只会让读者困惑"该跑哪个"。
+保留它是为了记录演进痕迹——图书写作时应把它作为"文件卫生"的反例素材。
+
+依赖方向（无环）：
+
+```
+agent.py ──→ planner.py ──┐
+   │                      ├──→ tools.py ──→ .env（配置）
+   └──→ executor.py ──────┘
+agent-v0.1.py ────────────────→ tools.py
+demo.py ──────────────────────→ tools.py
+（三个入口都先过 console.setup_utf8_console）
+```
+
+### 1.4 端到端时序（真实运行记录）
+
+**本节回答的问题：一次"用户提问 → Agent 回答"中间到底发生了什么？**
+
+**实证 1：demo.py 运行记录**（2026-10-08 10:09 采集，问题"现在几点了"）：
+
+```
+messages 长度 = 1
+  [0] role=user, content='现在几点了？请用工具查一下'
+
+循环第 1 轮：调用 LLM
+  LLM 返回 finish_reason=tool_calls          ← LLM 决定调工具
+    -> 想调用工具: get_current_time {}
+  messages 长度 = 2                          ← assistant(tool_calls) 入列
+  执行工具 get_current_time{} -> '2026-10-08 10:09:31'
+  messages 长度 = 3                          ← tool 结果入列
+
+循环第 2 轮：调用 LLM
+  LLM 返回 finish_reason=stop                ← 不再调工具，循环终止
+    -> 直接给出回答: '现在是 **2026年10月8日 上午 10:09:31**。'
+  messages 长度 = 4
+```
+
+**实证 2：v0.2 同问题运行记录**（2026-10-08 10:11 采集）：
+
+```
+阶段 1: Planner —— 生成 1 个子任务：
+  1. 调用 get_current_time 工具获取当前时间，并将结果报告给用户
+阶段 2: Executor —— [iter 1] tool: get_current_time({})
+  输出: 当前时间是：**2026年10月8日 10:11:03**（星期四）。
+阶段 3: Synthesizer ——
+  最终回答: 现在是 **2026年10月8日 10:11:03**，星期四。
+```
+
+messages 长度轨迹 `1 → 2 → 3 → 4` 是理解 Agent 的钥匙：**每轮至多 +2
+（assistant + tool），长度就是"Agent 想过几步"的直接度量**。
+
+---
+
+## 2. 模块解析
+
+> 统一模板：职责 → 接口 → 实现要点 → 设计动机 → 已知局限
+
+### 2.1 console.py —— 环境工程
+
+**职责**：让中文在 Windows CMD/PowerShell 的 GBK 默认编码下不乱码。
+
+**接口**：`setup_utf8_console()`（进程级一次性设置）、`safe_print()`（永不因编码崩溃的 print）。
+
+**实现要点**（`console.py:19-45`）三层策略：
+1. `os.environ.setdefault("PYTHONIOENCODING"/"PYTHONUTF8", ...)` —— 影响子进程
+2. Windows 下 `ctypes.windll.kernel32.SetConsoleOutputCP(65001)` —— 切控制台代码页
+3. `stream.reconfigure(encoding="utf-8", errors="replace")` —— 重配 stdout/stderr，失败静默降级
+
+**设计动机**：LLM 的回答绝大部分是中文，编码问题是这个项目遇到的第一坑。
+三个入口都在**任何 print 之前**调用它——顺序错了就白设。
+
+**已知局限**：`safe_print` 实际上没有被任何入口使用（备用工具）。
+2026-10-08 管道测试中还发现：Git Bash 管道喂中文给 `input()` 时，
+`stdin` 侧读到代理字符（`\udc86`）导致 httpx 编码崩溃——`setup_utf8_console`
+只管输出侧，输入侧要靠运行时 `PYTHONUTF8=1`。**环境问题不会因为用了 LLM 就消失。**
+
+### 2.2 tools.py —— 工具层（全项目最核心的模块）
+
+**职责**：定义 Agent 能做什么（5 个工具），并提供"LLM 点单 → Python 执行"的分发机制。
+
+**接口**：
+- `TOOL_SCHEMA: list[dict]` —— 5 个工具的 JSON Schema 描述（给 LLM 看）
+- `TOOL_FUNCTIONS: dict[str, callable]` —— 名字 → 函数对象映射（给执行器用）
+- `execute_tool(name: str, arguments: dict) -> str` —— 唯一分发入口
+- `WORKSPACE_ROOT` —— 从 `AGENT_WORKSPACE` 环境变量读取的文件访问沙箱根
+
+**5 个工具一览**：
+
+| 工具 | 功能 | 外部依赖 | 防御性设计 |
+|------|------|----------|------------|
+| `get_current_time` | 当前时间字符串 | 无 | 无参数 |
+| `tavily_search(query, max_results=5)` | 联网搜索 | Tavily API | max_results 钳到 ≤10；摘要截 300 字 |
+| `qweather_now(location)` | 城市实时天气（两步：GeoAPI 城市名→LocationID，再查天气） | 和风天气 API | 城市找不到/接口错误码都转字符串 |
+| `list_dir(path=".")` | 列目录（不递归） | 无 | 沙箱校验 `relative_to(WORKSPACE_ROOT)` |
+| `read_file(path, max_lines=100, start_line=0)` | 读文本文件 | 无 | max_lines 钳到 ≤500；拒绝二进制（探 8KB 找 `\x00`）；沙箱校验 |
+
+**实现要点**：
+- 工具返回值**一律是字符串**——因为它们最终要塞进 messages 的 `content` 字段
+- 每个工具内部把异常捕获后转成 `"失败：原因"` 字符串，不向上抛
+- 沙箱用 `Path.relative_to()` 做前缀校验（`tools.py:150-154`），逃出工作区直接拒绝
+
+**设计动机**：新增工具 = 写函数 + 加 schema + 注册字典，三步完成，agent 循环零改动
+（见 4.2 双注册表分发）。
+
+**已知局限**：
+- `read_file` 整文件 `readlines()` 读进内存后才切片——超大文件会先撑爆内存再谈 500 行上限
+- 沙箱校验对符号链接（symlink 逃逸）无防护
+- `tavily_search` 把 api_key 放在请求体里（Tavily 旧式做法），新式应为 header
+
+### 2.3 agent-v0.1.py —— ReAct 最小循环
+
+**职责**：用最少代码实现"接收目标 → LLM 决策 → 工具执行 → 循环 → 回答"。
+
+**接口**：`run_agent(user_input, client, model, max_iterations) -> str`；`main()` 是 REPL。
+
+**实现要点**（逐段）：
+- `load_config()`（23-33 行）：读 .env 的 key/model/max_iter，key 缺失直接 raise——
+  **配置错误要在启动时爆，不要跑到一半爆**
+- `run_agent()`（36-65 行）：核心 30 行，见 4.1-4.5 的机制解析
+- `main()`（68-83 行）：REPL，`q/quit/exit` 退出；**每个问题新建 messages——无跨问题记忆**（缺陷，见 5.3）
+
+**设计动机**：教学价值优先——30 行核心循环里能看到 Agent 的全部本质机制。
+没有任何抽象层，每个概念（messages、tool_calls、tool 角色）都以最裸的形态出现。
+
+**已知局限**：无 system prompt（人格/规则全缺）；API 异常无捕获（429/超限直接崩穿
+REPL）；工具结果无长度预算。三条都在第 5 章展开。
+
+### 2.4 planner.py —— 纯推理规划
+
+**职责**：把用户目标拆成可执行子任务清单（JSON 数组）。
+
+**接口**：`create_plan(client, model, goal) -> list[dict]`。
+
+**实现要点**：
+- `PLANNER_SYSTEM`（planner.py:16-35）：不带 tools 的纯推理 prompt——**规划时
+  把可用工具清单写进 system，让 Planner"知道自己有什么牌"**；要求"简单问题只出
+  1 个子任务"避免过度拆解；要求"只输出 JSON 数组"便于解析
+- `create_plan()`：`temperature=0.3`（低温求稳定结构化输出）
+- `_parse_plan()`（52-88 行）——**三级降级解析**，这是全项目最值得图书展开的防御性代码：
+  1. 剥 markdown 代码栅栏（LLM 爱用 ` ```json ` 包裹，尽管你要求它别包）
+  2. `find("[")` / `rfind("]")` 截取——容忍 JSON 前后有寒暄文字
+  3. `json.JSONDecodeError` → 退化为单任务计划 `[{"id":1, "task": 目标原文}]`
+     ——**解析失败不报错，降级成"至少能跑"的形态**
+- 规范化：str 项和缺 id 项都能修；硬上限 10 个子任务防失控
+
+【写书钩子】对 LLM 的输出做解析，要像对待用户输入一样不信任——
+**"结构化输出"是愿望，"降级解析"才是工程**。
+
+**已知局限**： Planner 与 Executor 之间没有"计划评审"环节——坏计划会被照单全收；
+子任务间依赖关系只在 prompt 里用自然语言暗示（"后面的任务可能用到前面任务的结果"），
+没有结构化的 DAG。
+
+### 2.5 executor.py —— 计划执行与综合
+
+**职责**：按 plan 顺序执行每个子任务（子任务内部是一个小 ReAct 循环），最后综合。
+
+**接口**：`execute_subtask(client, model, goal, plan, current_id) -> str`、
+`synthesize(client, model, goal, plan) -> str`、`run_plan(...)`（编排两者）。
+
+**实现要点**：
+- `_build_context()`（36-52 行）：每个子任务的 context = 总目标 + 当前子任务 +
+  已完成步骤的输出（每个截 300 字）+ 待办步骤 id 列表。**"你只需关心当前步骤"——
+  用上下文工程实现注意力聚焦**
+- `execute_subtask()`：`max_internal_iter=5`（子任务级防死循环，和全局
+  max_iterations 是两级保险）；带 `EXECUTOR_SYSTEM`（"严格围绕当前子任务，不要跑题"）
+- `synthesize()`：`temperature=0.5`；system 要求"直接回答，不要复述步骤，保留关键数据"
+
+**设计动机**：子任务间通过 plan 清单里的 `output` 字段传递信息——**plan 清单就是
+v0.2 的"黑板"（blackboard 架构）**，各子任务不直接对话，全靠读写黑板。
+
+**已知局限**：顺序执行无并行（独立子任务本可并发）；`_build_context` 只截已完成
+输出前 300 字——如果前序步骤的关键数据恰好在 300 字之后，后续步骤会拿到残缺信息。
+
+### 2.6 agent.py（v0.2 入口）与 demo.py（可视化教学）
+
+**职责**：agent.py 把三阶段串成用户可交互的流程；demo.py 把 ReAct 循环的每一步
+内部状态打印出来。
+
+**实现要点**：
+- agent.py 的 `run_agent()` 三阶段都带 `hr()` 分隔线详细打印——它本身是个
+  "自带 trace 的执行器"
+- demo.py 的 `show_messages()`（demo.py:30-48）同时兼容 dict（tool 消息）和
+  SDK 对象（assistant 消息）——**打印函数比业务代码更能暴露"消息有两种形态"
+  这个坑**
+
+**已知局限（agent.py 的死代码，评审实测确认）**：
+- `_execute_subtask_verbose()`（agent.py:77-112）与 `executor.execute_subtask()`
+  功能重复——同一逻辑两份实现
+- 顶部 `from executor import run_plan`（agent.py:22）与循环内的
+  `from executor import execute_subtask`（agent.py:61）导入后未使用
+- 教学价值：**"先写死代码后忘记删"是真实项目的常态**，图书可借此讲代码卫生
+
+---
+
+## 3. 数据结构
+
+### 3.1 messages 数组 —— Agent 的全部状态
+
+**本节回答的问题：Agent 运行时的状态存在哪里，长什么样？**
+
+答案：只存在 `messages: list` 里。四种 role：
+
+| role | 谁产生 | 内容 | 出现时机 |
+|------|--------|------|----------|
+| `system` | 开发者 | 人设/规则/记忆 | 循环外，至多 1 条（v0.1 竟然没有，见 5.1） |
+| `user` | 用户 | 目标/问题 | 开头 |
+| `assistant` | LLM | 文本回答 或 tool_calls | 每轮 1 条 |
+| `tool` | 执行器 | 工具结果字符串 | 紧跟带 tool_calls 的 assistant |
+
+**tool_call_id 配对不变式**（`agent-v0.1.py:59-63`）：
+assistant 消息的 `tool_calls[i].id` 必须与紧随其后的 `role:"tool"` 消息的
+`tool_call_id` 一一对应。违反 → API 直接 400。**这条不变式在第 5.2 的上下文
+裁剪设计里会成为主要约束**（不能只删半对）。
+
+**增长模型**：每轮迭代至多 +2 条（1 assistant + N tool 合并为逻辑上的一组）。
+运行 n 轮后 messages 长度 ≈ `1 + 2n`。上下文体积的大头不是结构，是 tool 结果的
+文本体——read_file 单次可达 500 行。
+
+### 3.2 plan 清单 —— v0.2 的黑板
+
+**本节回答的问题：Planner 和 Executor 之间传什么？**
+
+```python
+plan = [
+    {"id": 1, "task": "搜索今天的AI新闻", "status": "pending",  "output": ""},
+    {"id": 2, "task": "总结成3条",          "status": "done",    "output": "1. ... 2. ..."},
+]
+```
+
+- 由 Planner 生成 `[{id, task}]`，执行侧补 `status`/`output` 两列
+- 状态机：`pending → in_progress → done`（executor.py:118-120 顺序置位）
+- **id 是随机访问的键**：`_build_context` 用 `next(t for t in plan if t["id"]==current_id)` 定位当前任务
+- v0.1 里它不存在；v0.2 里它是唯一跨阶段的共享数据结构——黑板模式的极简实现
+
+### 3.3 工具双注册表 —— 手动同步契约
+
+**本节回答的问题：同一个工具为什么要"登记"两次？**
+
+| 注册表 | 形态 | 消费者 | 内容性质 |
+|--------|------|--------|----------|
+| `TOOL_SCHEMA` | JSON Schema 列表 | LLM（云端） | 自然语言描述 + 参数规格 |
+| `TOOL_FUNCTIONS` | `name → callable` 字典 | 本地执行器 | 真实 Python 函数 |
+
+两者靠**工具名字符串**对齐。这是手动契约：schema 描述的参数和函数签名之间
+没有自动校验——schema 写错（函数没有的参数），要等 LLM 真的传了那个参数、
+`execute_tool` 抛 TypeError、错误串喂回 LLM，才能发现。
+
+【写书钩子】双注册表就是 Agent 世界的依赖注入容器：schema 是接口声明，
+functions 是实现绑定，execute_tool 是容器。现代 Agent 框架用装饰器
+（`@tool`）把两者合成一次注册——本质没变，只是把"手动同步"这个坑自动化了。
+
+### 3.4 配置面 —— .env 键位表
+
+**本节回答的问题：这个 Agent 有哪些可调参数，哪个坑最深？**
+
+| 键 | 默认 | 用途 |
+|----|------|------|
+| `ZHIPUAI_API_KEY` | 无（必填） | GLM 认证 |
+| `ZHIPUAI_MODEL` | 代码默认 glm-4-flash / 实际 .env 为 glm-4.7 | 模型选择 |
+| `ZAI_BASE_URL` | SDK 默认通用端点 | **端点选择（最深的坑，见 5.1 案例）** |
+| `TAVILY_API_KEY` | 无 | 搜索工具 |
+| `QWEATHER_API_HOST` / `QWEATHER_API_KEY` | 无 | 天气工具 |
+| `MAX_ITERATIONS` | 10 | 全局防死循环 |
+| `AGENT_WORKSPACE` | 空=不限 | 文件沙箱根 |
+
+**注意**：`ZAI_BASE_URL` 不是项目自己定义的键——是 zai SDK 原生读取的
+（`zai/_client.py:94`，`os.environ.get('ZAI_BASE_URL')`）。`load_dotenv()`
+先于 client 创建执行，所以 .env 里的值能生效。**用第三方 SDK 前值得读一下它
+读哪些环境变量——一个 env 键省掉一轮代码改造。**
+
+---
+
+## 4. 核心机制专题
+
+### 4.1 tool call 协议 —— 文字世界与 Python 世界的边界
+
+**本节回答的问题：LLM 明明只能输出文本，怎么"调用"Python 函数？**
+
+关键认知：**LLM 从头到尾没有执行任何东西**。协议全貌：
+
+```
+① 本地 → 云端：请求带 TOOL_SCHEMA（"这是菜单"）
+② 云端 → 本地：assistant 消息携带 tool_calls JSON（"我要这个，参数这样"）
+     name: "qweather_now"
+     arguments: '{"location": "北京"}'      ← 注意是 JSON 字符串，不是对象
+③ 本地：json.loads(arguments) → dict
+④ 本地：查 TOOL_FUNCTIONS → 函数对象 → (**arguments) 解包调用
+⑤ 本地 → 云端：结果字符串作为 role:"tool" 消息回填
+⑥ 云端：读到结果，生成下一轮回答（或继续 ②）
+```
+
+`arguments` 是字符串这个细节常被忽略——它意味着参数类型完全靠
+`json.loads` 的解析结果，LLM 写 `"max_results": "5"`（字符串数字）就会
+在函数签名期待 int 时炸掉（炸掉后被 execute_tool 捕获喂回，见 4.3）。
+
+### 4.2 双注册表分发 —— `TOOL_FUNCTIONS[name](**arguments)`
+
+**本节回答的问题：一行代码怎么扛起"任意工具、任意参数"的调度？**
+
+`tools.py:334` 的这一行做了两件事：
+1. **字典分发**：字符串 → 函数对象（注册表模式 / 模拟一等公民函数引用）
+2. **`**` 解包**：`{"location": "北京"}` → `qweather_now(location="北京")`
+
+推论：**分发是数据驱动的**。新增工具不改 execute_tool、不改 agent 循环——
+这就是 2.2 说的"三步注册"。对比 if/elif 硬编码写法：每加一个工具要改
+分发逻辑，且 LLM 看到的 schema 和执行的分发逻辑可能悄悄失同步。
+
+### 4.3 容错模型 —— 错误即反馈
+
+**本节回答的问题：工具执行失败，Agent 会崩吗？**
+
+不会。`execute_tool`（tools.py:329-337）的结构是**两道防线 + 一次强制转换**：
+
+```python
+def execute_tool(name: str, arguments: dict) -> str:
+    if name not in TOOL_FUNCTIONS:            # 防线一：未知工具名（LLM 幻觉）
+        return f"错误：未知工具 {name}"
+    try:
+        result = TOOL_FUNCTIONS[name](**arguments)   # 防线二：参数错误/网络失败/任何异常
+        return str(result)                      # 强制转换：任何返回值变字符串
+    except Exception as e:
+        return f"工具 {name} 执行失败：{e}"
+```
+
+两道防线在代码上同属一个"转字符串"语义域：**一切失败都变成 LLM 可读的
+输入**。LLM 下一轮看到 `"工具 xxx 执行失败：..."`，可以修正参数重试、
+换工具、或向用户坦白。
+
+【写书钩子】传统程序的容错目标是"不让用户看到报错"；Agent 的容错目标是
+"让模型看到报错"——**错误信息是 Agent 的感官，截断它等于弄瞎它**。
+这条原则的反面教材：把工具错误统一替换成 "error" 会显著降低 LLM 自纠率。
+
+### 4.4 终止条件 —— 两级保险
+
+**本节回答的问题：循环凭什么会停？**
+
+正常终止：LLM 返回不带 tool_calls 的纯文本（`agent-v0.1.py:50-51`）——
+**终止权在模型手里**，代码只是识别它。
+
+异常终止：`max_iterations`（.env 可调，默认 10）——**兜底权在代码手里**，
+防止模型陷入"调工具→失败→再调→再失败"的打转。
+
+两级之外其实还有隐含第三级：API 报错直接崩穿循环（无 try/except）——
+这是缺陷不是设计，见 5.2 的 L4。
+
+### 4.5 上下文即状态 —— 无状态 API 上的有状态错觉
+
+**本节回答的问题：多轮对话的"连续感"从哪来？**
+
+GLM/Anthropic/OpenAI 的 chat API 都是无状态的：每次请求必须携带完整
+messages 历史。"记忆"是每轮重发全部历史制造的错觉。
+
+推论一：**Agent 的上下文体积 = 历史总量，只增不减**（除非主动裁剪）。
+推论二：上下文管理（第 5.2）本质是在"带全历史"和"带得动"之间做工程权衡。
+
+【写书钩子】新手以为 Agent 的记忆存在程序里，其实只存在每一次 API 请求的
+payload 里——**断点续跑、多设备共享、崩溃恢复，全都归结为一个问题：
+messages 数组怎么持久化**。这正是 5.3 记忆系统的入口。
+
+---
+
+## 5. 缺陷分析与演进设计
+
+### 5.1 缺陷总表
+
+**本节回答的问题：这个能跑的 Agent，欠了哪些债？**
+
+| # | 缺陷 | 位置 | 后果 | 演进方案 |
+|---|------|------|------|----------|
+| 1 | 无上下文预算管理 | 循环整体 | 长任务溢出模型上限 | 5.2（L1-L4） |
+| 2 | API 异常无捕获 | agent-v0.1.py:41 | 4xx 崩穿 REPL | 5.2 L4 |
+| 3 | 无跨问题记忆 | main() 每问重建 messages | 重启即失忆 | 5.3（M1-M4） |
+| 4 | 无 system prompt | v0.1 | 人格/规则/输出约束全缺 | 5.3 M3 顺带修 |
+| 5 | agent.py 死代码 | agent.py:22,61,77-112 | 双份实现易失同步 | 重构 |
+| 6 | agent-v0.2.py 冗余副本 | 仓库根 | 读者困惑 | 删除 |
+
+**排错案例：401 → 429 → coding 端点**（2026-10-08 真实排查，图书"实战调试"节素材）：
+
+1. **401 身份验证失败**（`APIAuthenticationError, code 1000`）——项目停更 4 个月后
+   key 过期。换新 key。
+2. **429 余额不足**（`APIReachLimitError, code 1113`"余额不足或无可用资源包"）——
+   key 有效但没余额？实际根因：**GLM 编程套餐（Coding Plan）的 key 只在
+   Coding 专用端点有额度**，通用端点视为无余额。同一个 key 换
+   `ZAI_BASE_URL=https://open.bigmodel.cn/api/coding/paas/v4` 后成功。
+3. 教训：**429 和"key 失效"症状难分**。遇到 429 先查端点与套餐的匹配关系，
+   再怀疑余额。厂商的"计费边界"错误码语义是排错的重要隐性知识。
+
+### 5.2 上下文预算管理【完整设计】
+
+**本节回答的问题：怎么让 Agent 在长任务里不撑爆上下文，且体面地失败？**
+
+**问题量化**：
+- 增长源：read_file 单次 ≤500 行（tools.py:181）、tavily ≤10 条 ×300 字摘要、
+  每轮 +2 条结构消息
+- max_iterations=10 限制的是**轮数不是体积**——3 次 read_file 大文件即可逼近上限
+- 溢出行为链：请求超限 → SDK 自动重试数次（慢）→ 抛 APIStatusError →
+  run_agent 无 except → main 无 except → **REPL 整体崩溃，用户被迫重启**
+- 即便不溢出：膨胀上下文 = 每轮重复计费 + 延迟线性涨。预算管理同时是
+  稳定性问题和成本问题。
+
+**四级方案**（L1→L3 递增复杂度，L4 独立于它们必须做）：
+
+**L1 源头截断** —— 在 tools.py 给所有工具结果加统一字符预算（如单次 ≤4K 字符）：
+```python
+MAX_TOOL_RESULT_CHARS = 4000
+def clamp_result(s: str) -> str:
+    return s if len(s) <= MAX_TOOL_RESULT_CHARS else (
+        s[:MAX_TOOL_RESULT_CHARS] + f"\n[截断，原始长度 {len(s)} 字符]")
+```
+`execute_tool` 统一收口处调用即可。做完这步，10 轮的体积上界可计算
+（≈10×4K+结构开销），溢出在数学上不可能。
+
+**L2 滑动窗口** —— 发送前裁剪旧消息：
+```python
+def compact_messages(messages: list, budget_chars: int) -> list:
+    # 保留：system、首条 user（目标不可丢）、最近 K 条
+    # 中段超预算时：整组删除 assistant(tool_calls)+其 tool 消息
+    # 或将 tool 内容替换为 "[结果已省略]" 占位符
+```
+**核心约束（最大的坑）**：3.1 的 tool_call_id 配对不变式——裁剪必须以
+"assistant(tool_calls) + 其全部 tool 消息"为原子单位，删半对 = API 400。
+
+**L3 compaction 摘要压缩** —— 超预算时发起一次额外 LLM 调用，把中段历史
+压缩成一段摘要，以 `[历史摘要]` user 消息替换。生产级做法（Claude Code 的
+auto-compact 即此思路），代价是压缩本身的一次调用开销和摘要保真度风险。
+
+**L4 优雅降级** —— 无论哪层都必须做：
+```python
+try:
+    response = client.chat.completions.create(...)
+except APIError as e:
+    return f"[LLM 调用失败：{e}] Agent 停止但对话继续，可换个小任务重试"
+```
+REPL 存活是底线。
+
+**推荐组合**：L1 + L4 必做（合计 ~20 行），L2 简化版可选，L3 留作 v0.3 练习题。
+【写书钩子】预算设计的次序是"先让溢出不可能，再让失败体面，最后才追求聪明"。
+
+### 5.3 记忆系统【完整设计】
+
+**本节回答的问题：怎么让 Agent 跨问题、跨会话地记住事情？**
+
+**问题**：main() 每个问题 `messages = [...]` 从零开始（agent-v0.1.py:38）；
+终端关闭即全部遗忘。4.5 的推论指出：记忆问题的本质是 **messages 的持久化
+与选择性重放**。
+
+**记忆分层模型**（通用框架，任何 Agent 都适用）：
+
+| 层 | 内容 | 寿命 | 载体 |
+|----|------|------|------|
+| 工作记忆 | 当前对话的 messages | 单次任务 | 内存 |
+| 会话记忆 | 历史对话原文 | 跨会话 | 持久化（落库） |
+| 长期记忆 | 提炼过的事实/偏好 | 长期 | 小而精的注入 + 大而全的可检索 |
+
+**外部案例：Hermes Agent（NousResearch）三层架构**（检索于 2026-10-08，
+URL 见第 8 章）：
+
+- **L1 热记忆**：MEMORY.md（~2,200 字符，Agent 笔记）+ USER.md（~1,375 字符，
+  用户画像），每次会话启动以**冻结快照**注入 system prompt（会话中改文件不影响
+  当前 prompt——保住 LLM 前缀缓存）；写入用 memory 工具（add/replace/remove），
+  **超容量直接报错**，逼迫 Agent 当轮合并压缩而非悄悄挤掉旧条目
+- **L2 冷档案**：SQLite（WAL 模式）state.db，sessions/messages/messages_fts 三表，
+  全部历史对话自动落库；`session_search` 工具做 FTS5 全文检索（~20ms，
+  零 LLM 成本），discovery/scroll/read/browse 四种检索模式
+- **L3 技能层**："Memory stores facts; skills store procedures"——可复用操作
+  步骤抽成 skill 文件，不进记忆
+- **工程细节**：FTS5 默认 unicode61 分词器对中文无效，Hermes 用 native CJK
+  tokenizer + trigram 索引解决——**中文项目用 FTS5 必须处理分词**（trigram
+  需 SQLite ≥ 3.34）
+
+**AgentClaw 的演进路线 M1-M4**：
+
+**M1 会话延续**（最小持久化）：
+- messages 逐条落 SQLite（schema：`messages(id, session_id, role, content,
+  tool_call_id, created_at)`）
+- 启动参数 `--resume <session_id>` 重放历史进 messages
+- 关键决策点：tool 消息里的旧 tool_call_id 重放时是否需重映射（待实现时验证 API 行为）
+
+**M2 记忆工具**（架构最自洽的一步——**长期记忆就是两个新工具**，完全复用
+现有三件套，Claude Code 的 memory 亦是此模式）：
+
+```python
+# 注册进 TOOL_SCHEMA / TOOL_FUNCTIONS 即可，agent 循环零改动
+def remember(content: str, category: str = "fact") -> str:
+    """INSERT INTO memories ...; FTS5 索引自动更新"""
+
+def recall(query: str, top_k: int = 3) -> str:
+    """SELECT ... FROM memories_fts WHERE memories_fts MATCH ? ORDER BY rank"""
+```
+
+schema 草案：
+```sql
+CREATE TABLE memories (
+  id INTEGER PRIMARY KEY,
+  content TEXT NOT NULL,
+  category TEXT DEFAULT 'fact',   -- fact / preference / project
+  source_session TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE VIRTUAL TABLE memories_fts USING fts5(
+  content, category, content='memories',
+  tokenize='trigram'              -- 中文分词关键；SQLite ≥ 3.34
+);
+```
+
+交互形态（图书示例对话）：
+```
+你: 记住，我的服务器是 Ubuntu 24.04
+Agent: [remember(content="服务器: Ubuntu 24.04")] → 已记住
+（一周后，新会话）
+你: 我的服务器什么系统来着？
+Agent: [recall(query="服务器 系统")] → 你的服务器是 Ubuntu 24.04（10-08 记录）
+```
+
+**M3 热记忆注入**：启动时把 memories 中 category=preference 的条目（或单独的
+memory.md）渲染进 system prompt——**顺带补上 v0.1 缺失的 system prompt**（缺陷#4）。
+注入内容要设字符预算（对照 Hermes 的 2,200 字符硬限），超限报错逼整理。
+
+**M4 会话归档**：会话结束时一次 LLM 调用把对话压缩成摘要存库（与 5.2 L3
+compaction 共享技术）。此后 recall 可同时检索"事实记忆"和"历史会话摘要"。
+
+**推荐实施序**：M2 最先（一个下午的工作量，架构收益最大）→ M1 → M3 → M4。
+【写书钩子】记忆系统的设计哲学是**检索代替回放**：存得全（SQLite 任意容量）
++ 取得精（按需 top-k 注入）——全量回放既撑爆预算（5.2）又稀释注意力，
+"记住一切"的正确姿势是"能查到一切"。
+
+---
+
+## 6. 设计原则提炼（写书的观点矿）
+
+每条 = 原则 + 项目例证 + 反例。
+
+1. **双注册表即依赖注入**：schema 是接口声明，functions 是实现绑定，
+   execute_tool 是容器（tools.py 三件套）。反例：if/elif 硬编码分发，
+   加工具要改分发逻辑，schema 与执行悄然失同步。
+
+2. **容错即反馈**：把失败变成 LLM 可读的输入，而不是让异常炸穿循环
+   （execute_tool 两道防线；反例：agent-v0.1.py:41 的 API 调用无捕获，
+   429 直接崩穿 REPL——同一项目里正反例都有）。
+
+3. **检索代替回放**：长期记忆 = 全量存储 + 按需检索，而非全量注入
+   （5.3 M2 设计；反例：把所有历史塞回 messages，撑爆预算稀释注意力）。
+
+4. **规划显式化**：复杂任务把"想清楚"（Planner 纯推理）和"动手做"
+   （Executor 带工具）拆成独立调用（v0.2 三阶段；反例：ReAct 在多步任务里
+   走一步看一步绕路）。附代价意识：简单任务付"规划税"不划算（1.2 实测 2 倍调用）。
+
+5. **沙箱意识**：教学项目也要有安全边界——AGENT_WORKSPACE +
+   `relative_to` 前缀校验（tools.py:150-154）。附诚实的局限：symlink 逃逸无防护，
+   校验逻辑本身也要被审视。
+
+6. **schema 即 prompt**：工具参数的 description 是给 LLM 的接口文档，
+   描述质量直接决定传参质量（read_file 的"默认 100 最大 500"让 LLM 知道
+   合理范围）。反例：`{"path": {"type": "string"}}` 无描述——LLM 只能猜。
+
+7. **降级解析**（planner.py:52-88 三级降级）：LLM 的"结构化输出"是愿望，
+   解析端的不信任才是工程。附带设计：解析失败退化单任务计划而不是报错。
+
+---
+
+## 7. 演进路线图（v0.3+ 规划主题）
+
+> 每个主题是路标不是设计：范围界定 / 架构接口点 / 待 brainstorm 问题清单 /
+> 素材连接点。完成设计后迁入第 5 章。stub 体量上限 30 行。
+
+### 7.1 多厂商大模型 API 适配
+- **范围**：OpenAI 兼容协议抽象层、provider 注册、智谱/OpenAI/Anthropic/本地
+  模型（Ollama）适配
+- **接口点**：3 个入口的 `ZhipuAiClient(...)` 创建点；`.env` 的 ZAI_BASE_URL
+- **素材连接点**：5.1 的 401→429→coding 端点案例是本章天然引子
+  （"计费边界藏在端点里"）
+- **待 brainstorm**：
+  1. provider 抽象的最小接口面是什么（chat? tool call? stream?）
+  2. 各家 tool call 协议差异（arguments 字符串 vs 对象）在哪一层抹平
+  3. 模型名/参数（temperature 语义）跨厂商映射表放哪
+  4. 本地模型（无 key）的配置形态
+  5. 单测怎么 mock provider
+  6. 图书叙事：先讲协议共性还是先讲差异
+
+### 7.2 安全与 HITL（人在回路）
+- **范围**：工具权限分级、敏感操作确认门、写操作审批流
+- **接口点**：tools.py 现有 AGENT_WORKSPACE 沙箱；execute_tool 唯一收口
+  （插审批钩子的天然位置）
+- **素材连接点**：现有只读工具 vs 假想的 write_file/delete_file 的风险差异；
+  Hermes write_approval 分级审批案例
+- **待 brainstorm**：
+  1. 权限分级标准（只读/写/删/外发）怎么定
+  2. 确认门的交互形态（REPL 里 y/N？配置白名单免确认？）
+  3. 审批的粒度（每工具/每参数/每会话）
+  4. LLM 请求越权时给模型什么反馈
+  5. 提示注入（prompt injection）防护与记忆投毒（M2 的 remember 可被污染）
+  6. 审计日志要不要独立于会话存档
+  7. 图书叙事：用"给 Agent 加 sudo"作比喻吗
+
+### 7.3 MCP 与 Skills 能力设计
+- **范围**：从本地双注册表演进到 MCP 协议接入外部工具服务器；Skills 作为
+  程序性知识的载体
+- **接口点**：tools.py 双注册表是"硬编码注册表 → 协议化接入"的活教材
+  （4.2 的"三步注册"对比 MCP 的动态发现）
+- **素材连接点**：Hermes "facts vs procedures"（记忆存事实、技能存步骤）；
+  Claude Code 的 Skill/MCP 生态实例
+- **待 brainstorm**：
+  1. MCP client 最小实现要哪些方法（initialize / tools/list / tools/call）
+  2. 远程工具的 schema 与本地 TOOL_SCHEMA 怎么合并
+  3. 远程工具失败/超时的容错与本地工具有什么不同
+  4. Skill 的文件格式（SKILL.md?）与触发机制
+  5. 安全：接入第三方 MCP server 的信任边界（衔接 7.2）
+  6. 图书叙事："从 5 个工具到无限工具"的扩张故事线
+
+### 7.4 其他预留
+评测（eval）、多 Agent 协作、RAG、流式输出——各一行占位，有素材再立项。
+
+---
+
+## 8. 素材元信息
+
+### 8.1 代码版本 ↔ 章节对应
+
+| 章节 | 依赖的代码事实 | 版本状态 |
+|------|----------------|----------|
+| 1.4 / 4.x 运行记录 | demo.py、agent-v0.1.py、agent.py 输出 | 2026-10-08 实测 |
+| 2.2 工具表 | tools.py 337 行、5 工具 | 2026-10-08 |
+| 2.4 三级降级 | planner.py:52-88 | 2026-10-08 |
+| 2.6 死代码 | agent.py:22,61,77-112 | 2026-10-08 评审 diff 确认 |
+| 5.1 排错案例 | 401/429 报文、ZAI_BASE_URL 修复 | 2026-10-08 实测 |
+| 5.3 Hermes 数据 | 字符上限/延迟/架构 | 2026-10-08 检索 |
+
+### 8.2 中英术语表
+
+| 英文 | 中文 | 首现 |
+|------|------|------|
+| tool call | 工具调用 | 1.1 |
+| ReAct | 推理-行动循环 | 1.2 |
+| Plan-and-Execute | 规划-执行 | 1.2 |
+| messages | 消息数组 | 3.1 |
+| system prompt | 系统提示词 | 2.3 |
+| compaction | 上下文压缩 | 5.2 |
+| sliding window | 滑动窗口 | 5.2 |
+| HITL (Human-in-the-Loop) | 人在回路 | 7.2 |
+| prompt injection | 提示注入 | 7.2 |
+| MCP (Model Context Protocol) | 模型上下文协议 | 7.3 |
+| FTS5 (Full-Text Search 5) | 全文检索第 5 版 | 5.3 |
+| frozen snapshot | 冻结快照 | 5.3 |
+| blackboard | 黑板模式 | 3.2 |
+
+### 8.3 参考来源（检索于 2026-10-08）
+
+- Hermes Agent 持久记忆官方特性页：
+  https://hermes-agent.ai/features/persistent-memory
+- Hermes Agent Memory & Sessions 实现解析（DeepWiki）：
+  https://deepwiki.com/nousresearch/hermes-agent/4.3-memory-and-sessions
+- Hermes Agent 记忆内部机制深读：https://hermes-tutorials.dev/blog/hermes-memory-internals-deep-dive
+- Hermes Agent 持久化方法对比（含 8 个外部记忆 provider 对比表）：
+  https://www.claudemarket.ai/blog/hermes-agent-persistent-memory-methods
+- 四层记忆体系解读：https://hermes.cocoloop.cn/hermes-agent-memory
+- 智谱 GLM 编程套餐端点说明（项目内 GLM-API-Key.txt，2026-06-15 存档）：
+  通用端点 https://open.bigmodel.cn/api/paas/v4 ；
+  Coding 端点 https://open.bigmodel.cn/api/coding/paas/v4
+
+### 8.4 同项目其他文档
+
+- 本素材库的设计规格：`docs/superpowers/specs/2026-10-08-agent-design-notes-design.md`
+  （含需求决策记录：主题式素材库 / Python 开发者读者 / 含完整演进设计）
