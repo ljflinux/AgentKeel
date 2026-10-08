@@ -960,6 +960,77 @@ input 事件钩子的第一个真实用户。
 2. 执行中重路由的触发条件（如 Executor 连续失败 N 次 → 回 Router 重判）
 3. 路由准确率评测（标注集从 reason 日志来，衔接 7.7 eval 占位）
 
+### 5.6 Provider 层：多厂商适配与上下文窗口守卫【已实现 v0.3】
+
+（2026-10-08 由 7.1 毕业实现：provider.py 约 200 行，三个入口全部收口。
+这一节是"从路标到落地"的完整记录，含 4 条实测事实。）
+
+**三个设计决策**（brainstorm 确认）：
+1. **openai SDK 当协议层，不当"OpenAI 的 SDK"**——凡 OpenAI 兼容端点
+   （智谱/DeepSeek/Moonshot/Ollama/vLLM）共用一个 SDK，差异全部收敛到
+   base_url + model + api_key 三个配置键。不写各厂商 SDK 适配器
+2. **守卫 + 滑动窗口**，不做精确 token 计数——估算（CJK 1 字≈1 token，
+   其余 4 字符≈1 token）+ 超预算裁剪 + 单条超窗 fail-fast
+3. **新旧配置键兼容**——`LLM_*` 新键优先，`ZHIPUAI_*`/`ZAI_BASE_URL`
+   旧键兜底，.env 零改动即可升级
+
+**provider.py 结构**：
+- `ProviderConfig` dataclass：provider / api_key / base_url / model /
+  context_window 五字段，全项目唯一的配置视图
+- `create_client(cfg)`：**唯一的 SDK 触点**——换 SDK/换协议只改这一处
+- `load_provider_config()`：键优先级解析 + `_infer_provider(base_url)`
+  （bigmodel→zhipu、deepseek、moonshot、localhost→local）
+- `fit_context(cfg, messages)`：超窗守卫（详见下）
+
+**上下文窗口三级解析**（谁声明窗口大小）：
+```
+.env 的 LLM_CONTEXT_WINDOW  >  MODEL_REGISTRY[模型名]  >  保守兜底 8192
+     （人最清楚）                  （代码内置官方数字）        （宁可小不可大）
+```
+注册表诚实原则：只登记**查证过官方文档**的数字（GLM-4.7/4.6/5.x=200K，
+GLM-4.5-Air/Flash=128K，GLM-4-Long=1M），拿不准的一律 8192 兜底——
+"宁可窗口估小触发裁剪，不可估大导致服务端 400"。
+
+**fit_context 滑动窗口**（预算 = window - min(4096, window//4)，
+除法兜底避免小窗口下预算变负）：
+1. 估算总量 ≤ 预算 → 原样返回（快路径）
+2. 超预算 → 保留 system 前缀 + 从最新往回保留能放下的消息；
+   因为保留段是连续尾部，孤儿 tool 消息只可能出现在保留段开头——
+   `while kept[0].role == "tool": kept.pop(0)` 一行即保证
+   tool_call_id 配对完整（assistant 的 tool_calls 与 tool 结果同生共死）
+3. 裁剪后插入占位 user 消息告知模型"较早 N 条已裁剪"
+4. 单条消息本身超预算 → `ContextWindowExceededError` fail-fast
+   （5.2 预算分级里的 L4 兜底位）
+
+**四条实测事实**（写书的硬素材）：
+1. **openai SDK × 智谱端点零适配**：2.26.0 实测 tool_calls 返回结构逐字段
+   一致（tc.function.name / arguments JSON 字符串 / finish_reason='tool_calls'），
+   "OpenAI 兼容"不是营销词，是事实标准
+2. **Coding 端点的模型路由**：GLM 编程套餐端点把非 GLM-5.3 系列请求统一
+   路由到 GLM-5.3-Flash（200K）——配置的模型名只是"请求名"，≠服务模型。
+   结论写进了 .env.example：拿不准窗口就显式配 LLM_CONTEXT_WINDOW
+3. **计费边界藏在端点里（5.1 案例的可复现版）**：同一把 key，
+   `LLM_BASE_URL` 指向通用端点 → 429 / 1113「余额不足或无可用资源包」，
+   指向 coding 端点 → 正常。provider 化之后，5.1 的排错故事从"一次事故"
+   变成"一条可以随时演示的配置对照实验"
+4. **守卫是客户端估算**：`LLM_CONTEXT_WINDOW=250` 时客户端按 250 裁剪，
+   请求照样成功——因为服务端真实窗口仍是 200K。窗口值是"客户端对预算的
+   信念"，不是服务端事实；信念错了只会导致多余裁剪，不会导致超窗
+
+**概念归位**：provider 层实现的是 1.2 模型里的 **B（Budget）约束**——
+`C_t = P(S_t, G, B, R)` 中的 B 不再是抽象概念，而是
+`cfg.context_window` 这个可配置、可解析、可在启动横幅打印出来的具体数字。
+fit_context 则是 5.2 预算分级的最简 L2 实现（超了就砍）+ L4 兜底（砍不动就报）。
+
+**待解决问题**：
+1. token 估算误差：CJK 1:1 / 英文 4:1 是经验近似，生产应换 tokenizer
+   或用服务端返回的 usage 字段回填校准
+2. 滑动窗口是"无记忆的遗忘"——裁掉的历史直接消失，应衔接 5.3 记忆系统
+   （裁剪前先落 Memory，需要时检索回来）
+3. `_infer_provider` 是 if/elif 而非注册表；stream / 多模态 / 每厂商
+   特有参数（如智谱 thinking）未建模
+4. temperature 等调用参数的跨厂商语义差异（同名参数不同分布）未处理
+
 ---
 
 ## 6. 设计原则提炼（写书的观点矿）
@@ -999,19 +1070,9 @@ input 事件钩子的第一个真实用户。
 > 每个主题是路标不是设计：范围界定 / 架构接口点 / 待 brainstorm 问题清单 /
 > 素材连接点。完成设计后迁入第 5 章。stub 体量上限 30 行。
 
-### 7.1 多厂商大模型 API 适配
-- **范围**：OpenAI 兼容协议抽象层、provider 注册、智谱/OpenAI/Anthropic/本地
-  模型（Ollama）适配
-- **接口点**：3 个入口的 `ZhipuAiClient(...)` 创建点；`.env` 的 ZAI_BASE_URL
-- **素材连接点**：5.1 的 401→429→coding 端点案例是本章天然引子
-  （"计费边界藏在端点里"）
-- **待 brainstorm**：
-  1. provider 抽象的最小接口面是什么（chat? tool call? stream?）
-  2. 各家 tool call 协议差异（arguments 字符串 vs 对象）在哪一层抹平
-  3. 模型名/参数（temperature 语义）跨厂商映射表放哪
-  4. 本地模型（无 key）的配置形态
-  5. 单测怎么 mock provider
-  6. 图书叙事：先讲协议共性还是先讲差异
+### 7.1 多厂商大模型 API 适配 —— ✅ 已毕业 → 见 5.6 完整实现记录
+（2026-10-08 实现为 provider.py 并三入口收口。遗留 open question：
+token 估算校准、裁剪前落 Memory、stream/多模态——见 5.6 待解决问题。）
 
 ### 7.2 安全与 HITL（人在回路）
 - **范围**：工具权限分级、敏感操作确认门、写操作审批流
@@ -1103,6 +1164,7 @@ input 事件钩子的第一个真实用户。
 | 7.4-7.6 路线 | 三处硬编码 prompt 常量；run_agent 的 runtime 通用性；双注册表可原子化 | 2026-10-08 会话讨论 |
 | 5.4 Subagent 专家架构 | 用户提供的 AI SRE Team 设计稿（Lead+4 专家/Soul+Runtime/证据模型/分层状态机/演进路径） | 2026-10-08 用户提供 |
 | 5.5 范式路由 | 两范式实测对比（1.3）+ Router 接口设计 | 2026-10-08 会话讨论 |
+| 5.6 Provider 层 | provider.py ~200 行；GLM 官方模型概览窗口数字；429/1113 端点对照实测；GLM-5.3-Flash 路由（用户确认+实测） | 2026-10-08 实现并冒烟 |
 
 ### 8.2 中英术语表
 
@@ -1127,6 +1189,9 @@ input 事件钩子的第一个真实用户。
 | extension (Extension API) | 扩展（扩展接口） | 7.6 |
 | harness | 智能体骨架（使 LLM 有状态化的运行时框架） | 1.1 |
 | router | 范式路由器 | 5.5 |
+| provider | 模型适配层（抹平厂商差异的接入层） | 5.6 |
+| context window | 上下文窗口（模型单次可处理的最大 token 数） | 5.6 |
+| OpenAI-compatible | OpenAI 兼容协议（事实标准接口） | 5.6 |
 
 ### 8.3 参考来源（检索于 2026-10-08）
 
@@ -1141,6 +1206,8 @@ input 事件钩子的第一个真实用户。
 - 智谱 GLM 编程套餐端点说明（项目内 GLM-API-Key.txt，2026-06-15 存档）：
   通用端点 https://open.bigmodel.cn/api/paas/v4 ；
   Coding 端点 https://open.bigmodel.cn/api/coding/paas/v4
+- 智谱模型概览（各模型上下文窗口官方数字，5.6 注册表依据）：
+  https://docs.bigmodel.cn/cn/guide/models/model-overview
 - Pi（pi.dev）官网与 "What we didn't build" 清单：https://pi.dev/
 - Pi Extensions 官方文档（ExtensionAPI / 事件 / 注册接口）：
   https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md
