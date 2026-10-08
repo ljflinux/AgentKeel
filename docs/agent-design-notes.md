@@ -614,6 +614,139 @@ compaction 共享技术）。此后 recall 可同时检索"事实记忆"和"历�
 + 取得精（按需 top-k 注入）——全量回放既撑爆预算（5.2）又稀释注意力，
 "记住一切"的正确姿势是"能查到一切"。
 
+### 5.4 Subagent 专家架构【设计】
+
+**本节回答的问题：怎么从"一个 Agent"长成"专家团队"，而不失控？**
+
+> 素材来源：用户提供的设计稿（2026-10-08 会话，AI SRE Team 场景），
+> 与 AI FDE Team 讨论同源。本节是 7.5 stub 的毕业设计。
+
+**核心公式**（全节的浓缩）：
+
+```
+Agent Team = Shared Runtime + Shared World Model + Shared State + Multiple Agent Souls
+
+Soul_i = Role + MentalModel + Skills + Knowledge + ContextProjector + ToolScope + Policy
+```
+
+【写书钩子】不是造五个机器人，而是在一个统一的数字工作环境里，
+建立五种专业认知角色。
+
+**5.4.1 团队形态：1 个 Lead + N 个 Domain Expert（SRE 实例）**
+
+```
+                SRE Lead Agent（Incident Commander）
+       业务可靠性 / SLA/SLO 影响判断 / 任务分解 / 路由 / 综合研判 / HITL
+                            │
+    ┌──────────────┬────────┴───────┬──────────────────┐
+    ▼              ▼                ▼                  ▼
+Linux&Cloud     Network&Security   App&K8s          Database
+Expert          Expert             Expert           Expert
+OS/VM/磁盘/     TCP/IP/DNS/LB/     Pod/Ingress/     SQL/锁/连接池/
+systemd/云资源   防火墙/证书         Gateway/日志      执行计划/主从
+```
+
+专业边界与现实 SRE 团队一致：复杂 IT 系统天然存在专业边界，
+但一次故障又天然跨越这些边界 —— 这正是多专家架构的存在理由。
+
+**5.4.2 反模式警告：千万不要做成 N 套完整 Agent**
+
+若 `Agent_i = LLM_i + Memory_i + Context_i + Tools_i + StateMachine_i` 全套独立，
+立刻得到：状态不一致、Context 重复、Token 成本翻倍、结论冲突、权限失控——
+【写书钩子】最后为了管理 5 个 Agent，又得开发一个"管理 Agent 的 Agent"。
+正确的分割线：**共享身体（Runtime/World Model/State/Tool Fabric/Policy/Audit），
+不同大脑（Soul）**。
+
+**5.4.3 Context Projection —— 世界唯一，投影不同**
+
+```
+C_t = P(S_t)                    全局：context 是世界状态的投影
+C_t^DB      = P_DB(S_t)         DB 专家取：DB topology/连接池/锁/IO/近期变更
+C_t^Network = P_Network(S_t)    网络专家取：拓扑/路由/ACL/DNS/TCP 状态
+```
+
+【写书钩子】世界还是同一个世界，只是不同专家观察世界的投影不同。
+缩小 Context 不仅省 Token，反而提高判断质量（Context_Domain ≪ Context_Global）。
+
+**AgentClaw 里的种子**：executor.py 的 `_build_context()` 就是最简陋的
+ContextProjector——它把 plan 状态投影成"总目标+当前任务+已完成摘要"。
+SRE 版只是把它换成按领域取数的投影器。
+
+**5.4.4 Lead 的路由：成本控制的关键**
+
+不是每次 Incident 启动全部 4 个专家，而是：
+
+```
+Incident → Lead 判断（SLO 影响 → 查 World Model/CMDB → 依赖链推理）
+         → Select Experts（Login 504 → Auth 依赖链 → 先派 App/K8s + DB；
+            DB 正常而连接池等待严重 → 不必惊动 Network Expert）
+```
+
+**5.4.5 证据模型，不是辩论模型**
+
+多 Agent 论文爱写的"互相辩论"在生产 SRE 不推荐：Token ↑↑ 而
+InformationGain ≈ 0，甚至相互强化错误结论。正确模型：
+
+```
+Hypothesis → Expert → Evidence（专家的职责不是发表观点，是为假设找专业证据）
+```
+
+专家输出结构化：`Finding / Evidence / Hypothesis / Confidence / Impact /
+RecommendedNextStep / ProposedAction / Risk`，Lead 负责综合
+（案例：四域证据汇总 → 最大概率根因 = 昨晚防火墙策略变更）。
+
+**5.4.6 分层状态机（衔接 3.2 的状态机）**
+
+```
+全局：OBSERVING → ASSESSING → INVESTIGATING → PLANNING → MITIGATING
+      → VERIFYING → RESOLVED
+进入 INVESTIGATING 后派生：Investigation Task #k（DB/K8s/Network 各一）
+子任务：CREATED → RUNNING → EVIDENCE_FOUND → COMPLETED
+Join(Task_1..Task_k) → Lead 重新评估全局状态
+```
+
+从软件工程角度这是 **Hierarchical State Machine**，不是五个独立 Agent Loop。
+
+**5.4.7 真实收益与真实成本**
+
+收益四条：① Context 缩小（质量反而可能提升）② 专业知识独立演进
+（Oracle 知识和 K8s 知识分别积累）③ **Tool 最小权限**（DB Agent 拿 DB 工具，
+网络 Agent 拿网络工具——没人拿到 root+kubectl+DBA 全家桶，衔接 7.2 安全）
+④ 并行取证（T_total ≈ max(T_DB, T_Net, T_K8s)，直接降 MTTR）。
+
+成本公式：`Multi-Agent Cost = Orchestration + StateConsistency +
+ContextIsolation + ConflictResolution + Permission + Observability + TokenCost`。
+
+**5.4.8 演进路径（不过度设计的次序）**
+
+```
+Single Runtime → Multi Role → Multi Expert → Selective Parallelism
+（一个Runtime+一个LLM，但先定义 5 个 Soul Profile：Role+ContextProjector
+ +Skills+ToolScope；等真出现"需 DB 和 Network 并行调查"的 Incident，
+ 再让两个 Expert Worker 并发运行）
+```
+
+简单故障 Lead 自己处理；专业问题委派一个 Expert；跨域复杂 Incident
+才组成临时 War Room——**这最像成熟 SRE 团队的真实工作方式**。
+
+**5.4.9 与 AgentClaw 的概念映射（图书的"从小到大"叙事桥）**
+
+| SRE 设计概念 | AgentClaw 中的对应物 / 种子 |
+|--------------|------------------------------|
+| Shared Runtime | `run_agent()`（messages+tools 进，答案出）——runtime 本来就是通用的 |
+| Agent Soul | 三个硬编码 prompt 常量 = 三个 proto-Soul（资产化后成 Soul 文件，见 7.4） |
+| World Model / State Store | plan 清单黑板（3.2）—— 极简 World Model |
+| ContextProjector | `_build_context()`（executor.py:36-52）—— 投影 plan 状态 |
+| ToolScope | 双注册表裁剪 TOOL_SCHEMA —— 天然支持按专家授工具 |
+| Evidence 结构化 | 工具结果字符串（4.3 错误即反馈）—— 结构化证据的雏形 |
+| 路由（Select Experts） | 未有——v0.2 是"全员固定分工"，Lead 路由是下一步 |
+| 递归深度限制 | 未设计（open question，Soul 能否再派 Soul） |
+
+【写书钩子】统一模型同样解释 FDE Team（PM+领域专家）与 SRE Team
+（Lead+领域专家）：`Agent Team = Shared Runtime + World Model + State
++ Multiple Souls`——Multi-Agent 的准确说法不是"多个 Agent"，
+而是"一套环境，多种认知角色"。
+
 ---
 
 ## 6. 设计原则提炼（写书的观点矿）
@@ -712,24 +845,9 @@ compaction 共享技术）。此后 recall 可同时检索"事实记忆"和"历�
   5. 温度等调用参数跟 prompt 走还是跟代码走（planner 0.3 / synthesize 0.5 的归属）
   6. 图书叙事："prompt 是源代码"——论证 prompt 工程的工程化
 
-### 7.5 Subagent 专家架构
-- **范围**：runtime 复用不变，用不同的 prompt + 角色设计派生多个专家 subagent
-  （搜索专家 / 代码专家 / 写作专家…），主 agent 负责路由与编排
-- **接口点**：v0.1 的 `run_agent()` 已经是通用 runtime（messages + tools 进，
-  答案出）——专家化只需换 system prompt 与工具子集；tools.py 双注册表
-  天然支持按专家裁剪 TOOL_SCHEMA
-- **素材连接点**：v0.2 的 Planner/Executor/Synthesizer 就是史上最早的三个
-  "subagent"（角色由代码常量定义）；1.2"规划岗/执行岗分离"升级为"专家分工"；
-  外部实例：Claude Code 的 Agent tool（subagent_type = prompt + tools + model 组合）
-- **待 brainstorm**：
-  1. 专家定义的配置形态（prompt 文件 + 工具子集 + 模型选择 的三元组？）
-  2. 主 agent 怎么发现与路由专家（写死清单 vs 动态注册成工具）
-  3. 上下文隔离与结果回传（子 messages 不进主循环，只回传结论——衔接 5.2 预算）
-  4. 多专家并行派发（顺带解 executor 顺序执行的局限，见 2.5）
-  5. 专家结论冲突时的仲裁机制
-  6. 成本核算（每专家独立 token 计量）
-  7. 递归深度限制（专家还能不能再派专家）
-  8. 图书叙事："runtime 是复数，角色是变量"
+### 7.5 Subagent 专家架构 —— ✅ 已毕业 → 见 5.4 完整设计
+（2026-10-08 依据用户提供的 AI SRE Team 设计稿完成设计并迁入第 5 章。
+遗留 open question：递归深度限制——Soul 能否再派生 Soul。）
 
 ### 7.6 其他预留
 评测（eval）、多 Agent 协作、RAG、流式输出——各一行占位，有素材再立项。
@@ -749,6 +867,7 @@ compaction 共享技术）。此后 recall 可同时检索"事实记忆"和"历�
 | 5.1 排错案例 | 401/429 报文、ZAI_BASE_URL 修复 | 2026-10-08 实测 |
 | 5.3 Hermes 数据 | 字符上限/延迟/架构 | 2026-10-08 检索 |
 | 7.4/7.5 路线 | 三处硬编码 prompt 常量；run_agent 的 runtime 通用性 | 2026-10-08 会话讨论 |
+| 5.4 Subagent 专家架构 | 用户提供的 AI SRE Team 设计稿（Lead+4 专家/Soul+Runtime/证据模型/分层状态机/演进路径） | 2026-10-08 用户提供 |
 
 ### 8.2 中英术语表
 
