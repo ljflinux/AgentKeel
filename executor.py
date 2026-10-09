@@ -12,6 +12,7 @@
 import json
 
 from provider import fit_context
+from runtime import build_system_prompt
 from tools import TOOL_SCHEMA, execute_tool
 
 
@@ -66,7 +67,9 @@ def execute_subtask(
     context = _build_context(goal, plan, current_id)
 
     messages = [
-        {"role": "system", "content": EXECUTOR_SYSTEM},
+        # build_system_prompt：执行器角色 + 环境注入（日期/工作目录），与
+        # agent.py 的 verbose 执行路径共用同一份 EXECUTOR_SYSTEM（修 prompt 漂移）
+        {"role": "system", "content": build_system_prompt(EXECUTOR_SYSTEM)},
         {"role": "user", "content": context},
     ]
 
@@ -104,7 +107,7 @@ def synthesize(client, cfg, goal: str, plan: list[dict]) -> str:
         context += f"  {t.get('output', '(无输出)')}\n"
 
     messages = [
-        {"role": "system", "content": SYNTHESIZER_SYSTEM},
+        {"role": "system", "content": build_system_prompt(SYNTHESIZER_SYSTEM)},
         {"role": "user", "content": context},
     ]
     messages = fit_context(cfg, messages)   # 超窗守卫

@@ -1,0 +1,133 @@
+"""范式路由器（v0.4 新增）——入口处判断走 ReAct 还是 Plan-and-Execute。
+
+为什么需要路由（素材库 5.5）：两范式各有代价——简单任务走 Plan 要多付一倍
+LLM 调用（规划税）；多步任务走 ReAct 容易绕路。与其让用户自己选对入口，
+不如单一入口 + 路由器：先判断任务形态，再派发给对应内核。
+
+两级实现（先便宜后聪明）：
+    M0 启发式：正则扫"序列连接词 / 交付物名词 / 输入长度"，零成本
+    M1 LLM 判别：M0 拿不准时升级一次轻量 LLM 调用（temperature=0，严格 JSON）
+
+兜底铁律（不变量 I6）：任何解析失败、M1 不可用、信号拿不准——一律兜底
+mode="react"。理由：日常输入以短任务为主，react 的先验命中率最高；且它
+判错的代价（多绕几步）远小于 plan 判错（每题都交固定规划税）。
+
+reason 字段不是装饰：它随每次决策打印/持久化，是后续路由准确率评测的
+标注素材（素材库 7.7 eval 的数据源）。
+
+深层连接：Router 是 5.4 Subagent 编排的最简形——只做"派给谁"一个决策。
+"""
+import json
+import re
+from dataclasses import dataclass
+
+# ── M0 启发式的信号词表 ────────────────────────────────────────────────
+# 序列连接词：出现说明用户在描述"有先后依赖的多步骤"
+_SEQUENCE_WORDS = ("先", "再", "然后", "接着", "最后", "其次", "依次", "步骤", "分步")
+# 交付物名词：出现说明用户要的是"中间产物 + 最终成品"，而非一问一答
+_DELIVERABLES = ("报告", "清单", "方案", "总结", "文档", "表格", "调研", "计划", "对比")
+# 输入长度阈值：超过视为"描述了一个复杂任务"的弱信号
+_LONG_INPUT = 50
+
+
+@dataclass
+class Decision:
+    """路由决策：mode 是派发目标，reason 是判断依据（进日志的评测标注）。"""
+    mode: str      # "react" | "plan"
+    reason: str    # 人话版的判断依据
+
+
+def route(user_input: str, client=None, cfg=None) -> Decision:
+    """路由入口：M0 启发式先行，拿不准且有 client 时升级 M1 LLM 判别。
+
+    client/cfg 不传（或为 None）时只跑 M0——单测离线可用，不依赖真实 LLM。
+    """
+    decision = _route_heuristic(user_input)
+
+    # M0 有明确结论（置信信号 ≥2 或明确无信号）→ 直接用，省一次 LLM 调用
+    if not decision.reason.startswith("M0 拿不准"):
+        return decision
+
+    # M0 拿不准 → 升级 M1；连 client 都没有（纯离线场景）→ 兜底 react
+    if client is None or cfg is None:
+        return Decision(mode="react",
+                        reason=f"M0 拿不准且无 LLM 可用，兜底 react。{decision.reason}")
+    return _route_llm(user_input, client, cfg, m0_reason=decision.reason)
+
+
+def _route_heuristic(user_input: str) -> Decision:
+    """M0：规则打分。≥2 个 plan 信号→plan；0 信号且短输入→react；其余→待定。"""
+    seq_hits = [w for w in _SEQUENCE_WORDS if w in user_input]
+    deliv_hits = [w for w in _DELIVERABLES if w in user_input]
+    score = len(seq_hits) + len(deliv_hits) + (1 if len(user_input) > _LONG_INPUT else 0)
+
+    if score >= 2:
+        return Decision(
+            mode="plan",
+            reason=f"M0: 检出多步信号 seq={seq_hits} deliverable={deliv_hits} "
+                   f"score={score} → plan")
+    if score == 0 and len(user_input) <= _LONG_INPUT:
+        return Decision(
+            mode="react",
+            reason=f"M0: 无序列/交付物信号且输入较短（{len(user_input)} 字）→ react")
+    return Decision(
+        mode="react",
+        reason=f"M0 拿不准: score={score} seq={seq_hits} deliv={deliv_hits}，待 M1 复判")
+
+
+def _route_llm(user_input: str, client, cfg, m0_reason: str) -> Decision:
+    """M1：一次轻量 LLM 调用做判别。严格 JSON 输出，解析失败兜底 react（I6）。
+
+    解析策略仿 planner._parse_plan 的降级风格，但更简：先按标准 JSON 解析，
+    失败则正则直接抠 mode 字段，再失败兜底——三级递减，永远有返回值。
+    """
+    router_system = (
+        "你是范式路由器。判断用户输入适合哪种执行范式：\n"
+        '- "react"：一问一答、单点查询、0-1 次工具调用可完成\n'
+        '- "plan"：多步骤且有依赖、需要多种工具组合、要产出清单/报告等成品\n'
+        '只输出严格 JSON：{"mode": "react或plan", "reason": "一句话判断依据"}'
+    )
+    try:
+        response = client.chat.completions.create(
+            model=cfg.model,
+            messages=[
+                {"role": "system", "content": router_system},
+                {"role": "user", "content": user_input},
+            ],
+            temperature=0,   # 判别任务要确定性，不要创造性
+        )
+        content = (response.choices[0].message.content or "").strip()
+    except Exception as exc:   # 网络/配额等故障不能炸掉主流程 → 兜底
+        return Decision(mode="react",
+                        reason=f"M1 LLM 调用失败（{type(exc).__name__}），兜底 react。M0: {m0_reason}")
+
+    # 第一级：标准 JSON 解析
+    decision = _parse_mode_json(content)
+    if decision is None:
+        # 第二级：正则抠 mode 字段（LLM 爱在 JSON 外包话或代码围栏）
+        decision = _parse_mode_regex(content)
+    if decision is None:
+        # 第三级：兜底 react，reason 里留下 M1 的原始输出片段供人工排查
+        return Decision(mode="react",
+                        reason=f"M1 输出无法解析，兜底 react。原始输出: {content[:80]!r}")
+    return decision
+
+
+def _parse_mode_json(content: str) -> Decision | None:
+    """标准 JSON 解析；mode 值非法视同解析失败。"""
+    try:
+        data = json.loads(content)
+        mode = data.get("mode")
+        if mode in ("react", "plan"):
+            return Decision(mode=mode, reason=f"M1: {data.get('reason', '')}")
+    except (json.JSONDecodeError, AttributeError):
+        pass
+    return None
+
+
+def _parse_mode_regex(content: str) -> Decision | None:
+    """降级解析：正则直接抠 "mode": "..." 字段值。"""
+    match = re.search(r'"mode"\s*:\s*"(react|plan)"', content)
+    if match:
+        return Decision(mode=match.group(1), reason=f"M1(正则降级解析): {content[:80]}")
+    return None

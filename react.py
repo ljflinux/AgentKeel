@@ -1,0 +1,77 @@
+"""ReAct 内核——"推理→行动→观察"循环（v0.4 起从 agent-v0.1.py 抽出为模块）。
+
+为什么抽成模块：v0.1/v0.2 时代两个范式是两个独立脚本入口（文件名带连字符，
+Python 无法 import）；v0.4 引入统一入口 main.py 后，内核必须可导入才能被
+Router 派发。这也是 v0.6 Soul 文件化的第一步——本文件是纯 runtime：
+不含任何角色设定，角色由 runtime.build_system_prompt 注入。
+
+循环机制（对应素材库 4.1-4.5 的逐段解析）：
+    1. 构建首轮 messages：system（角色+环境注入）+ user（用户输入）
+    2. 调 LLM：模型看到全部历史，决定"调工具"还是"直接回答"
+    3. 有 tool_calls → 逐个执行工具，结果以 tool 角色按 tool_call_id 回填
+    4. 无 tool_calls → content 就是最终回答，循环结束
+    5. 达到 max_iterations 仍没回答 → 返回显式失败文案（不变量 I4：不静默）
+
+ReAct = Reason + Act：每次调用 LLM 都是它"重新想一遍"的时刻——规划不落在
+纸面上（对照 plan 内核），而在一次次临时决策中隐式展开。
+"""
+import json
+
+from provider import fit_context
+from runtime import build_system_prompt
+from tools import TOOL_SCHEMA, execute_tool
+
+
+def run_react(user_input: str, client, cfg, max_iterations: int) -> str:
+    """运行 ReAct 循环，返回最终回答文本。
+
+    参数：
+        user_input     用户本轮输入
+        client         provider 层创建的 OpenAI 兼容客户端
+        cfg            ProviderConfig（模型名 / 上下文窗口等）
+        max_iterations 循环上限——防模型"工具调用停不下来"的硬闸（兜底 F6）
+    """
+    # 首轮 messages：system 永远排第一（fit_context 的 I2 保证裁剪不丢它），
+    # 环境注入（今天的日期/工作目录）就住在这里——模型因此不需要时间工具
+    messages = [
+        {"role": "system", "content": build_system_prompt()},
+        {"role": "user", "content": user_input},
+    ]
+
+    for iteration in range(1, max_iterations + 1):
+        # 每次调用前过一遍上下文窗口守卫：超预算则滑动裁剪旧消息
+        #（system 前缀受 I2 保护不会被裁掉；单条超窗会 fail-fast 抛异常）
+        messages = fit_context(cfg, messages)
+
+        response = client.chat.completions.create(
+            model=cfg.model,
+            messages=messages,
+            tools=TOOL_SCHEMA,   # 工具能力说明：模型靠它决定"要不要调、怎么调"
+        )
+        message = response.choices[0].message
+
+        # 关键一步：把 assistant 消息原样追加进历史。
+        # 若它是工具调用决策，后续 tool 消息要靠它携带的 tool_call_id 配对（I1）
+        messages.append(message)
+
+        # 没有工具调用 = 模型认为信息够了，给出最终回答 → 循环出口
+        if not message.tool_calls:
+            return message.content
+
+        print(f"  [iter {iteration}] tool_calls: "
+              f"{[tc.function.name for tc in message.tool_calls]}")
+
+        # 逐个执行工具并以 tool 角色回填。
+        # tool_call_id 是调用与结果的配对凭证——顺序可以乱，配对不能断（I1）
+        for tool_call in message.tool_calls:
+            args = json.loads(tool_call.function.arguments or "{}")
+            result = execute_tool(tool_call.function.name, args)
+            print(f"    -> {tool_call.function.name}{args} = {result}")
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "content": result,
+            })
+
+    # 兜底出口：给显式失败文案而不是静默返回 None（不变量 I4）
+    return "已达最大迭代次数，Agent 未给出最终回答。"

@@ -12,6 +12,11 @@
 v0.3 变化：
 - client 与配置由 provider 层创建，各阶段签名统一为 (client, cfg, ...)
 - 子任务执行循环接入上下文窗口守卫（fit_context）
+
+v0.4 变化：
+- 各阶段 system prompt 统一走 runtime.build_system_prompt（角色 + 环境注入，
+  含当前日期/工作目录）；verbose 执行路径复用 EXECUTOR_SYSTEM，修复 prompt 漂移
+- 作为独立入口保留：统一入口（Router 自动派发）见 main.py
 """
 import json
 
@@ -19,9 +24,10 @@ import json
 from console import setup_utf8_console
 setup_utf8_console()
 
-from executor import _build_context, synthesize
+from executor import EXECUTOR_SYSTEM, _build_context, synthesize
 from planner import create_plan
 from provider import create_client, fit_context, load_provider_config
+from runtime import build_system_prompt
 from tools import TOOL_SCHEMA, execute_tool
 
 
@@ -68,7 +74,9 @@ def _execute_subtask_verbose(client, cfg, goal, plan, current_id, max_iter=5):
     """执行单个子任务，带详细打印。"""
     context = _build_context(goal, plan, current_id)
     messages = [
-        {"role": "system", "content": "你是任务执行器。完成当前子任务，可用工具辅助。"},
+        # 复用 executor.EXECUTOR_SYSTEM——v0.3 之前这里是一份弱化手抄副本
+        #（丢了全部规则），是 SPEC §11 prompt 漂移问题的实锤，v0.4 修复
+        {"role": "system", "content": build_system_prompt(EXECUTOR_SYSTEM)},
         {"role": "user", "content": context},
     ]
 
@@ -103,7 +111,7 @@ def main():
     cfg = load_provider_config()
     client = create_client(cfg)
 
-    print(f"\n[Agent v0.3 — Plan-and-Execute] provider={cfg.provider} "
+    print(f"\n[Agent v0.4 — Plan-and-Execute] provider={cfg.provider} "
           f"| model={cfg.model} | context_window={cfg.context_window}")
     print("[Agent] 输入目标开始，输入 q 退出。\n")
 

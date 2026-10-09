@@ -10,7 +10,6 @@
 3. 在 TOOL_FUNCTIONS 注册
 """
 import os
-from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -24,17 +23,13 @@ load_dotenv()
 # ────────────────────────────────────────────────────────────────────────
 WORKSPACE_ROOT = os.getenv("AGENT_WORKSPACE")  # 例如 D:\VibeCoding\AgentClaw
 
-
-# ────────────────────────────────────────────────────────────────────────
-# 工具 1：获取当前时间
-# ────────────────────────────────────────────────────────────────────────
-def get_current_time() -> str:
-    """返回当前时间字符串。"""
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+# v0.4 移除 get_current_time：日期属于"进程内已知且零成本"的环境事实，
+# 改由 runtime.build_system_prompt 在启动时注入 system prompt（SPEC §4-9）。
+# 工具应留给进程外的世界事实（网页/天气/文件系统）。
 
 
 # ────────────────────────────────────────────────────────────────────────
-# 工具 2：Tavily 搜索
+# 工具 1：Tavily 搜索
 # ────────────────────────────────────────────────────────────────────────
 def tavily_search(query: str, max_results: int = 5) -> str:
     """用 Tavily 搜索 query，返回前 max_results 条结果的标题/URL/摘要。"""
@@ -72,7 +67,7 @@ def tavily_search(query: str, max_results: int = 5) -> str:
 
 
 # ────────────────────────────────────────────────────────────────────────
-# 工具 3：和风天气（QWeather）当前天气
+# 工具 2：和风天气（QWeather）当前天气
 # ────────────────────────────────────────────────────────────────────────
 def _qweather_geo_lookup(city: str, api_key: str, host: str) -> tuple[str, str] | None:
     """把城市名解析为 LocationID，返回 (LocationID, 标准城市名)；失败返回 None。"""
@@ -128,7 +123,7 @@ def qweather_now(location: str) -> str:
 
 
 # ────────────────────────────────────────────────────────────────────────
-# 工具 4：Windows 列目录（跨平台实现）
+# 工具 3：Windows 列目录（跨平台实现）
 # ────────────────────────────────────────────────────────────────────────
 def _resolve_path(path: str) -> Path:
     """解析路径：相对路径基于 WORKSPACE_ROOT（若设置），否则基于 cwd。"""
@@ -173,7 +168,7 @@ def list_dir(path: str = ".") -> str:
 
 
 # ────────────────────────────────────────────────────────────────────────
-# 工具 5：读文件（只读，带行数上限）
+# 工具 4：读文件（只读，带行数上限）
 # ────────────────────────────────────────────────────────────────────────
 def read_file(path: str, max_lines: int = 100, start_line: int = 0) -> str:
     """读取文本文件，默认最多 100 行（防误读大文件）。"""
@@ -222,18 +217,6 @@ def read_file(path: str, max_lines: int = 100, start_line: int = 0) -> str:
 # 注册：TOOL_SCHEMA 喂给 LLM，TOOL_FUNCTIONS 给执行器用
 # ────────────────────────────────────────────────────────────────────────
 TOOL_SCHEMA = [
-    {
-        "type": "function",
-        "function": {
-            "name": "get_current_time",
-            "description": "获取当前时间，格式为 YYYY-MM-DD HH:MM:SS。",
-            "parameters": {
-                "type": "object",
-                "properties": {},
-                "required": [],
-            },
-        },
-    },
     {
         "type": "function",
         "function": {
@@ -318,7 +301,6 @@ TOOL_SCHEMA = [
 
 
 TOOL_FUNCTIONS = {
-    "get_current_time": get_current_time,
     "tavily_search": tavily_search,
     "qweather_now": qweather_now,
     "list_dir": list_dir,

@@ -1,0 +1,60 @@
+"""AgentClaw 统一入口（v0.4）——单一 REPL + Router 自动派发双内核。
+
+v0.4 之前的形态：agent-v0.1.py（ReAct）与 agent.py（Plan-and-Execute）是
+两个独立入口，用户必须自己选对。v0.4 起统一到这里：每条输入先过 Router
+判断范式，再派发给对应内核——用户只管提问，不再关心执行范式。
+
+派发逻辑：
+    decision = route(输入)          # M0 启发式，拿不准升级 M1 LLM 判别
+    mode == "react" → react.run_react()        # 推理-行动循环（原 v0.1）
+    mode == "plan"  → agent.run_agent()        # 规划-执行三阶段（原 v0.2）
+
+可观测性（SPEC §17）：每轮把路由决策（mode + reason）打印出来——reason
+是未来路由准确率评测的标注素材，先从控制台日志起步。
+
+历史入口保留：agent-v0.1.py / agent.py 仍可独立运行，用于教学对照
+（"没有 Router 时用户自己选范式"正是 v0.4 存在理由的反衬）。
+"""
+import os
+
+# 必须在所有 print 之前调用
+from console import setup_utf8_console
+setup_utf8_console()
+
+from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
+from provider import create_client, load_provider_config
+from react import run_react                      # ReAct 推理-行动循环
+from router import route
+
+
+def main():
+    cfg = load_provider_config()
+    client = create_client(cfg)
+    max_iter = int(os.getenv("MAX_ITERATIONS", "10"))
+
+    print(f"[Agent v0.4 — Router] provider={cfg.provider} | model={cfg.model} "
+          f"| context_window={cfg.context_window}")
+    print("[Agent] 输入任务开始，输入 q 退出。范式由 Router 自动选择。\n")
+
+    while True:
+        user_input = input("你: ").strip()
+        if user_input.lower() in {"q", "quit", "exit"}:
+            break
+        if not user_input:
+            continue
+
+        # ── 路由：每条输入判一次（消息级粒度，会话级锁定待实测）──
+        decision = route(user_input, client, cfg)
+        print(f"[router] mode={decision.mode} | {decision.reason}")
+
+        # ── 派发：两个内核签名不同，各按各的方式调 ──
+        if decision.mode == "plan":
+            answer = run_plan_flow(user_input, client, cfg)
+        else:
+            answer = run_react(user_input, client, cfg, max_iter)
+
+        print(f"\nAgent: {answer}\n")
+
+
+if __name__ == "__main__":
+    main()

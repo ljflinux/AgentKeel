@@ -10,11 +10,12 @@
 import json
 import re
 
+from runtime import build_system_prompt
+
 
 PLANNER_SYSTEM = """你是任务规划器。根据用户目标，拆分成 3-7 个可独立执行的子任务。
 
 可用工具（你可以假设执行器能调用这些）：
-- get_current_time: 获取当前时间
 - tavily_search: 联网搜索（query, max_results）
 - qweather_now: 查询城市当前天气（location）
 - list_dir: 列出目录内容（path）
@@ -36,11 +37,15 @@ PLANNER_SYSTEM = """你是任务规划器。根据用户目标，拆分成 3-7 �
 
 
 def create_plan(client, cfg, goal: str) -> list[dict]:
-    """生成任务计划，返回 [{"id": 1, "task": "..."}, ...]"""
+    """生成任务计划，返回 [{"id": 1, "task": "..."}, ...]
+
+    system 用 build_system_prompt 包装：角色设定（PLANNER_SYSTEM）+ 环境注入
+    （当前日期等）——保证 plan 内核的首条消息也是 system 且含环境信息（AC7）。
+    """
     response = client.chat.completions.create(
         model=cfg.model,
         messages=[
-            {"role": "system", "content": PLANNER_SYSTEM},
+            {"role": "system", "content": build_system_prompt(PLANNER_SYSTEM)},
             {"role": "user", "content": f"用户目标：{goal}\n\n请输出规划："},
         ],
         temperature=0.3,
