@@ -754,7 +754,7 @@ compaction 共享技术）。此后 recall 可同时检索"事实记忆"和"历�
 + 取得精（按需 top-k 注入）——全量回放既撑爆预算（5.2）又稀释注意力，
 "记住一切"的正确姿势是"能查到一切"。
 
-### 5.4 Subagent 专家架构【设计】
+### 5.4 Subagent 专家架构【已实现 ✅ v0.6】
 
 **本节回答的问题：怎么从"一个 Agent"长成"专家团队"，而不失控？**
 
@@ -887,7 +887,17 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 + Multiple Souls`——Multi-Agent 的准确说法不是"多个 Agent"，
 而是"一套环境，多种认知角色"。
 
-### 5.5 范式路由：入口处判断走 ReAct 还是 Plan-and-Execute【设计】
+> **【v0.6 实现注记】**（2026-10-09）本节 Multi Role 已在 AgentClaw 落地：
+> `souls/*.md` 配置即角色（description 简历 + tools 白名单 + 正文角色设定）；
+> `soul.tools_for_soul` 裁剪双注册表 = ToolScope；`subagent.delegate(soul,
+> task)` = Lead 路由（5.4.4），SubAgent 独立 messages 只回传结论 =
+> 上下文隔离；`subagent.register()` 运行时注册三张表 = 7.6 Extensions
+> 原型位。递归深度 open question 的 v0.6 答案：硬性 = 1（schema 裁剪 +
+> execute_tool 硬校验双防线，不变量 I12）——需要"派活的专家（PM）"之日
+> 才重开多层决策（5.4.8 演进次序）。上面表格中"路由/递归深度"两行的
+> "未有/未设计"状态自 v0.6 起作废。
+
+### 5.5 范式路由：入口处判断走 ReAct 还是 Plan-and-Execute【已实现 ✅ v0.4】
 
 **本节回答的问题：两范式各有代价（1.3 实测：简单任务 Plan 多付一倍税，
 复杂任务 ReAct 绕路），能否在入口自动选对？**

@@ -9,6 +9,60 @@
 
 ---
 
+## v0.6 — Soul 文件化 + SubAgent（2026-10-09）
+
+**本版回答的问题**：从"一个 Agent"长成"专家团队"，一定要写 N 套代码吗？
+换角色、加专家，能不能只动配置不动代码？
+
+### 新增
+- **`souls/*.md`——配置即角色**（7.4 Prompt 资产化落地）：frontmatter
+  （description 简历 + tools 白名单）+ 正文（角色 system prompt）。
+  新增一位专家 = 新建一份 markdown，零代码。示例：`analyst.md`（只读
+  研究员：搜索/读文件）、`devops.md`（运维专家：bash/写文件）
+- `soul.py`：Soul 加载/解析/工具过滤。frontmatter 只用 YAML 极小子集手写
+  解析——不引 pyyaml（依赖最小化），解析器本身是教学素材。name = 文件名
+  （单一事实源，防 prompt 漂移的老教训）；路径注入防护
+- **`delegate(soul, task)` 工具**：Lead 自主决定派谁、干什么（5.4.4 Lead
+  路由）。SubAgent 以**独立 messages** 跑同一个 run_react 循环，只把最终
+  结论回传——专家的搜索结果/命令输出不污染 Lead 上下文（5.4.3，
+  省 Token 是表，判断质量是里）
+- `subagent.register()`：运行时原子注册三张表（schema/functions/permission）
+  ——**7.6 Extensions「向核心注册新能力」的原型位**。soul 参数用 enum
+  列出合法角色名，能力说明书自解释
+- `tests/test_v06_offline.py`：9 项离线单测（Soul 解析、工具过滤、深度 1
+  双防线、register 幂等、delegate 端到端——假客户端剧本）
+
+### 变更
+- `react.run_react` 参数化接受 `soul=None`——**Agent = Soul + Shared
+  Runtime** 的落地点：同一份循环代码，大脑（system prompt）与手脚
+  （工具表）由 Soul 决定，runtime 零复制
+- 工具白名单**纵深防御**两处生效：TOOL_SCHEMA 裁剪（模型看不到）+
+  `execute_tool` 新增 allowed_tools 硬校验（幻觉调用被拒）
+- 环境块注入专家花名册（Lead 选人依据）；SubAgent 不注入——
+  `build_system_prompt(include_experts=)` 是 5.4.3 ContextProjector 的
+  最小演示：同一世界，投影不同
+
+### 设计决策
+- **递归深度硬性 = 1**（SPEC open question 的 v0.6 答案）：SubAgent 工具表
+  强制剔除 delegate——白名单不写、显式写了、不限工具，三种情况都拿不到
+  （不变量 I12）。防派生失控；多层团队（Lead→PM→专家）留给 v0.7+ 重开决策
+- 示例专家没有 pm：协调职能 v0.6 由 Lead 承担（5.4.4），恰好是深度 1 的
+  自然推论——需要"派活的专家"之日，就是重开递归深度之时
+
+### SPEC 同步
+- I12（深度 1 双防线）、AC10（delegate 端到端）/AC11（白名单可见性）；
+  §3 领域规则（Soul/SubAgent/深度 1）、§4 机制 10、§7 Soul 文件契约、
+  §10 SubAgent 状态机、§18 勾选
+
+### 学习要点
+- 反模式警告（5.4.2）：不要做成 N 套完整 Agent——共享身体（runtime/
+  world model/工具集），不同大脑（Soul）；否则为了管理 N 个 Agent 又得
+  开发"管理 Agent 的 Agent"
+- 最小权限的配置化：`tools:` 一行就是 ToolScope，专家只拿自己领域的工具
+- 运行时注册 = 扩展系统的种子：register() 三张表原子写入，幂等可重入
+
+---
+
 ## v0.5 — bash / 写文件工具 + 最小安全门（2026-10-09）
 
 **本版回答的问题**：Agent 只会读不会写，能干的事太有限；但一旦能写、能执行

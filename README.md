@@ -9,6 +9,12 @@
 > LLM 是无状态服务；Harness 通过循环、提示词工程、工具调用、观察把它有状态化；
 > 你感受到的"有记忆、能自主运行的智能体"，全部是 Harness 制造的。
 
+v0.6 起多角色一句话：
+
+> **SubAgent = Soul + Shared Runtime**
+> 专家团队不是造 N 套 Agent，而是同一份 runtime 循环 + `souls/` 下的几份
+> markdown——配一份文件就是一位专家，Lead 用 delegate 工具自主派活。
+
 ## 快速开始
 
 ```bash
@@ -42,9 +48,12 @@ python tests/test_v04_offline.py
 
 ```
 main.py            统一入口：REPL + Router 派发（v0.4）
-react.py           ReAct 内核：推理→行动→观察循环
+react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化）
 router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react
-runtime.py         环境注入：启动快照（日期/工作目录）写入 system prompt
+runtime.py         环境注入：启动快照（日期/工作目录/可用专家）写入 system prompt
+soul.py            Soul 加载与工具过滤（v0.6）：souls/*.md 配置即角色
+subagent.py        SubAgent 派生（v0.6）：delegate 工具 + register() 注册
+souls/             角色配置：analyst.md（只读研究）/ devops.md（运维专家）
 agent.py           Plan-and-Execute 三阶段流程（Planner→Executor→Synthesizer）
 planner.py         规划器：目标 → 子任务 JSON 清单（三级降级解析）
 executor.py        执行器/综合器：逐个子任务执行 + 汇总
@@ -70,6 +79,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.3 | Provider 层——配置换厂商，上下文窗口守卫 |
 | v0.4 | Router + 环境注入——单一入口自动选范式，日期进 system prompt |
 | v0.5 | bash/write_file + 最小安全门——Agent 首次能改世界，信任分级确认 |
+| v0.6 | Soul 文件化 + SubAgent——一份 markdown 一个专家，delegate 派活 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 

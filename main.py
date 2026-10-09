@@ -22,6 +22,7 @@ from console import setup_utf8_console
 setup_utf8_console()
 
 from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
+import subagent                                  # SubAgent 派生（v0.6）
 from provider import (LLMUnavailableError, create_client,
                       load_provider_config)
 from react import run_react                      # ReAct 推理-行动循环
@@ -33,7 +34,12 @@ def main():
     client = create_client(cfg)
     max_iter = int(os.getenv("MAX_ITERATIONS", "10"))
 
-    print(f"[Agent v0.4 — Router] provider={cfg.provider} | model={cfg.model} "
+    # v0.6：SubAgent 共享运行时注入 + delegate 工具注册（幂等）。
+    # 注册后 Lead 的工具表多出 delegate——"一套环境，多种认知角色"
+    subagent.set_context(client, cfg, max_iter)
+    subagent.register()
+
+    print(f"[Agent v0.6 — Router] provider={cfg.provider} | model={cfg.model} "
           f"| context_window={cfg.context_window}")
     if not os.getenv("AGENT_WORKSPACE"):
         # 沙箱缺失警告：write_file 将可写任意路径（tools.py 的

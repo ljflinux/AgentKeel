@@ -499,15 +499,22 @@ def parse_tool_arguments(raw) -> tuple[dict, str | None]:
     return args, None
 
 
-def execute_tool(name: str, arguments: dict, confirm=None) -> str:
+def execute_tool(name: str, arguments: dict, confirm=None,
+                 allowed_tools=None) -> str:
     """根据工具名执行对应函数；write/execute 权限先过确认门。
 
     confirm 参数：确认回调 (description) -> bool。生产入口不传即走 REPL
     交互（_default_confirm）；单测传入假回调即可覆盖允许/拒绝两条路径。
     "唯一收口 + 回调注入"也是 7.6 Extensions approval 钩子的原型位。
+
+    allowed_tools（v0.6）：当前角色可用的工具集合；None = 不限（主 Agent）。
+    这是 Soul 工具白名单的第二道防线——schema 已让模型看不到未授权工具，
+    这里再挡一次幻觉调用（纵深防御，两道防线都在同一处收口）。
     """
     if name not in TOOL_FUNCTIONS:
         return f"错误：未知工具 {name}"
+    if allowed_tools is not None and name not in allowed_tools:
+        return f"错误：当前角色无权使用工具 {name}（已按角色权限裁剪）"
 
     level = TOOL_PERMISSION.get(name, "execute")
     # 三级判定：read 无条件放行；execute 恒需确认（I9，白名单对它无效）；

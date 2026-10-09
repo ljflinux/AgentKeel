@@ -18,10 +18,12 @@ ReAct = Reason + Act：每次调用 LLM 都是它"重新想一遍"的时刻—�
 
 from provider import chat_completion, fit_context
 from runtime import build_system_prompt
-from tools import TOOL_SCHEMA, execute_tool, parse_tool_arguments
+from soul import Soul, tools_for_soul
+from tools import TOOL_FUNCTIONS, TOOL_SCHEMA, execute_tool, parse_tool_arguments
 
 
-def run_react(user_input: str, client, cfg, max_iterations: int) -> str:
+def run_react(user_input: str, client, cfg, max_iterations: int,
+              soul: Soul | None = None) -> str:
     """运行 ReAct 循环，返回最终回答文本。
 
     参数：
@@ -29,11 +31,27 @@ def run_react(user_input: str, client, cfg, max_iterations: int) -> str:
         client         provider 层创建的 OpenAI 兼容客户端
         cfg            ProviderConfig（模型名 / 上下文窗口等）
         max_iterations 循环上限——防模型"工具调用停不下来"的硬闸（兜底 F6）
+        soul           角色配置（v0.6）：None = 默认主 Agent（全部工具）；
+                       传入 Soul = SubAgent——system prompt 与工具表都由
+                       Soul 决定（Agent = Soul + Shared Runtime 的落地点）
     """
+    # Soul 参数化：同一份循环代码，不同的大脑与工具范围。
+    # SubAgent 的 allowed_tools 在两处生效——schema 裁剪（模型看不到）
+    # 与 execute_tool 的 allowed_tools 硬校验（幻觉调用也被拒）
+    if soul is not None:
+        tool_schema, tool_functions = tools_for_soul(soul)
+        base_prompt = soul.system
+    else:
+        tool_schema, tool_functions = TOOL_SCHEMA, TOOL_FUNCTIONS
+        base_prompt = None
+
     # 首轮 messages：system 永远排第一（fit_context 的 I2 保证裁剪不丢它），
-    # 环境注入（今天的日期/工作目录）就住在这里——模型因此不需要时间工具
+    # 环境注入（今天的日期/工作目录）就住在这里——模型因此不需要时间工具。
+    # SubAgent 不注入专家花名册（它是 Lead 的选人依据，投影因角色而异）
     messages = [
-        {"role": "system", "content": build_system_prompt()},
+        {"role": "system",
+         "content": build_system_prompt(base_prompt,
+                                        include_experts=soul is None)},
         {"role": "user", "content": user_input},
     ]
 
@@ -45,7 +63,7 @@ def run_react(user_input: str, client, cfg, max_iterations: int) -> str:
         # LLM 调用统一走 provider 收口（进度打印/重试/异常翻译都在那里）；
         # 本层不再直接触碰 SDK。断连多次失败会抛 LLMUnavailableError，
         # 由入口 main.py 兜底——循环本体不负责网络恢复策略（SPEC F1）
-        response = chat_completion(client, cfg, messages, tools=TOOL_SCHEMA)
+        response = chat_completion(client, cfg, messages, tools=tool_schema)
         message = response.choices[0].message
 
         # 关键一步：把 assistant 消息原样追加进历史。
@@ -69,7 +87,8 @@ def run_react(user_input: str, client, cfg, max_iterations: int) -> str:
             if parse_error:
                 result = parse_error
             else:
-                result = execute_tool(tool_call.function.name, args)
+                result = execute_tool(tool_call.function.name, args,
+                                      allowed_tools=set(tool_functions))
             print(f"    -> {tool_call.function.name}{args} = {result}")
             messages.append({
                 "role": "tool",

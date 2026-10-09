@@ -6,12 +6,16 @@
   今天几号，成本差一个数量级。
 - 世界事实（网页内容、天气）：进程外，只能靠工具查询。
 
-v0.6 演进位：本模块就是未来 Soul 文件化的落点——届时角色设定（现在硬编码在
-AGENT_BASE_PROMPT）与环境注入（这里）都将由 soul/*.md 配置文件参数化，
-runtime 不再认识任何具体角色。
+v0.6 已落地：角色可由 souls/*.md 配置（Agent = Soul + Shared Runtime），
+AGENT_BASE_PROMPT 只是"没有指定角色时的默认 Soul"。环境块新增"可用专家"
+清单——Lead 选人需要的信息同样是进程内已知事实；SubAgent 不注入
+（include_experts=False），它是 5.4.3 ContextProjector 的最小演示：
+同一个世界，不同角色看到不同的投影。
 """
 import os
 from datetime import datetime
+
+from soul import list_souls, load_soul
 
 # %A 在 Windows 上输出英文星期名，自己映射成中文
 _WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -49,11 +53,36 @@ def snapshot_env() -> str:
             f"- 工作目录：{workspace}")
 
 
-def build_system_prompt(base: str | None = None) -> str:
+def _experts_block() -> str:
+    """把 souls/ 目录的专家清单格式化成 Lead 的"花名册"（5.4.4 选人依据）。
+
+    每个专家一行"名字: 简历"——Lead 靠 description 决定派谁，
+    而不是靠猜。目录为空返回空串（环境块相应少一节）。
+    """
+    names = list_souls()
+    if not names:
+        return ""
+    lines = ["- 可用专家（用 delegate 工具派活，soul 参数取名字）："]
+    for n in names:
+        lines.append(f"  * {n}: {load_soul(n).description}")
+    return "\n".join(lines)
+
+
+def build_system_prompt(base: str | None = None,
+                        include_experts: bool = True) -> str:
     """构建带环境注入的 system prompt。
 
-    base 为空时用 Agent 基础角色设定；各阶段（planner/executor/synthesizer）
-    传入自己的角色 prompt，环境块统一追加——保证"任意入口的首条消息都是
-    system 且含当前日期"（SPEC 不变量 I2 / 验收 AC7）。
+    base 为空时用默认角色（AGENT_BASE_PROMPT，即"主 Agent"）；各阶段
+    （planner/executor/synthesizer）传入自己的角色 prompt，环境块统一追加
+    ——保证"任意入口的首条消息都是 system 且含当前日期"（不变量 I2/AC7）。
+
+    include_experts（v0.6）：SubAgent 传 False——专家清单是 Lead 的选人
+    依据，SubAgent 没有 delegate 工具，看到花名册只会徒增干扰。
+    同一环境，投影不同（ContextProjector 的最小演示）。
     """
-    return f"{base or AGENT_BASE_PROMPT}\n\n{snapshot_env()}"
+    env = snapshot_env()
+    if include_experts:
+        experts = _experts_block()
+        if experts:
+            env += "\n" + experts
+    return f"{base or AGENT_BASE_PROMPT}\n\n{env}"

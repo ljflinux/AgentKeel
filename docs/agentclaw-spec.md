@@ -23,7 +23,8 @@ Authority）；Design Intent 人机协同；L4 内部接口与 L5 实现授权 A
 多厂商 provider（OpenAI 兼容协议）；6 个本地工具【v0.4：移除 get_current_time；
 v0.5：+write_file/bash，4→6，配权限分级与确认门】；上下文窗口守卫（滑动裁剪 +
 fail-fast）；【v0.4】范式路由（入口判断走哪个内核）+ 环境注入（启动时把系统时间
-写进 system prompt，替代时间工具）。
+写进 system prompt，替代时间工具）；【v0.6】Soul 文件化 + SubAgent（souls/*.md
+配置即角色；delegate 工具派活；工具白名单纵深防御；递归深度硬性 = 1）。
 
 **不做**（每项挂演进锚点）：会话持久化与跨问题记忆（→5.3 M1-M4）；并发/多用户
 （N/A 教学项目）；流式输出（→5.6 待解决）；多模态（→5.6 待解决）；prompt 注入
@@ -34,8 +35,10 @@ fail-fast）；【v0.4】范式路由（入口判断走哪个内核）+ 环境�
 
 **核心对象**：Agent（循环体）、Message（user / assistant / tool / system 四角色）、
 ToolCall、Tool（tavily_search / qweather_now / list_dir / read_file /【v0.5】
-write_file / bash；get_current_time 于【v0.4】移除——时间改由环境注入，见 §4-9）、
-Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason)。
+write_file / bash /【v0.6】delegate；get_current_time 于【v0.4】移除——时间改由
+环境注入，见 §4-9）、Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason)、
+【v0.6】Soul（name/description/system/allowed_tools，从 souls/*.md 加载）、
+SubAgent（Soul 实例化的 run_react 调用，上下文隔离，只回传最终结论）。
 
 **领域规则**：
 - assistant 消息的每个 tool_call 必须以 tool 消息按 tool_call_id 一一配对回填
@@ -43,9 +46,11 @@ Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason)。
 - 模型能力（窗口大小）属于模型本身，不属于配置——配置的模型名只是"请求名"
 - 【v0.5】工具按危险度三级分类：read（只读）/ write（改世界状态）/
   execute（任意命令执行）；未登记的新工具默认按 execute 对待
-- 【审计轮】**沙箱 ≠ 沙盒**：AGENT_WORKSPACE 沙箱只约束文件工具的 path
-  参数；bash 是任意命令执行，可触达沙箱外的一切——它的安全边界只有
-  execute 级确认门（I9），即"人在环路"，不是技术隔离
+- 【v0.6】Agent = Soul + Shared Runtime：同一份循环代码，角色与工具范围由
+  Soul 配置决定；SubAgent 的 messages 从零开始（上下文隔离），只回传最终结论
+- 【v0.6】SubAgent 的工具表 = 白名单裁剪 **且强制剔除 delegate**（深度 1）；
+  白名单两处生效：TOOL_SCHEMA 裁剪（模型看不到）+ execute_tool allowed_tools
+  硬校验（幻觉调用被拒）——纵深防御
 
 ## 4. Mechanism
 
@@ -63,6 +68,12 @@ Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason)。
    工具调用。**工具 vs 注入的边界判据：答案是否进程内已知且零成本**——日期/
    工作目录是环境事实（进程内已知，注入）；天气/网页是世界事实（进程外，工具）。
    用一次工具调用才知道今天几号，成本差一个数量级（图书素材）
+10. 【v0.6】SubAgent 派生——Lead 调 delegate(soul, task)，SubAgent 以独立
+   messages 跑同一个 run_react 循环（Agent = Soul + Shared Runtime），只把
+   最终结论回传 Lead 的上下文。delegate 经 register() 运行时注册进三张表
+   （schema/functions/permission）——7.6 Extensions「向核心注册新能力」的
+   原型位。专家花名册注入 Lead 的环境块、不注入 SubAgent（5.4.3
+   ContextProjector 最小演示：同一世界，投影不同）
 
 ## 5. Architecture（SDD 六问 · 单进程版）
 
@@ -93,6 +104,9 @@ Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason)。
   AGENT_AUTO_APPROVE 免确认
 - .env 配置键：LLM_API_KEY / LLM_MODEL / LLM_BASE_URL / LLM_CONTEXT_WINDOW /
   【v0.5】AGENT_AUTO_APPROVE（旧键 ZHIPUAI_* / ZAI_BASE_URL 兼容读取）
+- 【v0.6】Soul 文件契约：souls/<name>.md——YAML 子集 frontmatter
+  （description 必填；tools 可选白名单）+ 正文（角色 system prompt）；
+  name = 文件名（单一事实源）。 Lead 的环境块注入花名册（name+description）
 - CLI 协议：stdin 逐行输入，q/quit/exit 退出
 - 端点假设：OpenAI 兼容协议（/chat/completions + tools 参数）
 
@@ -119,6 +133,8 @@ Windows 控制台 GBK → setup_utf8_console 统一 UTF-8；全部秘密走 .env
 问答循环:  start → [llm_call → (tool_calls? → tool_exec → llm_call)*] → answer → REPL
 Subtask:   pending → in_progress → done            （无失败态：超时靠固定文案兜底，见 F3）
 【v0.4】Router:  user_input → Decision{react|plan, reason} → 派发对应内核
+【v0.6】SubAgent: Lead 循环 --delegate(soul,task)--> 独立 SubAgent 循环（深度 1）
+                 --最终结论--> 回填 Lead 的 tool 消息
 ```
 
 ## 11. Failure Model
@@ -152,6 +168,8 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I7 | 【v0.4】两内核对任何输入的最终回答必须是非空字符串 | AC6 |
 | I8 | 【v0.5】沙箱逃逸不得发生：文件写/执行类操作的目标必须在工作区内（校验失败直接拒绝，不产生部分写入） | 单测（越界路径拒绝） |
 | I9 | 【v0.5】危险操作未经确认不得执行：execute 级恒需人工确认，AUTO_APPROVE 对其无效；拒绝路径不得执行、不得抛异常 | 单测（恒触发回调 + 拒绝后不落盘） |
+| I12 | 【v0.6】递归深度硬性 = 1：SubAgent 的工具表在任何白名单配置下都不含 delegate；白名单双防线（schema 裁剪 + execute_tool 硬校验）同时生效 | 单测（三种白名单配置均剔除 + 幻觉调用被拒） |
+
 
 ## 13. Acceptance Criteria
 
@@ -168,6 +186,9 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC7 | 【v0.4】任意入口 | 构建首轮 messages | messages[0] 为 system 且含当前日期；TOOL_SCHEMA 中无 get_current_time |
 | AC8 | 【v0.5】bash 工具 | 确认 y / 确认 n | y：命令执行，exit_code/stderr 回填模型；n：不执行，拒绝文案返回模型且模型不复述命令原文之外的内容 |
 | AC9 | 【v0.5】write_file | 工作区内路径 / 工作区外路径 | 区内：确认后写入成功；区外：直接拒绝（沙箱边界，不经确认环节） |
+| AC10 | 【v0.6】注册后 Lead 收到专项任务 | Lead 调 delegate(soul, task) | SubAgent 以独立上下文执行并回传最终结论；Lead 汇总出非空回答；全程一个共享 client |
+| AC11 | 【v0.6】带白名单的 Soul | 检查 SubAgent 工具可见性并尝试未授权调用 | schema 只含白名单工具；execute_tool 对白名单外调用返回"无权"文案 |
+
 
 ## 14. SLO
 
@@ -178,7 +199,8 @@ N/A。单用户教学项目无可靠性目标。自设约束：冒烟套件可�
 
 三层：① 单测（provider 纯函数：fit_context T1-T4、_parse_plan、配置键解析、
 【v0.4】Router 判定与兜底、【v0.5 patch】chat_completion 重试与异常翻译——
-假客户端注入故障、参数解析防护）；② 冒烟脚本（AC1-AC6，脚本化产出 Evidence）；
+假客户端注入故障、参数解析防护、【v0.6】Soul 解析/工具过滤/深度 1/delegate
+端到端——假客户端剧本）；② 冒烟脚本（AC1-AC6，脚本化产出 Evidence）；
 ③ 人工 REPL 观察（教学演示本体）。无 CI（本地运行）。
 
 **版本收尾四步**（2026-10-09 审计轮后固化。教训：v0.5 提交时 14 项单测全绿，
@@ -204,11 +226,12 @@ N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。唯�
 
 **顺序**：【v0.4】Router + 时间注入 ✅ → 【v0.5】bash / 文件编辑工具 + 7.2
 最小安全门 ✅（bash 是首个危险工具，信任边界跃迁，图书素材）→ 【v0.6】
-Soul 文件化 + SubAgent（5.4 落地：runtime 与角色/soul/system prompt 分离，
-配置即角色——项目经理 + 专家 SubAgent 只是几份 markdown；7.4 Prompt 资产化
-合流）→ 【v0.7+】5.2 预算 L1-L4、5.3 记忆 M1-M4（补齐 system prompt 其余
-缺口）、7.6 Extensions（approval 钩子的正式化——execute_tool 收口 +
-confirm 回调注入已是其原型）。
+Soul 文件化 + SubAgent ✅（5.4 落地 Multi Role：souls/*.md 配置即角色，
+delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open question
+"递归深度"的 v0.6 答案 = 硬性 1，多层团队留给 v0.7+）→ 【v0.7+】5.2 预算
+L1-L4、5.3 记忆 M1-M4（补齐 system prompt 其余缺口）、7.6 Extensions 正式化
+（register() + execute_tool 收口 + confirm 回调注入已是其原型）、多层
+SubAgent（Lead→PM→专家，重开"递归深度"决策）。
 
 **保留扩展点**：双注册表（加工具不改循环）、provider（换厂商不改业务）、
 输入入口（Router/Extensions 钩子位）、execute_tool 收口（审批钩子位）。
