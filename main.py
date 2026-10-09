@@ -35,10 +35,23 @@ def main():
 
     print(f"[Agent v0.4 — Router] provider={cfg.provider} | model={cfg.model} "
           f"| context_window={cfg.context_window}")
+    if not os.getenv("AGENT_WORKSPACE"):
+        # 沙箱缺失警告：write_file 将可写任意路径（tools.py 的
+        # _ensure_in_workspace 在 WORKSPACE_ROOT 为空时直接放行）
+        print("[警告] 未设置 AGENT_WORKSPACE：文件工具没有沙箱边界，"
+              "建议在 .env 中配置（示例见 .env.example）。")
     print("[Agent] 输入任务开始，输入 q 退出。范式由 Router 自动选择。\n")
 
     while True:
-        user_input = input("你: ").strip()
+        try:
+            user_input = input("你: ").strip()
+        except EOFError:
+            # 管道喂入结束（printf ... | python main.py）不再裸 traceback
+            print("\n[Agent] 输入结束，退出。")
+            break
+        except KeyboardInterrupt:
+            print("\n[Agent] 收到 Ctrl+C，退出。")
+            break
         if user_input.lower() in {"q", "quit", "exit"}:
             break
         if not user_input:
@@ -59,6 +72,10 @@ def main():
                 answer = run_react(user_input, client, cfg, max_iter)
         except LLMUnavailableError as e:
             answer = str(e)
+        except KeyboardInterrupt:
+            # 任务执行中的 Ctrl+C = 取消本轮，不是退出整个 REPL
+            print("\n[Agent] 本轮任务已取消（Ctrl+C）。")
+            continue
 
         print(f"\nAgent: {answer}\n")
 

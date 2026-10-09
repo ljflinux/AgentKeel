@@ -18,7 +18,6 @@ v0.4 变化：
   含当前日期/工作目录）；verbose 执行路径复用 EXECUTOR_SYSTEM，修复 prompt 漂移
 - 作为独立入口保留：统一入口（Router 自动派发）见 main.py
 """
-import json
 
 # 必须在所有 print 之前调用
 from console import setup_utf8_console
@@ -28,7 +27,7 @@ from executor import EXECUTOR_SYSTEM, _build_context, synthesize
 from planner import create_plan
 from provider import create_client, fit_context, load_provider_config
 from runtime import build_system_prompt
-from tools import TOOL_SCHEMA, execute_tool
+from tools import TOOL_SCHEMA, execute_tool, parse_tool_arguments
 
 
 def hr(title: str) -> None:
@@ -91,12 +90,12 @@ def _execute_subtask_verbose(client, cfg, goal, plan, current_id, max_iter=5):
         messages.append(message)
 
         if not message.tool_calls:
-            return message.content or ""
+            return message.content or f"[步骤 {current_id}] 模型返回了空内容"
 
         for tc in message.tool_calls:
-            args = json.loads(tc.function.arguments or "{}")
+            args, parse_error = parse_tool_arguments(tc.function.arguments)
+            result = parse_error or execute_tool(tc.function.name, args)
             print(f"      [iter {it}] tool: {tc.function.name}({args})")
-            result = execute_tool(tc.function.name, args)
             print(f"        -> {result[:100]}{'...' if len(result) > 100 else ''}")
             messages.append({
                 "role": "tool",

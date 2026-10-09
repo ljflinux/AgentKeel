@@ -9,11 +9,10 @@
 
 最后再调用一次 LLM，把所有子任务的输出综合成最终回答。
 """
-import json
 
 from provider import chat_completion, fit_context
 from runtime import build_system_prompt
-from tools import TOOL_SCHEMA, execute_tool
+from tools import TOOL_SCHEMA, execute_tool, parse_tool_arguments
 
 
 EXECUTOR_SYSTEM = """你是任务执行器。专注于完成当前子任务，可以调用工具辅助。
@@ -80,12 +79,14 @@ def execute_subtask(
         messages.append(message)
 
         if not message.tool_calls:
-            return message.content or ""
+            # 空内容兜底：违反 I7（非空回答）的占位文案，标注未完成的步骤号
+            return message.content or f"[步骤 {current_id}] 模型返回了空内容"
 
-        # 有工具调用：执行并回填
+        # 有工具调用：执行并回填（参数解析防护同 react.py——畸形 JSON
+        # 反馈给模型重试，不崩子循环）
         for tool_call in message.tool_calls:
-            args = json.loads(tool_call.function.arguments or "{}")
-            result = execute_tool(tool_call.function.name, args)
+            args, parse_error = parse_tool_arguments(tool_call.function.arguments)
+            result = parse_error or execute_tool(tool_call.function.name, args)
             messages.append({
                 "role": "tool",
                 "tool_call_id": tool_call.id,
@@ -108,7 +109,7 @@ def synthesize(client, cfg, goal: str, plan: list[dict]) -> str:
     ]
     messages = fit_context(cfg, messages)   # 超窗守卫
     response = chat_completion(client, cfg, messages, temperature=0.5)
-    return response.choices[0].message.content or ""
+    return response.choices[0].message.content or "（综合器返回了空内容，请重试。）"
 
 
 def run_plan(client, cfg, goal: str, plan: list[dict]) -> str:

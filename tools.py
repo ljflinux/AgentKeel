@@ -11,6 +11,7 @@
 3. 在 TOOL_FUNCTIONS 注册
 4. 在 TOOL_PERMISSION 标注权限级别（新工具默认按最严的 "execute" 对待）
 """
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -476,6 +477,26 @@ def _default_confirm(description: str) -> bool:
     print(f"\n[confirm] Agent 请求执行：{description}")
     answer = input("           允许吗? (y/N) ").strip().lower()
     return answer in {"y", "yes"}
+
+
+def parse_tool_arguments(raw) -> tuple[dict, str | None]:
+    """解析模型给出的 arguments JSON 字符串 → (参数字典, None) 或 (None, 错误文案)。
+
+    为什么必须有这道防护：模型可能生成畸形或**被截断**的 JSON——
+    finish_reason='length'（输出撞上 max_tokens）时 arguments 写到一半被掐断
+    是高发场景（长 content 的 write_file 调用尤其如此）。解析失败必须以
+    tool 消息反馈给模型让它重试，而不是让 JSONDecodeError 崩穿整个 REPL
+    （与 F5 同一哲学：错误给模型，不给异常）。
+    """
+    try:
+        args = json.loads(raw or "{}")
+    except json.JSONDecodeError as e:
+        return None, (f"错误：工具参数不是合法 JSON（{e}）。"
+                      f"请重新调用，确保 arguments 是完整未截断的 JSON。")
+    if not isinstance(args, dict):
+        return None, (f"错误：工具参数应是 JSON 对象，实际是 {type(args).__name__}。"
+                      f"请重新调用。")
+    return args, None
 
 
 def execute_tool(name: str, arguments: dict, confirm=None) -> str:

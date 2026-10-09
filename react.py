@@ -15,11 +15,10 @@ Router 派发。这也是 v0.6 Soul 文件化的第一步——本文件是纯 r
 ReAct = Reason + Act：每次调用 LLM 都是它"重新想一遍"的时刻——规划不落在
 纸面上（对照 plan 内核），而在一次次临时决策中隐式展开。
 """
-import json
 
 from provider import chat_completion, fit_context
 from runtime import build_system_prompt
-from tools import TOOL_SCHEMA, execute_tool
+from tools import TOOL_SCHEMA, execute_tool, parse_tool_arguments
 
 
 def run_react(user_input: str, client, cfg, max_iterations: int) -> str:
@@ -53,9 +52,11 @@ def run_react(user_input: str, client, cfg, max_iterations: int) -> str:
         # 若它是工具调用决策，后续 tool 消息要靠它携带的 tool_call_id 配对（I1）
         messages.append(message)
 
-        # 没有工具调用 = 模型认为信息够了，给出最终回答 → 循环出口
+        # 没有工具调用 = 模型认为信息够了，给出最终回答 → 循环出口。
+        # content 兜底：部分模型会返回 content=None（违反 I7 非空回答），
+        # 给占位文案而不是把 None 一路传到打印层
         if not message.tool_calls:
-            return message.content
+            return message.content or "（模型本次返回了空回答，请重试或换个问法。）"
 
         print(f"  [iter {iteration}] tool_calls: "
               f"{[tc.function.name for tc in message.tool_calls]}")
@@ -63,8 +64,12 @@ def run_react(user_input: str, client, cfg, max_iterations: int) -> str:
         # 逐个执行工具并以 tool 角色回填。
         # tool_call_id 是调用与结果的配对凭证——顺序可以乱，配对不能断（I1）
         for tool_call in message.tool_calls:
-            args = json.loads(tool_call.function.arguments or "{}")
-            result = execute_tool(tool_call.function.name, args)
+            # 参数解析防护：畸形/截断的 JSON 不崩循环，作为 tool 结果反馈给模型
+            args, parse_error = parse_tool_arguments(tool_call.function.arguments)
+            if parse_error:
+                result = parse_error
+            else:
+                result = execute_tool(tool_call.function.name, args)
             print(f"    -> {tool_call.function.name}{args} = {result}")
             messages.append({
                 "role": "tool",

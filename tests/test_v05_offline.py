@@ -1,7 +1,8 @@
 """v0.5 离线单测——不依赖真实 LLM，验证写/执行工具的权限分级与确认门。
 
 对应 SPEC：AC8（bash 确认门，含拒绝路径）、AC9（write_file 沙箱边界）、
-不变量 I8（沙箱逃逸不得发生）、I9（危险操作未经确认不得执行）。
+不变量 I8（沙箱逃逸不得发生）、I9（危险操作未经确认不得执行）、
+I7（最终回答非空——审计轮补充的回归用例）。
 运行：python tests/test_v05_offline.py（全部通过打印 ALL PASS）
 
 注意：沙箱相关用例依赖 AGENT_WORKSPACE 已设置（本项目 .env 已配）；
@@ -9,11 +10,14 @@
 """
 import os
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from provider import ProviderConfig
+from react import run_react
 from tools import (AUTO_APPROVE, TOOL_PERMISSION, TOOL_SCHEMA, bash,
-                   execute_tool, write_file)
+                   execute_tool, parse_tool_arguments, write_file)
 
 
 def allow(_description: str) -> bool:
@@ -140,6 +144,72 @@ def test_auto_approve_skips_write_confirm():
     finally:
         AUTO_APPROVE.clear()
         AUTO_APPROVE.update(saved)
+
+
+# ── 审计轮回归用例（2026-10-09）：模型侧畸形输出不得崩穿循环 ──────────
+
+def test_parse_tool_arguments():
+    """参数解析防护四象限：合法 / 空串 / 截断 JSON / 非对象。"""
+    args, err = parse_tool_arguments('{"command": "echo hi"}')
+    assert err is None and args == {"command": "echo hi"}
+
+    args, err = parse_tool_arguments("")            # 模型没给参数
+    assert err is None and args == {}
+
+    args, err = parse_tool_arguments('{"command": "echo hi"')   # 截断（length 场景）
+    assert args is None and "JSON" in err
+
+    args, err = parse_tool_arguments('["not", "an", "object"]')  # 合法 JSON 但非对象
+    assert args is None and "JSON 对象" in err
+
+
+def _fake_llm_client(responses):
+    """假客户端：按剧本返回预设的 response 对象（走 chat_completion 收口）。"""
+    script = list(responses)
+
+    def create(**kwargs):
+        return script.pop(0)
+
+    return SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+
+def _response_of(message):
+    """把 assistant 消息包装成 response 对象（run_react 取 .choices[0].message）。"""
+    return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+
+def _msg_with_tool_call(arguments: str):
+    """构造一条带单个 tool_call 的 assistant 消息（arguments 可注入畸形 JSON）。"""
+    call = SimpleNamespace(id="call_1",
+                           function=SimpleNamespace(name="list_dir",
+                                                    arguments=arguments))
+    return _response_of(SimpleNamespace(tool_calls=[call], content=None))
+
+
+def test_react_malformed_args_no_crash():
+    """畸形工具参数 → 错误回填给模型（不崩循环），下一轮正常给最终回答。
+
+    对应审计轮 B1：finish_reason=length 截断 arguments 是高发场景，
+    此前 json.loads 裸调会让 JSONDecodeError 崩穿 REPL。
+    """
+    cfg = ProviderConfig(provider="test", api_key="x", base_url="y",
+                         model="fake", context_window=10000)
+    final_msg = _response_of(SimpleNamespace(tool_calls=None, content="任务完成"))
+    client = _fake_llm_client([_msg_with_tool_call('{"path": "."'),   # 截断的 JSON
+                              final_msg])
+    answer = run_react("列出文件", client, cfg, max_iterations=3)
+    assert answer == "任务完成", f"循环应存活并给出最终回答: {answer!r}"
+
+
+def test_react_none_content_fallback():
+    """无 tool_calls 且 content=None → 占位文案而非 None（不变量 I7 非空回答）。"""
+    cfg = ProviderConfig(provider="test", api_key="x", base_url="y",
+                         model="fake", context_window=10000)
+    empty_msg = _response_of(SimpleNamespace(tool_calls=None, content=None))
+    client = _fake_llm_client([empty_msg])
+    answer = run_react("你好", client, cfg, max_iterations=3)
+    assert isinstance(answer, str) and answer.strip(), f"I7 违反: {answer!r}"
 
 
 if __name__ == "__main__":
