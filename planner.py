@@ -20,6 +20,8 @@ PLANNER_SYSTEM = """你是任务规划器。根据用户目标，拆分成 3-7 �
 - qweather_now: 查询城市当前天气（location）
 - list_dir: 列出目录内容（path）
 - read_file: 读取文件内容（path, max_lines, start_line）
+- write_file: 写入文件，覆盖写（path, content）——需要用户确认
+- bash: 执行 shell 命令（command）——需要用户确认，命令要具体、可一条完成
 
 要求：
 1. 每个子任务必须具体、可验证、可用上述工具之一完成

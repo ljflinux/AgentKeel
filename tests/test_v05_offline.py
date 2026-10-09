@@ -1,0 +1,137 @@
+"""v0.5 离线单测——不依赖真实 LLM，验证写/执行工具的权限分级与确认门。
+
+对应 SPEC：AC8（bash 确认门，含拒绝路径）、AC9（write_file 沙箱边界）、
+不变量 I8（沙箱逃逸不得发生）、I9（危险操作未经确认不得执行）。
+运行：python tests/test_v05_offline.py（全部通过打印 ALL PASS）
+
+注意：沙箱相关用例依赖 AGENT_WORKSPACE 已设置（本项目 .env 已配）；
+未设置时沙箱用例自动跳过并打印 SKIP——无沙箱环境下"越界"概念不存在。
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from tools import (AUTO_APPROVE, TOOL_PERMISSION, TOOL_SCHEMA, bash,
+                   execute_tool, write_file)
+
+
+def allow(_description: str) -> bool:
+    """测试用确认回调：总是允许。"""
+    return True
+
+
+def deny(_description: str) -> bool:
+    """测试用确认回调：总是拒绝。"""
+    return False
+
+
+def _raise_fail(msg: str):
+    raise AssertionError(msg)
+
+
+def test_tool_schema_contract():
+    """工具表 6 个，且写/执行工具的 schema 描述里告知需要确认。"""
+    names = [t["function"]["name"] for t in TOOL_SCHEMA]
+    assert set(names) == {"tavily_search", "qweather_now", "list_dir",
+                          "read_file", "write_file", "bash"}, names
+    bash_schema = next(t for t in TOOL_SCHEMA if t["function"]["name"] == "bash")
+    assert "确认" in bash_schema["function"]["description"], "模型应被预先告知 bash 要确认"
+
+
+def test_permission_levels():
+    """权限分级表：只读 4 个 / write 1 个 / execute 1 个。"""
+    reads = {n for n, lv in TOOL_PERMISSION.items() if lv == "read"}
+    assert reads == {"tavily_search", "qweather_now", "list_dir", "read_file"}
+    assert TOOL_PERMISSION["write_file"] == "write"
+    assert TOOL_PERMISSION["bash"] == "execute"
+
+
+def test_bash_always_requires_confirm():
+    """不变量 I9：execute 级恒需确认——AUTO_APPROVE 含 execute 也无效。"""
+    # 模拟用户把 execute 写进白名单的误配置
+    saved = set(AUTO_APPROVE)
+    AUTO_APPROVE.add("execute")
+    try:
+        called = []
+        result = execute_tool("bash", {"command": "echo hi"},
+                              confirm=lambda d: called.append(d) or True)
+        assert called, "bash 即使在白名单也必须走确认回调（I9）"
+        assert "exit_code=0" in result
+    finally:
+        AUTO_APPROVE.clear()
+        AUTO_APPROVE.update(saved)
+
+
+def test_bash_deny_path():
+    """AC8 拒绝路径：确认回调返回 False → 不执行，返回拒绝文案给模型。"""
+    result = execute_tool("bash", {"command": "echo should-not-run"}, confirm=deny)
+    assert "用户拒绝" in result, result
+    assert "should-not-run" not in result.replace(
+        "请勿原样重试", ""), "拒绝文案不应回显命令内容之外的东西"
+
+
+def test_bash_exec_and_truncation():
+    """AC8 允许路径 + 输出截断：echo 大量文本应被截断并注明。"""
+    result = execute_tool(
+        "bash", {"command": "python -c \"print('x' * 5000)\""}, confirm=allow)
+    assert "exit_code=0" in result
+    assert "输出已截断" in result, f"超长输出应被截断: {result[:200]}"
+
+
+def test_write_file_confirm_gate():
+    """write 级默认要确认：拒绝则不落盘；允许则成功写入。"""
+    target = os.path.join(os.environ.get("AGENT_WORKSPACE", os.getcwd()),
+                          "_v05_test_write.txt")
+    denied = execute_tool("write_file", {"path": target, "content": "no"},
+                          confirm=deny)
+    assert "用户拒绝" in denied
+    assert not os.path.exists(target), "拒绝后不得产生文件"
+
+    ok = execute_tool("write_file", {"path": target, "content": "hello v0.5"},
+                      confirm=allow)
+    assert "已写入" in ok
+    with open(target, encoding="utf-8") as f:
+        assert f.read() == "hello v0.5"
+    os.remove(target)
+
+
+def test_write_file_sandbox_escape():
+    """不变量 I8：工作区外的路径必须拒绝（依赖 AGENT_WORKSPACE 已设置）。"""
+    if not os.getenv("AGENT_WORKSPACE"):
+        print("SKIP（未设置 AGENT_WORKSPACE，无沙箱边界可言）")
+        return
+    result = write_file(r"D:\VibeCoding\_v05_escape.txt", "escape")
+    assert "不在工作区" in result, f"越界写入应被拒绝: {result}"
+    assert not os.path.exists(r"D:\VibeCoding\_v05_escape.txt")
+
+
+def test_auto_approve_skips_write_confirm():
+    """白名单生效面：write 级在 AUTO_APPROVE 中时跳过确认回调。"""
+    saved = set(AUTO_APPROVE)
+    AUTO_APPROVE.add("write")
+    try:
+        target = os.path.join(os.environ.get("AGENT_WORKSPACE", os.getcwd()),
+                              "_v05_auto.txt")
+        result = execute_tool(
+            "write_file", {"path": target, "content": "auto"},
+            confirm=lambda d: _raise_fail("write 级在白名单内不应触发确认"))
+        assert "已写入" in result
+        os.remove(target)
+    finally:
+        AUTO_APPROVE.clear()
+        AUTO_APPROVE.update(saved)
+
+
+if __name__ == "__main__":
+    failed = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"  PASS  {name}")
+            except AssertionError as e:
+                failed += 1
+                print(f"  FAIL  {name}: {e}")
+    print("ALL PASS" if not failed else f"{failed} FAILED")
+    sys.exit(1 if failed else 0)

@@ -15,10 +15,11 @@ from tools import TOOL_SCHEMA
 
 
 def test_tool_schema_contract():
-    """AC7 后半 + §7 契约：工具表 4 个，且不再有 get_current_time。"""
+    """AC7 后半 + §7 契约：不再有 get_current_time；工具集与 SPEC §7 同步
+    （v0.4 时 4 个，v0.5 起 6 个——断言只锁"契约不被静默破坏"，不锁数量）。"""
     names = [t["function"]["name"] for t in TOOL_SCHEMA]
     assert "get_current_time" not in names, f"时间工具应已移除，实际: {names}"
-    assert len(names) == 4, f"应为 4 个工具，实际: {names}"
+    assert len(names) == 6, f"应为 6 个工具，实际: {names}"
 
 
 def test_env_injection():

@@ -20,9 +20,10 @@ Authority）；Design Intent 人机协同；L4 内部接口与 L5 实现授权 A
 ## 2. Scope
 
 **做**：单进程 Python REPL Agent；ReAct 与 Plan-and-Execute 双内核；配置驱动的
-多厂商 provider（OpenAI 兼容协议）；4 个本地工具【v0.4：移除 get_current_time】；
-上下文窗口守卫（滑动裁剪 + fail-fast）；【v0.4】范式路由（入口判断走哪个内核）+
-环境注入（启动时把系统时间写进 system prompt，替代时间工具）。
+多厂商 provider（OpenAI 兼容协议）；6 个本地工具【v0.4：移除 get_current_time；
+v0.5：+write_file/bash，4→6，配权限分级与确认门】；上下文窗口守卫（滑动裁剪 +
+fail-fast）；【v0.4】范式路由（入口判断走哪个内核）+ 环境注入（启动时把系统时间
+写进 system prompt，替代时间工具）。
 
 **不做**（每项挂演进锚点）：会话持久化与跨问题记忆（→5.3 M1-M4）；并发/多用户
 （N/A 教学项目）；流式输出（→5.6 待解决）；多模态（→5.6 待解决）；prompt 注入
@@ -31,14 +32,16 @@ Authority）；Design Intent 人机协同；L4 内部接口与 L5 实现授权 A
 ## 3. Domain
 
 **核心对象**：Agent（循环体）、Message（user / assistant / tool / system 四角色）、
-ToolCall、Tool（tavily_search / qweather_now / list_dir / read_file；
-get_current_time 于【v0.4】移除——时间改由环境注入，见 §4-9）、Plan、Subtask、
-ProviderConfig、【v0.4】Decision(mode, reason)。
+ToolCall、Tool（tavily_search / qweather_now / list_dir / read_file /【v0.5】
+write_file / bash；get_current_time 于【v0.4】移除——时间改由环境注入，见 §4-9）、
+Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason)。
 
 **领域规则**：
 - assistant 消息的每个 tool_call 必须以 tool 消息按 tool_call_id 一一配对回填
 - Plan 有序；Subtask 状态单调：pending → in_progress → done（无回退）
 - 模型能力（窗口大小）属于模型本身，不属于配置——配置的模型名只是"请求名"
+- 【v0.5】工具按危险度三级分类：read（只读）/ write（改世界状态）/
+  execute（任意命令执行）；未登记的新工具默认按 execute 对待
 
 ## 4. Mechanism
 
@@ -79,10 +82,13 @@ ProviderConfig、【v0.4】Decision(mode, reason)。
 ## 7. Contract
 
 **外部契约（人审，变更需走 SPEC 修订）**：
-- TOOL_SCHEMA：4 个工具【v0.4】的名称/参数/描述（模型可见的"能力说明书"）；
+- TOOL_SCHEMA：6 个工具【v0.5】的名称/参数/描述（模型可见的"能力说明书"）；
   PLANNER_SYSTEM 中的文字转述工具清单必须与之同步（3.3 手动同步契约）
-- .env 配置键：LLM_API_KEY / LLM_MODEL / LLM_BASE_URL / LLM_CONTEXT_WINDOW
-  （旧键 ZHIPUAI_* / ZAI_BASE_URL 兼容读取）
+- 权限分级与确认门【v0.5】：TOOL_PERMISSION（read/write/execute）+
+  execute_tool 唯一收口处的确认回调；execute 恒需确认，write 可经
+  AGENT_AUTO_APPROVE 免确认
+- .env 配置键：LLM_API_KEY / LLM_MODEL / LLM_BASE_URL / LLM_CONTEXT_WINDOW /
+  【v0.5】AGENT_AUTO_APPROVE（旧键 ZHIPUAI_* / ZAI_BASE_URL 兼容读取）
 - CLI 协议：stdin 逐行输入，q/quit/exit 退出
 - 端点假设：OpenAI 兼容协议（/chat/completions + tools 参数）
 
@@ -121,6 +127,8 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F4 | 模型输出非合法 JSON plan | 三级降级 → 单任务 plan | 稳定（防御性代码范本，图书素材） |
 | F5 | 工具内部异常 | 广谱 except → 返回错误字符串给模型 | 稳定；可加错误分类 |
 | F6 | 达到 max_iterations | 固定失败文案，不静默 | 稳定 |
+| F7 | 【v0.5】bash 超时/非零退出 | 错误信息返回给模型（含 exit_code/stderr 截断），由它决定重试或放弃 | 稳定；错误分类可加细 |
+| F8 | 【v0.5】用户拒绝确认 | 拒绝文案返回给模型（不抛异常），模型向用户复述或调整方案 | 稳定（HITL 最小形态） |
 
 ## 12. Invariants
 
@@ -135,6 +143,8 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I5 | planner 对任何输入返回合法 plan（≥1 子任务） | _parse_plan 单测 |
 | I6 | 【v0.4】Router 任何解析失败兜底 mode=react，reason 说明兜底原因 | 单测 |
 | I7 | 【v0.4】两内核对任何输入的最终回答必须是非空字符串 | AC6 |
+| I8 | 【v0.5】沙箱逃逸不得发生：文件写/执行类操作的目标必须在工作区内（校验失败直接拒绝，不产生部分写入） | 单测（越界路径拒绝） |
+| I9 | 【v0.5】危险操作未经确认不得执行：execute 级恒需人工确认，AUTO_APPROVE 对其无效；拒绝路径不得执行、不得抛异常 | 单测（恒触发回调 + 拒绝后不落盘） |
 
 ## 13. Acceptance Criteria
 
@@ -149,6 +159,8 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC5 | LLM_CONTEXT_WINDOW=250 | 同 AC2 | 横幅显示 250；请求不 crash（服务端真实窗口兜底） |
 | AC6 | 【v0.4】计划型输入 / 简单问答 / Router 输出损坏 | 入口派发 | 分别 → plan / react / react 兜底；最终回答非空（I6/I7） |
 | AC7 | 【v0.4】任意入口 | 构建首轮 messages | messages[0] 为 system 且含当前日期；TOOL_SCHEMA 中无 get_current_time |
+| AC8 | 【v0.5】bash 工具 | 确认 y / 确认 n | y：命令执行，exit_code/stderr 回填模型；n：不执行，拒绝文案返回模型且模型不复述命令原文之外的内容 |
+| AC9 | 【v0.5】write_file | 工作区内路径 / 工作区外路径 | 区内：确认后写入成功；区外：直接拒绝（沙箱边界，不经确认环节） |
 
 ## 14. SLO
 
@@ -174,12 +186,13 @@ N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。唯�
 
 ## 18. Evolution
 
-**顺序**：【v0.4】Router + 时间注入（本 SPEC 首个增量）→ 【v0.5】bash / 文件
-编辑工具 + 7.2 最小安全门（bash 是首个危险工具，信任边界跃迁，图书素材）→
-【v0.6】Soul 文件化 + SubAgent（5.4 落地：runtime 与角色/soul/system prompt
-分离，配置即角色——项目经理 + 专家 SubAgent 只是几份 markdown；7.4 Prompt
-资产化合流）→ 【v0.7+】5.2 预算 L1-L4、5.3 记忆 M1-M4（补齐 system prompt
-其余缺口）、7.6 Extensions。
+**顺序**：【v0.4】Router + 时间注入 ✅ → 【v0.5】bash / 文件编辑工具 + 7.2
+最小安全门 ✅（bash 是首个危险工具，信任边界跃迁，图书素材）→ 【v0.6】
+Soul 文件化 + SubAgent（5.4 落地：runtime 与角色/soul/system prompt 分离，
+配置即角色——项目经理 + 专家 SubAgent 只是几份 markdown；7.4 Prompt 资产化
+合流）→ 【v0.7+】5.2 预算 L1-L4、5.3 记忆 M1-M4（补齐 system prompt 其余
+缺口）、7.6 Extensions（approval 钩子的正式化——execute_tool 收口 +
+confirm 回调注入已是其原型）。
 
 **保留扩展点**：双注册表（加工具不改循环）、provider（换厂商不改业务）、
 输入入口（Router/Extensions 钩子位）、execute_tool 收口（审批钩子位）。

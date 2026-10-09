@@ -51,7 +51,8 @@ executor.py        执行器/综合器：逐个子任务执行 + 汇总
 agent-v0.1.py      ReAct 历史入口（薄壳，内核在 react.py）
 agent-v0.2.py      v0.2 历史标本（绑定旧 zai-sdk，保留作教学对照）
 provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫（唯一 SDK 触点）
-tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行
+tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行；
+                   另含权限分级表与确认门（v0.5 最小安全门，bash 恒需确认）
 demo.py            messages 演化逐步演示
 tests/             离线单测
 docs/
@@ -68,6 +69,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.2 | Plan-and-Execute——先规划后执行，对照两范式代价 |
 | v0.3 | Provider 层——配置换厂商，上下文窗口守卫 |
 | v0.4 | Router + 环境注入——单一入口自动选范式，日期进 system prompt |
+| v0.5 | bash/write_file + 最小安全门——Agent 首次能改世界，信任分级确认 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 
