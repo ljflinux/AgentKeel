@@ -489,8 +489,12 @@ def execute_tool(name: str, arguments: dict, confirm=None) -> str:
         return f"错误：未知工具 {name}"
 
     level = TOOL_PERMISSION.get(name, "execute")
-    # 注意短路顺序：execute 恒为 True（I9），其余级别看白名单
-    needs_confirm = level == "execute" or level not in AUTO_APPROVE
+    # 三级判定：read 无条件放行；execute 恒需确认（I9，白名单对它无效）；
+    # write 默认确认、AUTO_APPROVE 白名单可免。
+    # （首版 bug：read 也被要求确认——白名单为空时连 list_dir 都要按 y，
+    # 线上冒烟暴露；单测补 read 直通用例防回归）
+    needs_confirm = level != "read" and (
+        level == "execute" or level not in AUTO_APPROVE)
     if needs_confirm:
         args_preview = ", ".join(f"{k}={str(v)[:60]!r}" for k, v in arguments.items())
         checker = confirm or _default_confirm

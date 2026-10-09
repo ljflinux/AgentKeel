@@ -11,7 +11,7 @@
 """
 import json
 
-from provider import fit_context
+from provider import chat_completion, fit_context
 from runtime import build_system_prompt
 from tools import TOOL_SCHEMA, execute_tool
 
@@ -75,11 +75,7 @@ def execute_subtask(
 
     for iteration in range(1, max_internal_iter + 1):
         messages = fit_context(cfg, messages)   # 超窗守卫
-        response = client.chat.completions.create(
-            model=cfg.model,
-            messages=messages,
-            tools=TOOL_SCHEMA,
-        )
+        response = chat_completion(client, cfg, messages, tools=TOOL_SCHEMA)
         message = response.choices[0].message
         messages.append(message)
 
@@ -111,11 +107,7 @@ def synthesize(client, cfg, goal: str, plan: list[dict]) -> str:
         {"role": "user", "content": context},
     ]
     messages = fit_context(cfg, messages)   # 超窗守卫
-    response = client.chat.completions.create(
-        model=cfg.model,
-        messages=messages,
-        temperature=0.5,
-    )
+    response = chat_completion(client, cfg, messages, temperature=0.5)
     return response.choices[0].message.content or ""
 
 

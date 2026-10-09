@@ -17,7 +17,7 @@ ReAct = Reason + Act：每次调用 LLM 都是它"重新想一遍"的时刻—�
 """
 import json
 
-from provider import fit_context
+from provider import chat_completion, fit_context
 from runtime import build_system_prompt
 from tools import TOOL_SCHEMA, execute_tool
 
@@ -43,11 +43,10 @@ def run_react(user_input: str, client, cfg, max_iterations: int) -> str:
         #（system 前缀受 I2 保护不会被裁掉；单条超窗会 fail-fast 抛异常）
         messages = fit_context(cfg, messages)
 
-        response = client.chat.completions.create(
-            model=cfg.model,
-            messages=messages,
-            tools=TOOL_SCHEMA,   # 工具能力说明：模型靠它决定"要不要调、怎么调"
-        )
+        # LLM 调用统一走 provider 收口（进度打印/重试/异常翻译都在那里）；
+        # 本层不再直接触碰 SDK。断连多次失败会抛 LLMUnavailableError，
+        # 由入口 main.py 兜底——循环本体不负责网络恢复策略（SPEC F1）
+        response = chat_completion(client, cfg, messages, tools=TOOL_SCHEMA)
         message = response.choices[0].message
 
         # 关键一步：把 assistant 消息原样追加进历史。

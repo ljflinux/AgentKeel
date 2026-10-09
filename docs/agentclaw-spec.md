@@ -121,7 +121,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 
 | # | 故障 | 当前行为 | 演进锚点 |
 |---|------|---------|---------|
-| F1 | API 429/超时/断连 | 异常崩穿 REPL | 待修：捕获 → 重试/降级提示 |
+| F1 | API 429/超时/断连 | 【v0.5 patch 已修】chat_completion 收口：瞬态错误（断连/超时/5xx）重试 3 次，确定性错误（429/401）快速失败；最终翻译为 LLMUnavailableError，入口兜底，REPL 不崩 | 稳定；长生成期间的进度体验靠流式输出（→5.6） |
 | F2 | 超上下文窗口 | 滑动裁剪；单条超窗 fail-fast | 5.2 预算分级；裁剪前落 Memory（5.3） |
 | F3 | Subtask 达到内部迭代上限 | 返回"[步骤 N] 未完成"文案 | Plan 无失败态，下游 Synthesizer 不知情 |
 | F4 | 模型输出非合法 JSON plan | 三级降级 → 单任务 plan | 稳定（防御性代码范本，图书素材） |
@@ -170,7 +170,8 @@ N/A。单用户教学项目无可靠性目标。自设约束：冒烟套件可�
 ## 15. Verification
 
 三层：① 单测（provider 纯函数：fit_context T1-T4、_parse_plan、配置键解析、
-【v0.4】Router 判定与兜底）；② 冒烟脚本（AC1-AC6，脚本化产出 Evidence）；
+【v0.4】Router 判定与兜底、【v0.5 patch】chat_completion 重试与异常翻译——
+假客户端注入故障）；② 冒烟脚本（AC1-AC6，脚本化产出 Evidence）；
 ③ 人工 REPL 观察（教学演示本体）。无 CI（本地运行）。
 
 ## 16. Deployment

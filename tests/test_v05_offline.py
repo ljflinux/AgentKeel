@@ -30,6 +30,12 @@ def _raise_fail(msg: str):
     raise AssertionError(msg)
 
 
+def _spy_confirm(_description: str) -> bool:
+    """测试用确认回调：一旦被调用就失败（用于断言"不该弹确认门"的场景）。"""
+    _raise_fail(f"不应触发确认门，却收到了: {_description}")
+    return True  # 不可达；仅为满足类型
+
+
 def test_tool_schema_contract():
     """工具表 6 个，且写/执行工具的 schema 描述里告知需要确认。"""
     names = [t["function"]["name"] for t in TOOL_SCHEMA]
@@ -45,6 +51,19 @@ def test_permission_levels():
     assert reads == {"tavily_search", "qweather_now", "list_dir", "read_file"}
     assert TOOL_PERMISSION["write_file"] == "write"
     assert TOOL_PERMISSION["bash"] == "execute"
+
+
+def test_read_level_never_asks_confirm():
+    """read 级无条件自动放行（白名单为空也一样）——回归用例：首版把 read
+    也送进了确认门（线上冒烟暴露），违反 SPEC §7"read 自动放行"。"""
+    saved = set(AUTO_APPROVE)
+    AUTO_APPROVE.clear()                 # 模拟 .env 里 AGENT_AUTO_APPROVE 为空
+    try:
+        result = execute_tool("list_dir", {"path": "."}, confirm=_spy_confirm)
+        assert "错误" not in result[:20], f"应直接执行而非确认/报错: {result[:80]}"
+    finally:
+        AUTO_APPROVE.clear()
+        AUTO_APPROVE.update(saved)
 
 
 def test_bash_always_requires_confirm():

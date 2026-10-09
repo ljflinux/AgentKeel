@@ -22,7 +22,8 @@ from console import setup_utf8_console
 setup_utf8_console()
 
 from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
-from provider import create_client, load_provider_config
+from provider import (LLMUnavailableError, create_client,
+                      load_provider_config)
 from react import run_react                      # ReAct 推理-行动循环
 from router import route
 
@@ -48,10 +49,16 @@ def main():
         print(f"[router] mode={decision.mode} | {decision.reason}")
 
         # ── 派发：两个内核签名不同，各按各的方式调 ──
-        if decision.mode == "plan":
-            answer = run_plan_flow(user_input, client, cfg)
-        else:
-            answer = run_react(user_input, client, cfg, max_iter)
+        # F1 修复：LLM 断连/超时多次重试仍失败时，provider 层抛
+        # LLMUnavailableError——在这里兜住，打印报错并回到提示符，
+        # REPL 继续活着（此前异常会直接崩穿整个程序）
+        try:
+            if decision.mode == "plan":
+                answer = run_plan_flow(user_input, client, cfg)
+            else:
+                answer = run_react(user_input, client, cfg, max_iter)
+        except LLMUnavailableError as e:
+            answer = str(e)
 
         print(f"\nAgent: {answer}\n")
 

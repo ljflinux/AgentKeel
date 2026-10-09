@@ -16,10 +16,12 @@ v0.3 的方案：
   LLM_CONTEXT_WINDOW。
 """
 import os
+import time
 
 from dataclasses import dataclass
 
 from dotenv import load_dotenv
+import openai
 from openai import OpenAI
 
 # 仅登记核实过官方文档的模型（docs.bigmodel.cn「模型概览」，2026-10-08 核对）。
@@ -113,6 +115,75 @@ def load_provider_config() -> ProviderConfig:
 def create_client(cfg: ProviderConfig) -> OpenAI:
     """唯一的 SDK 触点：换厂商只动配置，不动这行代码。"""
     return OpenAI(api_key=cfg.api_key, base_url=cfg.base_url)
+
+
+# ────────────────────────────────────────────────────────────────────────
+# LLM 调用收口（v0.5 patch：修 SPEC F1「API 异常崩穿 REPL」）
+#
+# 背景实测（2026-10-09）：生成长脚本时连接等待响应头被中间网络设备掐断
+# （SSL read 挂掉），openai SDK 包装为 APIConnectionError——此前四处调用点
+# 均无处理，异常直接崩穿 REPL；且长生成期间（可达 1-2 分钟）零输出，
+# 用户以为程序死了。本函数一并解决：进度可见 → 瞬态错误重试 → 最终失败
+# 翻译成领域异常冒泡，由入口层兜底。
+# ────────────────────────────────────────────────────────────────────────
+LLM_MAX_ATTEMPTS = 3   # 总尝试次数（首次 + 2 次重试）
+LLM_RETRY_WAIT = 2     # 秒；第 n 次重试前等待 LLM_RETRY_WAIT * n（线性退避）
+
+
+class LLMUnavailableError(RuntimeError):
+    """LLM 调用最终无法完成时的领域异常（重试耗尽，或确定性错误立即失败）。
+
+    openai 的异常类型属于 SDK 细节，按 SPEC §8 隔离原则锁死在本层——
+    内核（react/planner/executor）和入口只认识这一个领域异常，任何
+    SDK 层故障最终都以它冒泡（入口据此兜底，REPL 不崩）。
+    """
+
+
+def chat_completion(client, cfg, messages, tools=None, temperature=None):
+    """统一的 LLM 调用入口：打印进度 → 瞬态错误重试 → 失败翻译为领域异常。
+
+    为什么收口在 provider 层（而不在各调用点 try/except）：
+    - react/planner/executor 共 4 处调用，各写一遍异常处理必然漂移
+      （prompt 漂移的教训同理：同一件事只写一份）
+    - openai 异常类型不得泄漏到业务层（SPEC §8：SDK 细节锁死 provider.py）
+    - 每次调用打印一行进度与耗时——长生成期间用户看得见"程序活着"
+
+    只重试瞬态错误（断连/超时/5xx）。**不重试 429**：限流/余额不足是
+    确定性错误（本项目还靠它实证端点计费边界，见 SPEC AC4），快速失败
+    比干等三次更有信息量。
+    """
+    last_error = None
+    for attempt in range(1, LLM_MAX_ATTEMPTS + 1):
+        print(f"  [llm] 调用模型 {cfg.model}"
+              f"（第 {attempt}/{LLM_MAX_ATTEMPTS} 次），长任务可能需要 1-2 分钟…")
+        started = time.time()
+        try:
+            kwargs = {"model": cfg.model, "messages": messages}
+            if tools:
+                kwargs["tools"] = tools
+            if temperature is not None:
+                kwargs["temperature"] = temperature
+            response = client.chat.completions.create(**kwargs)
+            print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s")
+            return response
+        except (openai.APIConnectionError,        # 断连/SSL 被掐/DNS 失败
+                openai.APITimeoutError,            # SDK 读超时（默认 600s）
+                openai.InternalServerError) as e:  # 5xx 服务端故障
+            last_error = e
+            if attempt < LLM_MAX_ATTEMPTS:
+                wait = LLM_RETRY_WAIT * attempt
+                print(f"  [llm] 调用失败（{type(e).__name__}），{wait}s 后重试…")
+                time.sleep(wait)
+        except openai.OpenAIError as e:
+            # 确定性错误（429 限流/余额不足、401 认证失败、参数错误）：
+            # 重试无意义——立即翻译冒泡，快速失败比干等三次更有信息量
+            #（本项目还靠 429 实证端点计费边界，见 SPEC AC4）
+            raise LLMUnavailableError(
+                f"LLM 调用被拒绝，未重试（{type(e).__name__}: {e}）") from e
+
+    raise LLMUnavailableError(
+        f"LLM 连续 {LLM_MAX_ATTEMPTS} 次调用失败"
+        f"（{type(last_error).__name__}: {last_error}）。请检查网络后重试。")
 
 
 def estimate_tokens(text: str) -> int:

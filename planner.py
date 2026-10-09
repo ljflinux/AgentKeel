@@ -10,6 +10,7 @@
 import json
 import re
 
+from provider import chat_completion
 from runtime import build_system_prompt
 
 
@@ -44,8 +45,8 @@ def create_plan(client, cfg, goal: str) -> list[dict]:
     system 用 build_system_prompt 包装：角色设定（PLANNER_SYSTEM）+ 环境注入
     （当前日期等）——保证 plan 内核的首条消息也是 system 且含环境信息（AC7）。
     """
-    response = client.chat.completions.create(
-        model=cfg.model,
+    response = chat_completion(
+        client, cfg,
         messages=[
             {"role": "system", "content": build_system_prompt(PLANNER_SYSTEM)},
             {"role": "user", "content": f"用户目标：{goal}\n\n请输出规划："},
