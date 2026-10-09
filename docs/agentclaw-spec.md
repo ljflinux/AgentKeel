@@ -1,0 +1,192 @@
+# AgentClaw SPEC
+
+> 依据《面向 Coding Agent 的 SDD 开发设计指南 V2.0》§26 模板，按 MSS 原则裁剪。
+> 范围：v0.1-v0.3 现状 + v0.4 Router 目标。标注【v0.4】的条目尚未实现，是首个
+> 按 SPEC 开发的增量。N/A 节保留并写明理由——单进程教学项目的 Risk/Irreversibility
+> 低，节略本身就是 MSS 的诚实表达（D_SPEC = f(Risk, Impact, Ambiguity, Irreversibility)）。
+
+**人机责任边界**：Intent / Domain / Invariant / Acceptance 由人持有（Acceptance
+Authority）；Design Intent 人机协同；L4 内部接口与 L5 实现授权 AI。
+
+---
+
+## 1. Intent
+
+教学演示 Agent：让会 Python 的读者透过约 1000 行、可全量认知的代码看清 Agent
+的本质机制——LLM 无状态、Harness 有状态化（`Agent = LLM + Harness + Tools`，
+`S→P→C→LLM→A→Tool→O→δ→S'`）。同时作为图书案例，读者必须能够完整解释整个系统
+（Cognitive Ownership 拉满：比生产系统小三个量级，但机制一个不少）。
+
+## 2. Scope
+
+**做**：单进程 Python REPL Agent；ReAct 与 Plan-and-Execute 双内核；配置驱动的
+多厂商 provider（OpenAI 兼容协议）；5 个本地工具；上下文窗口守卫（滑动裁剪 +
+fail-fast）；【v0.4】范式路由（入口判断走哪个内核）。
+
+**不做**（每项挂演进锚点）：会话持久化与跨问题记忆（→5.3 M1-M4）；并发/多用户
+（N/A 教学项目）；流式输出（→5.6 待解决）；多模态（→5.6 待解决）；prompt 注入
+防御与细粒度权限审批（→7.2）；评测体系（→7.7）。
+
+## 3. Domain
+
+**核心对象**：Agent（循环体）、Message（user / assistant / tool / system 四角色）、
+ToolCall、Tool（get_current_time / tavily_search / qweather_now / list_dir /
+read_file）、Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason)。
+
+**领域规则**：
+- assistant 消息的每个 tool_call 必须以 tool 消息按 tool_call_id 一一配对回填
+- Plan 有序；Subtask 状态单调：pending → in_progress → done（无回退）
+- 模型能力（窗口大小）属于模型本身，不属于配置——配置的模型名只是"请求名"
+
+## 4. Mechanism
+
+人必须理解（能回答"为什么这样设计 / 失败后发生什么"）的机制清单：
+
+1. messages 全量重放——无状态 LLM 被有状态化的唯一手段（素材库 1.1/1.2）
+2. tool_calls 协议——arguments 是 JSON 字符串，finish_reason='tool_calls'（5.6 实测）
+3. ReAct 循环（agent-v0.1.py，~30 行核心）与 Plan-Execute 三阶段（planner/executor）
+4. 滑动窗口裁剪——连续尾部保留 → 孤儿 tool 消息只可能在开头 → 一行 pop 保配对
+5. 窗口三级解析——LLM_CONTEXT_WINDOW > MODEL_REGISTRY > 8192 兜底（注册表诚实原则）
+6. fit_context 三路——估算未超→原样返回；超→裁剪+占位；单条超→fail-fast
+7. 三级降级 JSON 解析（_parse_plan）——剥代码栅栏→截取中括号→单任务兜底
+8. 【v0.4】范式路由 M0 启发式 / M1 LLM 严格 JSON 判别，解析失败兜底 react
+
+## 5. Architecture（SDD 六问 · 单进程版）
+
+| 六问 | 本项目答案 |
+|------|-----------|
+| Boundary | tools.py `execute_tool` 唯一收口（未来审批钩子位）；provider.py 唯一 SDK 触点；无网络服务，进程即系统 |
+| Time | 全同步阻塞调用；无 MQ/异步（教学清晰度优先） |
+| State | messages 在内存、REPL 每问重置（跨问题记忆 = 已知缺口）；Source of Truth：窗口数字 = 代码内 MODEL_REGISTRY，运行配置 = .env |
+| Consistency | 唯一一致性不变量 = tool_call_id 配对（I1）；事务/最终一致 N/A |
+| Failure | max_iterations、fit_context fail-fast、三级降级、工具内部异常捕获；API 异常当前崩穿 REPL（F1 已知缺陷） |
+| Scale | N/A——单进程教学项目，诚实标注而非假装设计 |
+
+## 6. Data
+
+- **运行时唯一状态** = messages 数组（内存，生命周期 = 单次问答）
+- **配置数据** = .env（LLM_* > ZHIPUAI_*/ZAI_BASE_URL）+ MODEL_REGISTRY（只登查证数字）
+- **无持久化层**——Session/Memory 缺位是刻意留白，5.3 M1-M4 的演进起点
+- 秘密只在 .env，.gitignore 覆盖 `.env` 与 `*API*Key*.txt`
+
+## 7. Contract
+
+**外部契约（人审，变更需走 SPEC 修订）**：
+- TOOL_SCHEMA：5 个工具的名称/参数/描述（模型可见的"能力说明书"）
+- .env 配置键：LLM_API_KEY / LLM_MODEL / LLM_BASE_URL / LLM_CONTEXT_WINDOW
+  （旧键 ZHIPUAI_* / ZAI_BASE_URL 兼容读取）
+- CLI 协议：stdin 逐行输入，q/quit/exit 退出
+- 端点假设：OpenAI 兼容协议（/chat/completions + tools 参数）
+
+**内部接口（AI 权限，可重构）**：`(client, cfg, ...)` 签名族、fit_context、
+_parse_plan 降级契约、_execute_subtask_verbose。
+
+## 8. Design Intent
+
+- **必须稳定**：messages 结构与四角色语义、双注册表（schema/functions）、
+  循环骨架（append→create→tool→append）、provider 抽象面
+- **允许变化**：具体厂商与模型（改配置即换）；工具集（注册表新增不改动循环）；
+  范式（【v0.4】Router 派发，新增内核不改入口）
+- **必须隔离**：SDK 与端点细节锁死在 provider.py（create_client 唯一触点）；
+  业务层不得直接 import openai
+
+## 9. Constraints
+
+Python ≥ 3.12（实测 3.14.2）；依赖最小化：openai、requests、python-dotenv；
+Windows 控制台 GBK → setup_utf8_console 统一 UTF-8；全部秘密走 .env。
+
+## 10. State Machine
+
+```
+问答循环:  start → [llm_call → (tool_calls? → tool_exec → llm_call)*] → answer → REPL
+Subtask:   pending → in_progress → done            （无失败态：超时靠固定文案兜底，见 F3）
+【v0.4】Router:  user_input → Decision{react|plan, reason} → 派发对应内核
+```
+
+## 11. Failure Model
+
+| # | 故障 | 当前行为 | 演进锚点 |
+|---|------|---------|---------|
+| F1 | API 429/超时/断连 | 异常崩穿 REPL | 待修：捕获 → 重试/降级提示 |
+| F2 | 超上下文窗口 | 滑动裁剪；单条超窗 fail-fast | 5.2 预算分级；裁剪前落 Memory（5.3） |
+| F3 | Subtask 达到内部迭代上限 | 返回"[步骤 N] 未完成"文案 | Plan 无失败态，下游 Synthesizer 不知情 |
+| F4 | 模型输出非合法 JSON plan | 三级降级 → 单任务 plan | 稳定（防御性代码范本，图书素材） |
+| F5 | 工具内部异常 | 广谱 except → 返回错误字符串给模型 | 稳定；可加错误分类 |
+| F6 | 达到 max_iterations | 固定失败文案，不静默 | 稳定 |
+
+## 12. Invariants
+
+任何实现不得违反；每条附验证方式：
+
+| # | 不变量 | 验证 |
+|---|--------|------|
+| I1 | assistant.tool_calls 与 tool 消息按 tool_call_id 同生共死；fit_context 裁剪不得拆对 | 单测（已有 T2 覆盖） |
+| I2 | fit_context 返回的首消息角色必须与输入首消息一致（system 前缀不可丢） | 单测 T4 |
+| I3 | 单条消息超预算必须 fail-fast（ContextWindowExceededError），不得静默截断 | 单测 T3 |
+| I4 | 循环终止必产出显式结果：最终回答或"已达最大迭代次数"，不得静默 None | 代码审查 + AC2 |
+| I5 | planner 对任何输入返回合法 plan（≥1 子任务） | _parse_plan 单测 |
+| I6 | 【v0.4】Router 任何解析失败兜底 mode=react，reason 说明兜底原因 | 单测 |
+| I7 | 【v0.4】两内核对任何输入的最终回答必须是非空字符串 | AC6 |
+
+## 13. Acceptance Criteria
+
+人持有验收权；全部固化进可重复执行的冒烟脚本（产 Evidence Package）：
+
+| # | Given | When | Then |
+|---|-------|------|------|
+| AC1 | 新旧配置键并存 | load_provider_config | LLM_* 优先；窗口三级解析各命中一例（env / registry / 8192） |
+| AC2 | 默认配置 | 输入"现在几点了" | 触发 get_current_time；最终回答包含当前日期 |
+| AC3 | 默认配置 | agent.py 同输入 | Planner/Executor/Synthesizer 三阶段日志齐全；回答非空 |
+| AC4 | LLM_BASE_URL=通用端点 | 同 AC2 | 请求以 429/1113 失败（计费边界实证，可随时复现） |
+| AC5 | LLM_CONTEXT_WINDOW=250 | 同 AC2 | 横幅显示 250；请求不 crash（服务端真实窗口兜底） |
+| AC6 | 【v0.4】计划型输入 / 简单问答 / Router 输出损坏 | 入口派发 | 分别 → plan / react / react 兜底；最终回答非空（I6/I7） |
+
+## 14. SLO
+
+N/A。单用户教学项目无可靠性目标。自设约束：冒烟套件可重复、单轮 < 60s
+（耗时由网络主导）。
+
+## 15. Verification
+
+三层：① 单测（provider 纯函数：fit_context T1-T4、_parse_plan、配置键解析、
+【v0.4】Router 判定与兜底）；② 冒烟脚本（AC1-AC6，脚本化产出 Evidence）；
+③ 人工 REPL 观察（教学演示本体）。无 CI（本地运行）。
+
+## 16. Deployment
+
+N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。唯一运维面
+= .env 四键（端点 / 模型 / 窗口 / 迭代上限）。
+
+## 17. Observability
+
+现有全部可观测性：启动横幅（provider/model/context_window）、循环内 print、
+冒烟输出。无 metrics/trace（诚实 N/A）。演进位：【v0.4】Router 的 reason
+字段持久化 = 第一个评估数据源（→7.7 评测）。
+
+## 18. Evolution
+
+**顺序**：【v0.4】Router（本 SPEC 首个增量）→ 5.2 预算 L1-L4 → 5.3 记忆
+M1-M4（顺带补 system prompt 七类缺口）→ 7.2 安全/HITL → 7.6 Extensions。
+
+**保留扩展点**：双注册表（加工具不改循环）、provider（换厂商不改业务）、
+输入入口（Router/Extensions 钩子位）、execute_tool 收口（审批钩子位）。
+
+---
+
+## 附 A：SPEC ↔ 素材库映射（图书方法论章骨架）
+
+| SPEC 节 | 素材库位置 |
+|---------|-----------|
+| 1 Intent / 3 Domain / 10 State Machine | 1.1 公式、1.2 闭环模型、1.4 文件地图 |
+| 4 Mechanism | 4.1-4.5 机制解析、5.6 provider、2.4 三级降级 |
+| 5 六问 / 8 Design Intent | 3.x 模块解剖、5.6 隔离原则 |
+| 11 Failure Model | 5.1 排错案例、5.2 预算分级、2.4 降级 |
+| 12 Invariants / 13 Acceptance | 本轮新增——图书"SDD 应用章"的核心增量 |
+| 18 Evolution | 7 章路线图 |
+
+## 附 B：与手册的差异记录（MSS 裁剪理由）
+
+- 六问中 Consistency/Scale 在单进程下退化为平凡解 → 表格内一句带过
+- 部署/K8s/SLO/Observability 全节 N/A → 保留标题 + 一句理由（教学点：
+  教学项目的 SPEC 该省哪里，和生产系统的区别本身就是图书内容）
+- 手册 §15 System Model 反向生成 → 由素材库 1.5 时序图 + 附 A 承担
