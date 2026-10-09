@@ -20,8 +20,9 @@ Authority）；Design Intent 人机协同；L4 内部接口与 L5 实现授权 A
 ## 2. Scope
 
 **做**：单进程 Python REPL Agent；ReAct 与 Plan-and-Execute 双内核；配置驱动的
-多厂商 provider（OpenAI 兼容协议）；5 个本地工具；上下文窗口守卫（滑动裁剪 +
-fail-fast）；【v0.4】范式路由（入口判断走哪个内核）。
+多厂商 provider（OpenAI 兼容协议）；4 个本地工具【v0.4：移除 get_current_time】；
+上下文窗口守卫（滑动裁剪 + fail-fast）；【v0.4】范式路由（入口判断走哪个内核）+
+环境注入（启动时把系统时间写进 system prompt，替代时间工具）。
 
 **不做**（每项挂演进锚点）：会话持久化与跨问题记忆（→5.3 M1-M4）；并发/多用户
 （N/A 教学项目）；流式输出（→5.6 待解决）；多模态（→5.6 待解决）；prompt 注入
@@ -30,8 +31,9 @@ fail-fast）；【v0.4】范式路由（入口判断走哪个内核）。
 ## 3. Domain
 
 **核心对象**：Agent（循环体）、Message（user / assistant / tool / system 四角色）、
-ToolCall、Tool（get_current_time / tavily_search / qweather_now / list_dir /
-read_file）、Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason)。
+ToolCall、Tool（tavily_search / qweather_now / list_dir / read_file；
+get_current_time 于【v0.4】移除——时间改由环境注入，见 §4-9）、Plan、Subtask、
+ProviderConfig、【v0.4】Decision(mode, reason)。
 
 **领域规则**：
 - assistant 消息的每个 tool_call 必须以 tool 消息按 tool_call_id 一一配对回填
@@ -50,6 +52,10 @@ read_file）、Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason
 6. fit_context 三路——估算未超→原样返回；超→裁剪+占位；单条超→fail-fast
 7. 三级降级 JSON 解析（_parse_plan）——剥代码栅栏→截取中括号→单任务兜底
 8. 【v0.4】范式路由 M0 启发式 / M1 LLM 严格 JSON 判别，解析失败兜底 react
+9. 【v0.4】环境注入——启动时取系统时间写进 system prompt，替代 get_current_time
+   工具调用。**工具 vs 注入的边界判据：答案是否进程内已知且零成本**——日期/
+   工作目录是环境事实（进程内已知，注入）；天气/网页是世界事实（进程外，工具）。
+   用一次工具调用才知道今天几号，成本差一个数量级（图书素材）
 
 ## 5. Architecture（SDD 六问 · 单进程版）
 
@@ -65,6 +71,7 @@ read_file）、Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason
 ## 6. Data
 
 - **运行时唯一状态** = messages 数组（内存，生命周期 = 单次问答）
+- **环境数据**【v0.4】= 启动时快照（系统时间等），注入 system prompt，会话内不刷新
 - **配置数据** = .env（LLM_* > ZHIPUAI_*/ZAI_BASE_URL）+ MODEL_REGISTRY（只登查证数字）
 - **无持久化层**——Session/Memory 缺位是刻意留白，5.3 M1-M4 的演进起点
 - 秘密只在 .env，.gitignore 覆盖 `.env` 与 `*API*Key*.txt`
@@ -72,7 +79,8 @@ read_file）、Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason
 ## 7. Contract
 
 **外部契约（人审，变更需走 SPEC 修订）**：
-- TOOL_SCHEMA：5 个工具的名称/参数/描述（模型可见的"能力说明书"）
+- TOOL_SCHEMA：4 个工具【v0.4】的名称/参数/描述（模型可见的"能力说明书"）；
+  PLANNER_SYSTEM 中的文字转述工具清单必须与之同步（3.3 手动同步契约）
 - .env 配置键：LLM_API_KEY / LLM_MODEL / LLM_BASE_URL / LLM_CONTEXT_WINDOW
   （旧键 ZHIPUAI_* / ZAI_BASE_URL 兼容读取）
 - CLI 协议：stdin 逐行输入，q/quit/exit 退出
@@ -135,11 +143,12 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | # | Given | When | Then |
 |---|-------|------|------|
 | AC1 | 新旧配置键并存 | load_provider_config | LLM_* 优先；窗口三级解析各命中一例（env / registry / 8192） |
-| AC2 | 默认配置 | 输入"现在几点了" | 触发 get_current_time；最终回答包含当前日期 |
+| AC2 | 默认配置 | 输入"列出当前目录的文件" | 触发 list_dir；最终回答包含至少一个真实文件名 |
 | AC3 | 默认配置 | agent.py 同输入 | Planner/Executor/Synthesizer 三阶段日志齐全；回答非空 |
 | AC4 | LLM_BASE_URL=通用端点 | 同 AC2 | 请求以 429/1113 失败（计费边界实证，可随时复现） |
 | AC5 | LLM_CONTEXT_WINDOW=250 | 同 AC2 | 横幅显示 250；请求不 crash（服务端真实窗口兜底） |
 | AC6 | 【v0.4】计划型输入 / 简单问答 / Router 输出损坏 | 入口派发 | 分别 → plan / react / react 兜底；最终回答非空（I6/I7） |
+| AC7 | 【v0.4】任意入口 | 构建首轮 messages | messages[0] 为 system 且含当前日期；TOOL_SCHEMA 中无 get_current_time |
 
 ## 14. SLO
 
@@ -165,8 +174,12 @@ N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。唯�
 
 ## 18. Evolution
 
-**顺序**：【v0.4】Router（本 SPEC 首个增量）→ 5.2 预算 L1-L4 → 5.3 记忆
-M1-M4（顺带补 system prompt 七类缺口）→ 7.2 安全/HITL → 7.6 Extensions。
+**顺序**：【v0.4】Router + 时间注入（本 SPEC 首个增量）→ 【v0.5】bash / 文件
+编辑工具 + 7.2 最小安全门（bash 是首个危险工具，信任边界跃迁，图书素材）→
+【v0.6】Soul 文件化 + SubAgent（5.4 落地：runtime 与角色/soul/system prompt
+分离，配置即角色——项目经理 + 专家 SubAgent 只是几份 markdown；7.4 Prompt
+资产化合流）→ 【v0.7+】5.2 预算 L1-L4、5.3 记忆 M1-M4（补齐 system prompt
+其余缺口）、7.6 Extensions。
 
 **保留扩展点**：双注册表（加工具不改循环）、provider（换厂商不改业务）、
 输入入口（Router/Extensions 钩子位）、execute_tool 收口（审批钩子位）。
@@ -190,3 +203,6 @@ M1-M4（顺带补 system prompt 七类缺口）→ 7.2 安全/HITL → 7.6 Exten
 - 部署/K8s/SLO/Observability 全节 N/A → 保留标题 + 一句理由（教学点：
   教学项目的 SPEC 该省哪里，和生产系统的区别本身就是图书内容）
 - 手册 §15 System Model 反向生成 → 由素材库 1.5 时序图 + 附 A 承担
+- 用户评审修订（2026-10-09）：时间从工具改环境注入（§4-9，点 1 入 v0.4）；
+  bash/编辑工具 + 最小安全门排 v0.5；Soul 文件化 + SubAgent 排 v0.6——
+  批次依据是依赖顺序（注入机制是 Soul 参数化的前置）
