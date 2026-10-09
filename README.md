@@ -1,0 +1,84 @@
+# AgentClaw
+
+教学演示 Agent：用约 1000 行、可全量认知的 Python 代码，看清 Agent 的本质机制。
+既是可运行的项目，也是《Agent 设计开发》图书的配套案例。
+
+核心理念一句话：
+
+> **Agent = LLM + Harness + Tools**
+> LLM 是无状态服务；Harness 通过循环、提示词工程、工具调用、观察把它有状态化；
+> 你感受到的"有记忆、能自主运行的智能体"，全部是 Harness 制造的。
+
+## 快速开始
+
+```bash
+# 1. 安装依赖（Python ≥ 3.12）
+pip install -r requirements.txt
+
+# 2. 配置 .env（参考 .env.example，至少填一个 API key）
+#    LLM_API_KEY=...            # 凡 OpenAI 兼容端点均可（智谱/DeepSeek/Moonshot/Ollama…）
+#    LLM_MODEL=glm-5.3-flash
+#    LLM_BASE_URL=...           # 可选，默认智谱通用端点
+#    TAVILY_API_KEY=...         # 联网搜索工具需要
+#    QWEATHER_API_KEY=...       # 天气工具需要
+
+# 3. 跑起来（推荐入口：Router 自动选范式）
+python main.py
+
+# 4. 离线单测（不消耗 API）
+python tests/test_v04_offline.py
+```
+
+## 运行入口
+
+| 入口 | 形态 | 用途 |
+|------|------|------|
+| `main.py` | **v0.4 统一入口** | Router 自动判断走 ReAct 还是 Plan-and-Execute |
+| `agent-v0.1.py` | ReAct 独立入口 | 教学对照：没有 Router 时用户自己选范式 |
+| `agent.py` | Plan-and-Execute 独立入口 | 教学对照：三阶段流程全貌 |
+| `demo.py` | 循环过程演示 | 逐步打印 messages 演化，看懂 ReAct 循环 |
+
+## 文件地图
+
+```
+main.py            统一入口：REPL + Router 派发（v0.4）
+react.py           ReAct 内核：推理→行动→观察循环
+router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react
+runtime.py         环境注入：启动快照（日期/工作目录）写入 system prompt
+agent.py           Plan-and-Execute 三阶段流程（Planner→Executor→Synthesizer）
+planner.py         规划器：目标 → 子任务 JSON 清单（三级降级解析）
+executor.py        执行器/综合器：逐个子任务执行 + 汇总
+agent-v0.1.py      ReAct 历史入口（薄壳，内核在 react.py）
+agent-v0.2.py      v0.2 历史标本（绑定旧 zai-sdk，保留作教学对照）
+provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫（唯一 SDK 触点）
+tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行
+demo.py            messages 演化逐步演示
+tests/             离线单测
+docs/
+  agent-design-notes.md   图书素材库（机制解析 + 演进设计，8 章）
+  agentclaw-spec.md       项目 SPEC（SDD V2.0 方法论，含不变量/验收标准）
+ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号）
+```
+
+## 版本演进
+
+| 版本 | 一句话 |
+|------|--------|
+| v0.1 | ReAct 最小循环——30 行核心看懂 Agent 全部本质机制 |
+| v0.2 | Plan-and-Execute——先规划后执行，对照两范式代价 |
+| v0.3 | Provider 层——配置换厂商，上下文窗口守卫 |
+| v0.4 | Router + 环境注入——单一入口自动选范式，日期进 system prompt |
+
+详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
+
+## 配套学习资料
+
+- **机制解析 / 演进设计**：`docs/agent-design-notes.md`（每章标注对应的代码事实）
+- **项目 SPEC**：`docs/agentclaw-spec.md`（SDD V2.0 模板：Intent → Domain →
+  Architecture 六问 → Invariants → Acceptance Criteria，展示"AI 时代怎么写规格"）
+
+## 声明
+
+- 教学项目：无并发、无持久化、无流式——每处省略都是刻意的，演进锚点见 SPEC §2/§18
+- `.env` 与 `*API*Key*.txt` 已被 `.gitignore` 覆盖，请勿提交密钥
+- 欢迎对照 [ReleaseNotes.md](ReleaseNotes.md) 按版本号逐个 checkout 阅读，体会每个设计决策的"为什么"

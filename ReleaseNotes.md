@@ -1,0 +1,133 @@
+# Release Notes
+
+学习者跟踪各版本迭代的编年记录。**新版本追加在最上面**；每个版本标注：
+变更清单、关键 commit、学习要点（对应素材库 `docs/agent-design-notes.md`
+的章节编号）。
+
+版本编号规则：`v0.M` = 里程碑迭代（加法式演进，不破坏教学叙事）；
+里程碑内的小修记为该版本的 patch 条目，不单独占号。
+
+---
+
+## v0.4 — Router 范式路由 + 环境注入（2026-10-09，da06bea）
+
+**本版回答的问题**：两范式各有代价，能否单一入口自动选对？模型不知道
+今天几号，非要花一次工具调用，值得吗？
+
+### 新增
+- `router.py`：范式路由器。`Decision(mode, reason)` 数据类；M0 启发式
+  （序列连接词 / 交付物名词 / 输入长度打分）先行零成本，拿不准升级 M1
+  LLM 严格 JSON 判别（temperature=0）；**任何解析失败兜底 react**（不变量 I6）
+- `main.py`：统一入口。每轮打印 `[router] mode=... | reason=...`——reason
+  是未来路由准确率评测的标注素材（素材库 5.5 / 7.7）
+- `runtime.py`：环境注入。启动时把系统日期/星期/工作目录快照写进 system
+  prompt；`build_system_prompt(base)` 供所有阶段复用
+- `react.py`：ReAct 内核从 agent-v0.1.py 抽出为可导入模块（v0.6
+  Soul/runtime 分离的第一步）；agent-v0.1.py 降级为薄壳入口（教学对照保留）
+- `tests/test_v04_offline.py`：离线单测 6 项（AC7 / I5 / I6 / 工具表契约）
+- `docs/agentclaw-spec.md`：项目 SPEC（SDD V2.0 方法论，18 节，I1-I7
+  不变量 + AC1-AC7 验收标准 + MSS 裁剪的 N/A 诚实标注）
+
+### 变更
+- get_current_time 工具移除，日期改由环境注入——**工具 vs 注入的边界判据：
+  进程内已知且零成本 → 注入；世界事实 → 工具**（素材库 §4-9）
+- 全部入口的 system prompt 统一走 `build_system_prompt`（角色 + 环境块）
+- `planner.py` 文字版工具清单同步移除时间工具（3.3 手动同步契约）
+
+### 修复
+- **prompt 漂移**：agent.py verbose 执行路径的弱化手抄 system prompt
+  （丢了全部规则）→ 复用 `executor.EXECUTOR_SYSTEM`
+- `requirements.txt` 过期（还写着 zai-sdk）→ 更新为 openai/httpx/python-dotenv
+
+### 学习要点
+- 素材库 5.5 范式路由（M0/M1 两级、兜底默认 react 的理由）
+- System prompt 七类成分：本版补上「环境信息」类；工具与注入的分工
+- SDD V2.0 实践：SPEC → AI 实现 → 人验收（AC6/AC7 可直接复跑验证）
+
+---
+
+## v0.3 — Provider 层：配置驱动多厂商 + 上下文窗口守卫（2026-10-08，374b480）
+
+**本版回答的问题**：换个 LLM 厂商要改多少代码？上下文快满了中国怎么办？
+
+### 新增
+- `provider.py`（约 200 行）：唯一的 SDK 触点——openai SDK 当协议层，
+  凡 OpenAI 兼容端点（智谱/DeepSeek/Moonshot/Ollama/vLLM）通用
+- **窗口三级解析**：`LLM_CONTEXT_WINDOW` > `MODEL_REGISTRY`（只登查证过
+  的官方数字）> 保守兜底 8192
+- `fit_context` 滑动窗口裁剪：连续尾部保留 → 孤儿 tool 消息只可能在开头 →
+  一行 pop 保 tool_call_id 配对（不变量 I1）；单条超窗 fail-fast
+  （`ContextWindowExceededError`）
+- 配置键 `LLM_*`（新）> `ZHIPUAI_*` / `ZAI_BASE_URL`（旧，兼容）
+
+### 变更
+- 三个入口（agent-v0.1.py / agent.py / demo.py）全部收口到 provider 层，
+  签名统一为 `(client, cfg, ...)`；不再绑定 zai-sdk
+
+### 实测事实（写进素材库 5.6 的硬素材）
+- openai SDK × 智谱 coding 端点零适配（tool_calls 结构逐字段一致）
+- GLM Coding 端点把非 GLM-5.3 请求统一路由到 GLM-5.3-Flash（200K）——
+  配置的模型名只是"请求名"
+- 计费边界藏在端点里：同 key 指向通用端点 → 429/1113「余额不足」
+
+### Patch
+- `7a8f867` 注册 glm-5.3 / glm-5.3-flash（200K）——配置该模型名不再落到 8192 兜底
+- `b009c7c` **glm-5.3 本体实为 1M 窗口**（用户实测纠正；教训：系列号外推
+  不算查证，每个型号单独确认——已记入素材库 5.6 注册表诚实原则）
+
+### 学习要点
+- 素材库 5.6 Provider 层全节；1.2 模型的 B（Budget）约束落地
+- 依赖注入雏形：schema 表 / 函数表 / 配置三者分离
+
+---
+
+## v0.2 — Plan-and-Execute：规划-执行两段式（早期，agent.py）
+
+**本版回答的问题**：ReAct"边想边做"容易绕路，先想清楚再做会怎样？
+
+### 新增
+- `planner.py`：目标 → 3-7 个子任务 JSON 清单；**三级降级解析**
+  （剥代码围栏 → 截取中括号 → 单任务兜底）——全项目最值得图书展开的
+  防御性代码（素材库 2.4）
+- `executor.py`：执行器（逐个子任务，带已完成步骤摘要的上下文）+
+  综合器（汇总所有子任务输出为最终回答）
+- `agent.py`：三阶段编排入口，每阶段带角色 system prompt
+  （PLANNER/EXECUTOR/SYNTHESIZER_SYSTEM）
+
+### 实测对比（素材库 1.3）
+- 简单任务走 Plan 多付约一倍 LLM 调用（"规划税"）——这个代价直接催生了
+  v0.4 的 Router
+
+### 学习要点
+- 两范式对照：ReAct 规划在脑子里（隐式），Plan 把计划显式生成出来
+- temperature 分级：规划 0.3（求稳定结构）/ 执行 0（默认）/ 综合 0.5（求流畅）
+
+---
+
+## v0.1 — ReAct 最小循环（最早，agent-v0.1.py）
+
+**本版回答的问题**：Agent 的全部本质机制，最少需要多少行代码？
+
+### 内容
+- 约 30 行核心循环：接收输入 → 调 LLM → 有 tool_calls 就执行工具并以
+  tool 角色回填 → 重复 → 无 tool_calls 即最终回答
+- `tools.py` 双注册表（TOOL_SCHEMA / TOOL_FUNCTIONS）+ AGENT_WORKSPACE
+  沙箱（list_dir / read_file 只读边界）
+- `demo.py`：逐步打印 messages 演化，把循环内部暴露给读者
+
+### 已知局限（当时即登记，后续版本逐个消化）
+- 无 system prompt（v0.4 补环境注入，其余七类缺口沿 SPEC §18 演进）
+- 无跨问题记忆（5.3 M1-M4 演进位）；API 异常崩穿 REPL（F1 待修）
+
+### 学习要点
+- 素材库 1.1（Agent = LLM + Harness + Tools）、1.2（五符号闭环模型）、
+  4.1-4.5（循环逐段机制解析）、2.3（本文件逐行解剖）
+- messages 全量重放 = 无状态 LLM 有状态化的唯一手段
+
+---
+
+## 维护约定
+
+1. 新版本条目追加在最上面，版本号递增
+2. 每个版本必须含：回答的问题 / 变更清单 / commit 参照 / 学习要点
+3. 学习要点一律标注素材库章节编号——版本号 ↔ 教学内容编号互相可追溯

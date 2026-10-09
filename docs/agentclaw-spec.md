@@ -100,7 +100,7 @@ _parse_plan 降级契约、_execute_subtask_verbose。
 
 ## 9. Constraints
 
-Python ≥ 3.12（实测 3.14.2）；依赖最小化：openai、requests、python-dotenv；
+Python ≥ 3.12（实测 3.14.2）；依赖最小化：openai、httpx、python-dotenv；
 Windows 控制台 GBK → setup_utf8_console 统一 UTF-8；全部秘密走 .env。
 
 ## 10. State Machine
