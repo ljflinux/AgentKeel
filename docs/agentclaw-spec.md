@@ -229,7 +229,9 @@ N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。唯�
 Soul 文件化 + SubAgent ✅（5.4 落地 Multi Role：souls/*.md 配置即角色，
 delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open question
 "递归深度"的 v0.6 答案 = 硬性 1，多层团队留给 v0.7+）→ 【v0.7+】5.2 预算
-L1-L4、5.3 记忆 M1-M4（补齐 system prompt 其余缺口）、7.6 Extensions 正式化
+L1-L4、5.3 记忆 M1-M4（补齐 system prompt 其余缺口；**多角色记忆协调方案
+已定稿**——隔离上下文/共享长期记忆/schema 加 agent+author 两列/记忆工具进
+soul 白名单，见素材库 5.3 末节）、7.6 Extensions 正式化
 （register() + execute_tool 收口 + confirm 回调注入已是其原型）、多层
 SubAgent（Lead→PM→专家，重开"递归深度"决策）。
 
