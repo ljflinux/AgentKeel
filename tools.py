@@ -491,7 +491,9 @@ TOOL_SCHEMA = [
                     },
                     "category": {
                         "type": "string",
-                        "description": "记忆类别：fact / preference / project，默认 fact。",
+                        "enum": ["fact", "preference", "project"],
+                        "description": "记忆类别。preference 会随启动自动注入"
+                                       " Lead 的 system prompt——只放真正的用户偏好。",
                     },
                 },
                 "required": ["content"],

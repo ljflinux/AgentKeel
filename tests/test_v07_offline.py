@@ -10,6 +10,7 @@
 运行：python tests/test_v07_offline.py（全部通过打印 ALL PASS）
 记忆库走 AGENT_MEMORY_DB 指到的临时目录，不碰真实 data/。
 """
+import json
 import os
 import sys
 import tempfile
@@ -225,6 +226,102 @@ def test_archive_empty_and_failure_tolerant():
     memory.log_message("sessF", "lead", "assistant", "a")
     entry.archive_session(
         _boom_client(LLMUnavailableError("网络断了")), CFG, "sessF")
+
+
+def test_broken_db_degrades_gracefully():
+    """F16 回归：DB 文件损坏时，--resume 启动校验链上的 session_exists
+    必须返回 False（等价"会话不存在"）而不是抛异常炸崩 REPL 启动；
+    load_messages 同样降级为空列表——记忆库不可用不拦主流程（F13 纪律
+    要在整条调用链上成立，不能在下一个调用点失守）。"""
+    d = tempfile.mkdtemp(prefix="agentclaw_v07_broken_")
+    db_file = os.path.join(d, "mem.db")
+    os.environ["AGENT_MEMORY_DB"] = db_file
+    with open(db_file, "wb") as f:
+        f.write(b"this is definitely not a sqlite database")
+    assert memory.session_exists("whatever") is False
+    assert memory.load_messages("whatever") == []
+
+
+# ── 审计轮补强：独立复审指出的覆盖缺口 ──────────────────────────────────
+
+def test_delegate_end_to_end_logging_and_author():
+    """delegate 真实路径端到端：SubAgent 消息带 agent 标签落库、remember
+    的 author 经挂载机制成为 subagent:<名字>（I13 的真实路径，而非此前
+    手改全局变量的短路版）、结束后还原、结论原样回传。
+    用 devops（白名单含 remember）——analyst 只有 recall 记不了。"""
+    import subagent
+
+    _fresh_db()
+
+    def _tool_call_resp(call_id, name, args):
+        tc = SimpleNamespace(id=call_id,
+                             function=SimpleNamespace(
+                                 name=name, arguments=json.dumps(args)))
+        return _response_of(SimpleNamespace(tool_calls=[tc], content=None))
+
+    script = [_tool_call_resp("c1", "remember",
+                              {"content": "目标机器时区是 Asia/Shanghai"}),
+              _final("调研完成")]
+    subagent.set_context(_fake_client(script), CFG, 3, session_id="sessD")
+    prev = tools._CURRENT_AUTHOR
+    try:
+        out = subagent.delegate("devops", "调研机器时区")
+    finally:
+        subagent.set_context(None, CFG, 3, session_id=None)
+        tools._CURRENT_AUTHOR = prev
+    assert out == "调研完成", out
+    assert tools._CURRENT_AUTHOR == prev, "author 应在 delegate 结束后还原"
+    # author 挂载真实生效：SubAgent 期间 remember 落库的记录者带 soul 名
+    out = execute_tool("recall", {"query": "Shanghai"})
+    assert "subagent:devops" in out, out
+    # SubAgent 过程带 agent 标签落库（存档 ≠ 回灌：不出现在 lead 重放中）
+    with memory._connect() as conn:
+        rows = conn.execute(
+            "SELECT agent, role FROM messages WHERE session_id = 'sessD' "
+            "ORDER BY id").fetchall()
+    assert [(r["agent"], r["role"]) for r in rows] == [
+        ("subagent:devops", "user"), ("subagent:devops", "assistant")], rows
+    assert memory.load_messages("sessD") == []
+
+
+def test_fts_path_no_silent_degrade():
+    """FTS 护栏：把 LIKE 降级桩成必炸——健康库上的检索仍要命中。
+    若未来 FTS 查询写坏（OperationalError 静默降级 LIKE），所有断言
+    照样绿、回归无从察觉；这道护栏让降级路径在测试里大声失败。"""
+    _fresh_db()
+    execute_tool("remember", {"content": "项目部署在内网 k8s 集群"})
+    orig = memory._like_search
+
+    def _boom(*a, **k):
+        raise RuntimeError("LIKE 不该被触发（FTS 路径应正常工作）")
+
+    memory._like_search = _boom
+    try:
+        out = execute_tool("recall", {"query": "内网 k8s"})
+    finally:
+        memory._like_search = orig
+    assert "k8s 集群" in out, out
+
+
+def test_fts_backfill_after_upgrade():
+    """升级回填：老 SQLite 建的库（无 FTS 表、已有记忆）跨版本升级后，
+    init_db 必须回填索引——否则旧记忆在 FTS 路径下永久失明且无警告
+    （查询不报错、结果为空，LIKE 兜底永不触发）。"""
+    d = tempfile.mkdtemp(prefix="agentclaw_v07_upgrade_")
+    os.environ["AGENT_MEMORY_DB"] = os.path.join(d, "mem.db")
+    # 手工构造"老版本"库：只有 memories 表、没有 FTS 索引
+    with memory._connect() as conn:
+        conn.execute("""CREATE TABLE memories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            content    TEXT NOT NULL,
+            category   TEXT NOT NULL DEFAULT 'fact',
+            author     TEXT NOT NULL DEFAULT 'lead',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')))""")
+        conn.execute("INSERT INTO memories (content, category) "
+                     "VALUES ('用户的服务器是 Ubuntu 24.04', 'fact')")
+    memory.init_db()   # 升级后首次打开：建出 FTS 并回填
+    out = execute_tool("recall", {"query": "服务器 Ubuntu"})
+    assert "Ubuntu 24.04" in out, out
 
 
 if __name__ == "__main__":

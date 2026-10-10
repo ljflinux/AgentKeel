@@ -28,8 +28,8 @@ setup_utf8_console()
 from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
 import memory                                    # v0.7：记忆层
 import subagent                                  # SubAgent 派生（v0.6）
-from provider import (LLMUnavailableError, chat_completion, create_client,
-                      load_provider_config)
+from provider import (ContextWindowExceededError, LLMUnavailableError,
+                      chat_completion, create_client, load_provider_config)
 from react import run_react                      # ReAct 推理-行动循环
 from router import route
 
@@ -46,13 +46,18 @@ def archive_session(client, cfg, session_id: str) -> None:
     绝不影响退出流程——REPL 存活是底线，退出干净是礼貌。
     """
     try:
-        n = memory.session_message_count(session_id)
-        if n == 0:
-            return   # 空会话（启动就退出）不值得一次 LLM 调用
+        # 归档对象 = 重放对象（lead 侧 QA 骨架）：按 load_messages 的结果
+        # 判断空不空，而不是按消息总数——极端场景下会话可能只有 SubAgent
+        # 过程（lead 轮次中途崩掉没落库），按总数判断会拿空原文调摘要 LLM
         history = memory.load_messages(session_id)
+        if not history:
+            return   # 空会话（启动就退出 / 无 lead 侧内容）不值得一次 LLM 调用
+        n = len(history)
         lines = [f"{'用户' if m['role'] == 'user' else 'Agent'}: {m['content']}"
                  for m in history]
-        source = "\n".join(lines)[:ARCHIVE_SOURCE_LIMIT]
+        # 保尾弃头：摘要该保留的"目标/决定/未完成事项"通常在会话尾部，
+        # 保头会系统性裁掉最新的内容
+        source = "\n".join(lines)[-ARCHIVE_SOURCE_LIMIT:]
         response = chat_completion(
             client, cfg,
             messages=[
@@ -68,7 +73,7 @@ def archive_session(client, cfg, session_id: str) -> None:
         summary = (response.choices[0].message.content or "").strip()
         if summary:
             memory.save_summary(session_id, summary)
-            print(f"[Agent] 会话 {session_id} 已归档（{n} 条消息 → 摘要存库）。")
+            print(f"[Agent] 会话 {session_id} 已归档（{n} 条问答 → 摘要存库）。")
     except Exception as e:
         print(f"[Agent] 会话归档失败（不影响退出）：{e}")
 
@@ -81,7 +86,12 @@ def main():
 
     cfg = load_provider_config()
     client = create_client(cfg)
-    max_iter = int(os.getenv("MAX_ITERATIONS", "10"))
+    try:
+        max_iter = int(os.getenv("MAX_ITERATIONS", "10"))
+    except ValueError:
+        print(f"[警告] MAX_ITERATIONS='{os.getenv('MAX_ITERATIONS')}' "
+              f"不是数字，用默认 10。")
+        max_iter = 10
 
     # v0.7：记忆库初始化（幂等建表）。失败只警告不阻断——记忆是增值
     # 功能，remember/recall 各自的 try/except 会把后续失败转为工具文案
@@ -91,12 +101,15 @@ def main():
         print(f"[警告] 记忆库初始化失败（{e}），本会话记忆功能不可用。")
 
     # 会话标识：新建用短 uuid；--resume 校验存在性，不存在的 id 回退新会话
-    #（静默接受会制造"恢复成功"的假象——显式告知才是诚实失败）
+    #（静默接受会制造"恢复成功"的假象——显式告知才是诚实失败）。
+    # session_exists 内部自兜异常（DB 损坏返回 False）——与 init_db 的
+    # "警告不阻断"同一纪律，校验路径不得绕过它重新炸崩启动（F13）
     if args.resume:
         if memory.session_exists(args.resume):
             session_id = args.resume
         else:
-            print(f"[Agent] 未找到会话 {args.resume}，将开启新会话。")
+            print(f"[Agent] 未找到会话 {args.resume}（若记忆库损坏也会显示此提示），"
+                  f"将开启新会话。")
             session_id = uuid.uuid4().hex[:8]
     else:
         session_id = uuid.uuid4().hex[:8]
@@ -107,7 +120,8 @@ def main():
     subagent.register()
 
     print(f"[Agent v0.7 — Router] provider={cfg.provider} | model={cfg.model} "
-          f"| context_window={cfg.context_window} | session={session_id}")
+          f"| context_window={cfg.context_window} | session={session_id} "
+          f"| memdb={memory.db_path()}")
     if not os.getenv("AGENT_WORKSPACE"):
         # 沙箱缺失警告：write_file 将可写任意路径（tools.py 的
         # _ensure_in_workspace 在 WORKSPACE_ROOT 为空时直接放行）
@@ -136,22 +150,33 @@ def main():
         if not user_input:
             continue
 
-        # ── 路由：每条输入判一次（消息级粒度，会话级锁定待实测）──
-        decision = route(user_input, client, cfg)
-        print(f"[router] mode={decision.mode} | {decision.reason}")
-
-        # ── 派发：两个内核签名不同，各按各的方式调 ──
+        # ── 路由 + 派发：整个"本轮任务"在一个 try 里 ──
         # F1 修复：LLM 断连/超时多次重试仍失败时，provider 层抛
         # LLMUnavailableError——在这里兜住，打印报错并回到提示符，
         # REPL 继续活着（此前异常会直接崩穿整个程序）
+        # F18 修复：路由也在这个 try 里——M1 升级含一次真实 LLM 调用，
+        # 同样属于"本轮任务"，此刻的 Ctrl+C 也要只取消本轮不崩 REPL
         try:
+            decision = route(user_input, client, cfg)
+            print(f"[router] mode={decision.mode} | {decision.reason}")
             if decision.mode == "plan":
                 answer = run_plan_flow(user_input, client, cfg, history=history)
             else:
                 answer = run_react(user_input, client, cfg, max_iter,
                                    history=history)
         except LLMUnavailableError as e:
-            answer = str(e)
+            # F15：LLM 报错文案不是 Agent 的回答——此前 answer=str(e) 会把
+            # 失败伪装成一条 assistant 回答落库，--resume 时被当上下文重放、
+            # 归档时被摘要污染。打印后回提示符，本轮不进历史不落库
+            print(f"\n[Agent] 本轮失败：{e}")
+            continue
+        except ContextWindowExceededError as e:
+            # F17：单条消息超窗时 fit_context 按设计 fail-fast（I3，不允许
+            # 静默截断）——但入口必须兜住转成可读提示，否则粘贴一篇长文
+            # 就让 REPL 裸崩（traceback 且归档不执行）
+            print(f"\n[Agent] 本轮失败：{e}\n"
+                  f"可缩短输入，或调大 LLM_CONTEXT_WINDOW 后重试。")
+            continue
         except KeyboardInterrupt:
             # 任务执行中的 Ctrl+C = 取消本轮，不是退出整个 REPL；
             # 半截对话不落库（落库点在下面的成功路径上）

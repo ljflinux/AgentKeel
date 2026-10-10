@@ -13,6 +13,11 @@ import re
 from provider import chat_completion
 from runtime import build_system_prompt
 
+# 历史拼进 Planner user 消息的字符上限：历史是"理解背景"的参考而不是
+# 无损回放，超长会话不能把 Planner 这条单消息撑爆（L1 截断思想在
+# prompt 组装处的应用——react 有 fit_context 兜底，Planner 没有）
+PLANNER_HISTORY_LIMIT = 6000
+
 
 PLANNER_SYSTEM = """你是任务规划器。根据用户目标，拆分成 3-7 个可独立执行的子任务。
 
@@ -59,7 +64,10 @@ def create_plan(client, cfg, goal: str, history: list[dict] | None = None) -> li
         for m in history:
             who = "用户" if m["role"] == "user" else "Agent"
             lines.append(f"{who}: {m['content']}")
-        user_content = "\n".join(lines) + "\n\n" + user_content
+        # 保尾弃头：Planner 要"接上前文"，最新几轮最有价值——保头留住的
+        # 是最旧的轮次，裁掉的恰是最相关的部分
+        user_content = ("\n".join(lines)[-PLANNER_HISTORY_LIMIT:]
+                        + "\n\n" + user_content)
 
     response = chat_completion(
         client, cfg,

@@ -87,6 +87,10 @@ def _route_llm(user_input: str, client, cfg, m0_reason: str) -> Decision:
         '- "plan"：多步骤且有依赖、需要多种工具组合、要产出清单/报告等成品\n'
         '只输出严格 JSON：{"mode": "react或plan", "reason": "一句话判断依据"}'
     )
+    # 豁免说明：这里是全项目 provider 收口之外唯一一处裸 SDK 调用——
+    # 刻意的。路由判别消息短小固定、结果无重试价值（失败就该立刻兜底
+    # react，而不是让用户等重试）；走 chat_completion 反而引入进度打印
+    # 与重试等待。异常在下面整体兜底，不会炸主流程
     try:
         response = client.chat.completions.create(
             model=cfg.model,

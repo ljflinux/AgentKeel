@@ -32,7 +32,8 @@ SQLite 存储层（长期记忆/会话存档/会话摘要三组表，FTS5 trigra
 
 **不做**（每项挂演进锚点）：记忆的 forget/编辑（v0.7 只增不改，审计靠
 author 列 + 直接查 DB）；运行中 compaction（超阈值触发摘要替换——v0.7 只做
-会话结束的一次性归档，共享技术已就位 →5.2 L3）；并发/多用户
+会话结束的一次性归档，共享技术已就位 →5.2 L3）；归档摘要接入 recall 检索
+（sessions.summary 只落库，recall 只查 memories 表 →下版）；并发/多用户
 （N/A 教学项目）；流式输出（→5.6 待解决）；多模态（→5.6 待解决）；prompt 注入
 防御与细粒度权限审批（→7.2）；评测体系（→7.7）；写前备份/文件版本管理
 （覆盖写是刻意取舍——教学项目最小实现，【审计轮】显式登记）。
@@ -196,6 +197,10 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F12 | 【v0.7】recall 查询不可用（拆词后全 <3 字符 / FTS 语法字符 / 无 FTS 表的老库） | 三道兜底：短词显式提示；词包双引号短语查询语法免疫；OperationalError 或无 FTS 表降级 LIKE（多词 AND 同语义） | 稳定（单测覆盖三路） |
 | F13 | 【v0.7】记忆库不可用（DB 文件损坏/磁盘满/锁死） | init_db 失败启动警告不阻断；各工具函数内部 except → 错误文案给模型；落库失败只警告不连累问答与退出 | 稳定（记忆是增值功能，不拦主流程） |
 | F14 | 【v0.7】退出归档失败（摘要 LLM 断连/摘要为空） | archive_session 全程 try/except：警告打印、正常退出；空会话跳过不调 LLM | 稳定（单测覆盖失败与空会话两路） |
+| F15 | 【v0.7 patch】LLM 断连/超时的报错文案被当作回答落库——失败伪装成 assistant 回答，--resume 时被重放、归档时被摘要污染 | 错误分支打印 + 回提示符，本轮不进历史不落库（与 Ctrl+C 取消同一纪律） | 稳定（代码审查确认；REPL 层人工冒烟） |
+| F16 | 【v0.7 patch】--resume 启动校验链上 DB 损坏裸抛（session_exists 无自兜，F13 的"不拦主流程"在下一个调用点失守） | session_exists 自兜异常返回 False（损坏等价"会话不存在"）；load_messages 同款降级 | 稳定（损坏库回归单测） |
+| F17 | 【v0.7 patch】单条消息超上下文预算（粘贴长文 / 窗口配置过小）触发 fit_context fail-fast，异常穿顶裸崩 REPL 且归档不执行 | 入口 dispatch 兜住 ContextWindowExceededError：可读提示 + 回提示符（fail-fast 保留在 provider 层，I3 不变） | 稳定（代码审查；REPL 层人工冒烟） |
+| F18 | 【v0.7 patch】路由的 M1 LLM 调用窗口按 Ctrl+C——route 站在 dispatch try 之外，KeyboardInterrupt 穿顶崩 REPL | 路由并入本轮任务的同一个 try：断连/Ctrl+C 都只取消本轮（F11 纪律全覆盖） | 稳定（代码审查） |
 
 ## 12. Invariants
 

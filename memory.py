@@ -27,6 +27,7 @@ DB 位置：默认项目根 data/agentclaw.db（记忆是 Agent 的长期资产�
 """
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 # M3 热记忆注入的字符预算：注入式记忆必须小（每轮都重复计费、稀释注意力）；
@@ -52,10 +53,28 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def _db():
+    """业务函数的统一连接入口：用完保证关闭。
+
+    细节坑（容易想当然）：sqlite3 的 `with conn` 只管事务——正常结束
+    commit、异常 rollback——**不管关闭**。不显式 close 时靠 CPython
+    引用计数兜底，连接何时释放就不确定了；REPL 长会话每轮多次开连接，
+    Windows 上文件句柄/锁的确定性释放是卫生底线。_connect 保留公开，
+    供单测直接操作 DB（如构造损坏库文件）。
+    """
+    conn = _connect()
+    try:
+        with conn:            # 内层 with：事务边界（commit / rollback）
+            yield conn
+    finally:
+        conn.close()
+
+
 def init_db() -> None:
     """建表（幂等，启动时调一次——提前暴露 DB 不可用，而不是第一次
     remember 时才炸）。三组表：长期记忆 + FTS 索引 + 会话存档。"""
-    with _connect() as conn:
+    with _db() as conn:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS memories (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -89,6 +108,25 @@ def init_db() -> None:
                     content='memories', tokenize='trigram'
                 );
             """)
+            # 升级回填：老 SQLite 建的库没有 FTS 表，换新运行时后补建出的
+            # 是空索引——旧记忆在 FTS 路径下"失明"（查询不报错、结果为空，
+            # LIKE 兜底永不触发）。两个实测踩坑记在这里：
+            # 1. 判断索引空不空不能用 COUNT(*) FTS 表——external-content 模式
+            #    下它量的是内容表，空索引也返回非零；可靠的是 %_docsize 影子表
+            #    （每条索引一条，FTS5 文件格式的稳定组成部分）
+            # 2. 修复用官方的 rebuild 命令（重读整张内容表重建索引，幂等），
+            #    别手写 INSERT...SELECT 回填——同样的语句在内存库与事务边界
+            #    不同的组合下行为不一致
+            n_mem = conn.execute(
+                "SELECT COUNT(*) AS n FROM memories").fetchone()["n"]
+            try:
+                n_idx = conn.execute(
+                    "SELECT COUNT(*) AS n FROM memories_fts_docsize").fetchone()["n"]
+            except sqlite3.OperationalError:
+                n_idx = n_mem   # 影子表不可得时无法判断，保守跳过
+            if n_mem > n_idx:
+                conn.execute(
+                    "INSERT INTO memories_fts (memories_fts) VALUES ('rebuild')")
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -103,7 +141,7 @@ def save_memory(content: str, category: str = "fact",
     记忆审计交给 author 列 + 用户直接看 DB）。
     """
     try:
-        with _connect() as conn:
+        with _db() as conn:
             cur = conn.execute(
                 "INSERT INTO memories (content, category, author) VALUES (?, ?, ?)",
                 (content, category, author))
@@ -136,7 +174,7 @@ def recall_memories(query: str, top_k: int = 3) -> str:
         return ("提示：每个检索关键词至少 3 个字符（trigram 分词限制），"
                 "且要用记忆原文中出现的字串，多个关键词用空格分隔（取交集）。")
     try:
-        with _connect() as conn:
+        with _db() as conn:
             if _has_fts(conn):
                 # 短语查询：词包进双引号并转义内部引号——语法字符免疫
                 phrases = " AND ".join(
@@ -191,7 +229,7 @@ def injection_block(budget: int = MEMORY_INJECTION_BUDGET) -> str:
     超预算截断并提示走 recall——注入块的"装不下"正是检索制的广告。
     """
     try:
-        with _connect() as conn:
+        with _db() as conn:
             rows = conn.execute(
                 "SELECT content, author, created_at FROM memories "
                 "WHERE category = 'preference' ORDER BY id DESC").fetchall()
@@ -225,7 +263,7 @@ def log_message(session_id: str, agent: str, role: str, content: str) -> None:
     """追加一条会话消息。agent 列区分 lead / subagent:<名字>——
     存档是全量的（调试/审计/将来蒸馏），但重放（load_messages）只取
     lead 的：这是"存档 ≠ 回灌"在 schema 层的表达。"""
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             "INSERT OR IGNORE INTO sessions (session_id) VALUES (?)",
             (session_id,))
@@ -242,7 +280,7 @@ def load_messages(session_id: str) -> list[dict]:
     ——意外红利：重放的消息里没有 tool_call_id，v0.3 担心的
     "tool_call_id 重映射"问题从根上不存在了。"""
     try:
-        with _connect() as conn:
+        with _db() as conn:
             rows = conn.execute(
                 "SELECT role, content FROM messages "
                 "WHERE session_id = ? AND agent = 'lead' ORDER BY id",
@@ -253,16 +291,24 @@ def load_messages(session_id: str) -> list[dict]:
 
 
 def session_exists(session_id: str) -> bool:
-    with _connect() as conn:
-        row = conn.execute(
-            "SELECT 1 FROM sessions WHERE session_id = ?",
-            (session_id,)).fetchone()
-    return row is not None
+    """会话是否落过库。自兜异常返回 False（DB 损坏等价于"会话不存在"）：
+    它站在 --resume 的启动校验链上，这里抛异常会把 init_db 好不容易
+    兜住的故障重新炸进启动流程（F16）——记忆库不可用不拦主流程。"""
+    try:
+        with _db() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM sessions WHERE session_id = ?",
+                (session_id,)).fetchone()
+            return row is not None
+    except Exception:
+        return False
 
 
 def session_message_count(session_id: str) -> int:
-    """会话消息总数（M4 归档前判断"有没有可归档的内容"）。"""
-    with _connect() as conn:
+    """会话消息总数（含 SubAgent 过程）。存储层的通用查询 API——归档
+    判空已改用 load_messages（归档对象 = 重放对象，只看 lead 侧），
+    本函数留给调试/审计用。"""
+    with _db() as conn:
         row = conn.execute(
             "SELECT COUNT(*) AS n FROM messages WHERE session_id = ?",
             (session_id,)).fetchone()
@@ -272,7 +318,7 @@ def session_message_count(session_id: str) -> int:
 def save_summary(session_id: str, summary: str) -> None:
     """写入/覆盖会话摘要（M4）。之后 recall 体系可把它当作
     category='summary' 的检索对象——v0.7 先落库，检索接入留给下版。"""
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             "INSERT INTO sessions (session_id, summary) VALUES (?, ?) "
             "ON CONFLICT(session_id) DO UPDATE SET summary = excluded.summary",
