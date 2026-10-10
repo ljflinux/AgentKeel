@@ -24,6 +24,8 @@ PLANNER_SYSTEM = """你是任务规划器。根据用户目标，拆分成 3-7 �
 - write_file: 写入文件，覆盖写（path, content）——需要用户确认
 - bash: 执行 shell 命令（command）——需要用户确认，命令要具体、可一条完成
 - delegate: 派专家执行子任务（soul=专家名，task=任务描述）——专家独立执行，只回传结论
+- remember: 把事实/用户偏好存入长期记忆（content, category）——跨会话可查
+- recall: 按关键词检索长期记忆（query, top_k），返回带来源的条目
 
 要求：
 1. 每个子任务必须具体、可验证、可用上述工具之一完成
@@ -40,17 +42,30 @@ PLANNER_SYSTEM = """你是任务规划器。根据用户目标，拆分成 3-7 �
 """
 
 
-def create_plan(client, cfg, goal: str) -> list[dict]:
+def create_plan(client, cfg, goal: str, history: list[dict] | None = None) -> list[dict]:
     """生成任务计划，返回 [{"id": 1, "task": "..."}, ...]
 
     system 用 build_system_prompt 包装：角色设定（PLANNER_SYSTEM）+ 环境注入
     （当前日期等）——保证 plan 内核的首条消息也是 system 且含环境信息（AC7）。
+
+    history（v0.7）：--resume 恢复的历史问答，作为规划参考拼进 user 消息
+    ——Planner 知道"之前聊过什么"才能拆出接得上前文的子任务；显式标注
+    "仅供参考、不要重复回答"，避免规划器自作主张替历史收尾。
     """
+    user_content = f"用户目标：{goal}\n\n请输出规划："
+    if history:
+        lines = ["以下是本会话此前已完成的历史问答（仅供理解背景，"
+                 "规划时不要重复回答其中已解决的问题）："]
+        for m in history:
+            who = "用户" if m["role"] == "user" else "Agent"
+            lines.append(f"{who}: {m['content']}")
+        user_content = "\n".join(lines) + "\n\n" + user_content
+
     response = chat_completion(
         client, cfg,
         messages=[
             {"role": "system", "content": build_system_prompt(PLANNER_SYSTEM)},
-            {"role": "user", "content": f"用户目标：{goal}\n\n请输出规划："},
+            {"role": "user", "content": user_content},
         ],
         temperature=0.3,
     )

@@ -25,7 +25,7 @@ setup_utf8_console()
 
 from executor import EXECUTOR_SYSTEM, _build_context, synthesize
 from planner import create_plan
-from provider import create_client, fit_context, load_provider_config
+from provider import chat_completion, create_client, fit_context, load_provider_config
 from runtime import build_system_prompt
 from tools import TOOL_SCHEMA, execute_tool, parse_tool_arguments
 
@@ -37,13 +37,18 @@ def hr(title: str) -> None:
     print("─" * 70)
 
 
-def run_agent(user_input: str, client, cfg) -> str:
-    """Plan-and-Execute 主流程。"""
+def run_agent(user_input: str, client, cfg, history: list[dict] | None = None) -> str:
+    """Plan-and-Execute 主流程。
+
+    history（v0.7）：--resume 恢复的历史问答（user/assistant 列表）。
+    plan 内核的消费点在 Planner——历史作为规划参考上下文，而不是
+    逐条重放进执行循环（Executor 每个子任务本就从目标独立推导）。
+    """
     hr(f"用户目标: {user_input}")
 
     # ─── 阶段 1：规划 ───
     hr("阶段 1: Planner — 把目标拆成子任务")
-    plan = create_plan(client, cfg, user_input)
+    plan = create_plan(client, cfg, user_input, history=history)
     for t in plan:
         t["status"] = "pending"
         t["output"] = ""
@@ -81,11 +86,9 @@ def _execute_subtask_verbose(client, cfg, goal, plan, current_id, max_iter=5):
 
     for it in range(1, max_iter + 1):
         messages = fit_context(cfg, messages)   # 超窗守卫
-        response = client.chat.completions.create(
-            model=cfg.model,
-            messages=messages,
-            tools=TOOL_SCHEMA,
-        )
+        # v0.5 F1 收口补漏：这里此前还是裸 SDK 调用（长任务断连会崩穿
+        # 独立入口）——统一走 provider.chat_completion（进度/重试/翻译）
+        response = chat_completion(client, cfg, messages, tools=TOOL_SCHEMA)
         message = response.choices[0].message
         messages.append(message)
 

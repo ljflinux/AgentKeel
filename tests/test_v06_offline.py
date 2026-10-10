@@ -52,7 +52,9 @@ def test_soul_files_parse():
     analyst = load_soul("analyst")
     assert analyst.name == "analyst"
     assert "只读" in analyst.description
-    assert set(analyst.allowed_tools) == {"tavily_search", "read_file", "list_dir"}
+    # v0.7：analyst 加 recall（能查记忆不能写）——多角色记忆协调的白名单落点
+    assert set(analyst.allowed_tools) == {"tavily_search", "read_file", "list_dir",
+                                          "recall"}
     assert "资料分析专家" in analyst.system
 
     devops = load_soul("devops")
@@ -75,10 +77,11 @@ def test_load_soul_errors():
 
 
 def test_tools_for_soul_scope():
-    """工具白名单裁剪：devops 拿到写/执行；analyst 只有只读三件套。"""
+    """工具白名单裁剪：devops 拿到写/执行 + 记忆读写（v0.7）；analyst 只读 + recall。"""
     schema, functions = tools_for_soul(load_soul("devops"))
     names = {t["function"]["name"] for t in schema}
-    assert names == {"bash", "write_file", "read_file", "list_dir"}
+    assert names == {"bash", "write_file", "read_file", "list_dir",
+                     "remember", "recall"}
     assert set(functions) == names
 
 

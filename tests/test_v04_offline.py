@@ -19,7 +19,7 @@ def test_tool_schema_contract():
     （v0.4 时 4 个，v0.5 起 6 个——断言只锁"契约不被静默破坏"，不锁数量）。"""
     names = [t["function"]["name"] for t in TOOL_SCHEMA]
     assert "get_current_time" not in names, f"时间工具应已移除，实际: {names}"
-    assert len(names) == 6, f"应为 6 个工具，实际: {names}"
+    assert len(names) == 8, f"应为 8 个工具（v0.7 起含 remember/recall），实际: {names}"
 
 
 def test_env_injection():

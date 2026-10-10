@@ -11,10 +11,16 @@ AGENT_BASE_PROMPT 只是"没有指定角色时的默认 Soul"。环境块新增"
 清单——Lead 选人需要的信息同样是进程内已知事实；SubAgent 不注入
 （include_experts=False），它是 5.4.3 ContextProjector 的最小演示：
 同一个世界，不同角色看到不同的投影。
+
+v0.7 已落地：热记忆注入（M3）——偏好类长期记忆随启动渲染进 Lead 的
+system prompt（include_memory 参数，字符预算硬限在 memory.injection_block）。
+SubAgent 不注入（多角色记忆协调设计：需要时自己 recall，按需检索优于
+自动灌入）。专家清单与热记忆都是"同一世界、因角色而异的投影"。
 """
 import os
 from datetime import datetime
 
+import memory
 from soul import list_souls, load_soul
 
 # %A 在 Windows 上输出英文星期名，自己映射成中文
@@ -69,7 +75,8 @@ def _experts_block() -> str:
 
 
 def build_system_prompt(base: str | None = None,
-                        include_experts: bool = True) -> str:
+                        include_experts: bool = True,
+                        include_memory: bool = True) -> str:
     """构建带环境注入的 system prompt。
 
     base 为空时用默认角色（AGENT_BASE_PROMPT，即"主 Agent"）；各阶段
@@ -78,11 +85,17 @@ def build_system_prompt(base: str | None = None,
 
     include_experts（v0.6）：SubAgent 传 False——专家清单是 Lead 的选人
     依据，SubAgent 没有 delegate 工具，看到花名册只会徒增干扰。
-    同一环境，投影不同（ContextProjector 的最小演示）。
+    include_memory（v0.7）：SubAgent 传 False——偏好记忆是"用户的偏好"，
+    SubAgent 是干专项活的，需要历史知识时自己 recall（检索制按需取），
+    不自动灌入。同一环境，投影不同（ContextProjector 的最小演示）。
     """
     env = snapshot_env()
     if include_experts:
         experts = _experts_block()
         if experts:
             env += "\n" + experts
+    if include_memory:
+        mem = memory.injection_block()
+        if mem:
+            env += "\n" + mem
     return f"{base or AGENT_BASE_PROMPT}\n\n{env}"

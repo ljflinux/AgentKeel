@@ -15,6 +15,12 @@ v0.6 起多角色一句话：
 > 专家团队不是造 N 套 Agent，而是同一份 runtime 循环 + `souls/` 下的几份
 > markdown——配一份文件就是一位专家，Lead 用 delegate 工具自主派活。
 
+v0.7 起记忆一句话：
+
+> **隔离的是上下文，共享的是知识**
+> 工作记忆（messages）按角色隔离；长期记忆（remember/recall）全角色
+> 一张表——关掉终端，Agent 还记得你。
+
 ## 快速开始
 
 ```bash
@@ -33,6 +39,9 @@ python main.py
 
 # 4. 离线单测（不消耗 API）
 python tests/test_v04_offline.py
+
+# 5. 会话延续（v0.7）：退出时自动归档，下次从横幅里抄 session id 恢复
+python main.py --resume <session_id>
 ```
 
 ## 运行入口
@@ -47,10 +56,11 @@ python tests/test_v04_offline.py
 ## 文件地图
 
 ```
-main.py            统一入口：REPL + Router 派发（v0.4）
+main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会话延续 + 退出归档（v0.7）
 react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化）
 router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react
-runtime.py         环境注入：启动快照（日期/工作目录/可用专家）写入 system prompt
+runtime.py         环境注入：启动快照（日期/工作目录/可用专家/热记忆）写入 system prompt
+memory.py          记忆层（v0.7）：长期记忆 + 会话存档 + 退出归档（纯 sqlite3）
 soul.py            Soul 加载与工具过滤（v0.6）：souls/*.md 配置即角色
 subagent.py        SubAgent 派生（v0.6）：delegate 工具 + register() 注册
 souls/             角色配置：analyst.md（只读研究）/ devops.md（运维专家）
@@ -61,8 +71,9 @@ agent-v0.1.py      ReAct 历史入口（薄壳，内核在 react.py）
 agent-v0.2.py      v0.2 历史标本（绑定旧 zai-sdk，保留作教学对照）
 provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫（唯一 SDK 触点）
 tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行；
-                   另含权限分级表与确认门（v0.5 最小安全门，bash 恒需确认）
+                   另含权限分级表与确认门（v0.5）、L1 结果截断收口（v0.7）
 demo.py            messages 演化逐步演示
+data/              记忆库 agentclaw.db（运行时生成，已 gitignore）
 tests/             离线单测
 docs/
   agent-design-notes.md   图书素材库（机制解析 + 演进设计，8 章）
@@ -80,6 +91,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.4 | Router + 环境注入——单一入口自动选范式，日期进 system prompt |
 | v0.5 | bash/write_file + 最小安全门——Agent 首次能改世界，信任分级确认 |
 | v0.6 | Soul 文件化 + SubAgent——一份 markdown 一个专家，delegate 派活 |
+| v0.7 | 记忆系统 + 预算收口——remember/recall 跨会话，--resume 延续，退出归档 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 

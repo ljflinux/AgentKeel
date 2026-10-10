@@ -24,9 +24,15 @@ Authority）；Design Intent 人机协同；L4 内部接口与 L5 实现授权 A
 v0.5：+write_file/bash，4→6，配权限分级与确认门】；上下文窗口守卫（滑动裁剪 +
 fail-fast）；【v0.4】范式路由（入口判断走哪个内核）+ 环境注入（启动时把系统时间
 写进 system prompt，替代时间工具）；【v0.6】Soul 文件化 + SubAgent（souls/*.md
-配置即角色；delegate 工具派活；工具白名单纵深防御；递归深度硬性 = 1）。
+配置即角色；delegate 工具派活；工具白名单纵深防御；递归深度硬性 = 1）；
+【v0.7】记忆系统（素材库 5.3 M1-M4 + 多角色记忆协调）：remember/recall 工具 +
+SQLite 存储层（长期记忆/会话存档/会话摘要三组表，FTS5 trigram 中文检索）+
+--resume 会话延续 + 热记忆注入（preference 类进 Lead system prompt）+
+退出归档（LLM 摘要）；上下文预算 L1 收口（工具结果统一截断，5.2）。
 
-**不做**（每项挂演进锚点）：会话持久化与跨问题记忆（→5.3 M1-M4）；并发/多用户
+**不做**（每项挂演进锚点）：记忆的 forget/编辑（v0.7 只增不改，审计靠
+author 列 + 直接查 DB）；运行中 compaction（超阈值触发摘要替换——v0.7 只做
+会话结束的一次性归档，共享技术已就位 →5.2 L3）；并发/多用户
 （N/A 教学项目）；流式输出（→5.6 待解决）；多模态（→5.6 待解决）；prompt 注入
 防御与细粒度权限审批（→7.2）；评测体系（→7.7）；写前备份/文件版本管理
 （覆盖写是刻意取舍——教学项目最小实现，【审计轮】显式登记）。
@@ -35,10 +41,13 @@ fail-fast）；【v0.4】范式路由（入口判断走哪个内核）+ 环境�
 
 **核心对象**：Agent（循环体）、Message（user / assistant / tool / system 四角色）、
 ToolCall、Tool（tavily_search / qweather_now / list_dir / read_file /【v0.5】
-write_file / bash /【v0.6】delegate；get_current_time 于【v0.4】移除——时间改由
-环境注入，见 §4-9）、Plan、Subtask、ProviderConfig、【v0.4】Decision(mode, reason)、
+write_file / bash /【v0.6】delegate /【v0.7】remember、recall；get_current_time
+于【v0.4】移除——时间改由环境注入，见 §4-9）、Plan、Subtask、ProviderConfig、
+【v0.4】Decision(mode, reason)、
 【v0.6】Soul（name/description/system/allowed_tools，从 souls/*.md 加载）、
-SubAgent（Soul 实例化的 run_react 调用，上下文隔离，只回传最终结论）。
+SubAgent（Soul 实例化的 run_react 调用，上下文隔离，只回传最终结论）、
+【v0.7】Memory（长期记忆条目：content/category/author/created_at）、
+Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
 
 **领域规则**：
 - assistant 消息的每个 tool_call 必须以 tool 消息按 tool_call_id 一一配对回填
@@ -51,6 +60,15 @@ SubAgent（Soul 实例化的 run_react 调用，上下文隔离，只回传最�
 - 【v0.6】SubAgent 的工具表 = 白名单裁剪 **且强制剔除 delegate**（深度 1）；
   白名单两处生效：TOOL_SCHEMA 裁剪（模型看不到）+ execute_tool allowed_tools
   硬校验（幻觉调用被拒）——纵深防御
+- 【v0.7】多角色记忆协调（素材库 5.3 末节）：**隔离的是上下文，共享的是知识**
+  ——工作记忆（messages）不共享（回传结论是唯一同步点）；会话存档全量落库
+  （agent 列标记来源）但**存档 ≠ 回灌**（重放只取 lead 侧 QA 骨架）；长期记忆
+  全角色共享一张表（author 列溯源，SubAgent 期间由 delegate 挂 soul 名）
+- 【v0.7】记忆工具归 read 级：记忆库是沙箱内私有笔记，不触及外部世界，
+  且"记住 X"是用户显式指令——写入质量风险由 soul prompt 约束 + author
+  溯源 + recall 可审计兜住（不做审核机制）
+- 【v0.7】recall 是字面匹配：FTS trigram 对中文不分词，关键词必须是记忆
+  原文中出现的字串，多词取交集——检索代替回放的使用前提
 
 ## 4. Mechanism
 
@@ -74,6 +92,17 @@ SubAgent（Soul 实例化的 run_react 调用，上下文隔离，只回传最�
    （schema/functions/permission）——7.6 Extensions「向核心注册新能力」的
    原型位。专家花名册注入 Lead 的环境块、不注入 SubAgent（5.4.3
    ContextProjector 最小演示：同一世界，投影不同）
+11. 【v0.7】记忆即工具（M2，架构红利最大的一步）：长期记忆 = remember/recall
+   两个新工具，循环零改动；因为记忆的接口就是工具接口，多角色协调自动成立
+   ——读写权由 ToolScope 白名单裁剪（analyst 只 recall），author 由 delegate
+   挂载/还原。**隔离的是上下文，共享的是知识**：长期记忆不在任何角色的
+   C_t 里，它在世界里（外部 SQLite），与 bash/read_file 触达世界同构
+12. 【v0.7】检索代替回放：存得全（SQLite 任意容量）+ 取得精（recall 按需
+   top-k）；常驻注入的只有 preference 类热记忆（M3，字符预算硬限，按行
+   截断提示走 recall）——"记住一切"的正确姿势是"能查到一切"
+13. 【v0.7】上下文预算 L1 收口：execute_tool 出口统一 clamp_result（全局
+   4000 字符，bash 本地更严 2000）——单条工具结果体积有了数学上界，
+   10 轮循环的总量上界可计算（5.2"先让溢出不可能"）
 
 ## 5. Architecture（SDD 六问 · 单进程版）
 
@@ -81,7 +110,7 @@ SubAgent（Soul 实例化的 run_react 调用，上下文隔离，只回传最�
 |------|-----------|
 | Boundary | tools.py `execute_tool` 唯一收口（未来审批钩子位）；provider.py 唯一 SDK 触点；无网络服务，进程即系统 |
 | Time | 全同步阻塞调用；无 MQ/异步（教学清晰度优先） |
-| State | messages 在内存、REPL 每问重置（跨问题记忆 = 已知缺口）；Source of Truth：窗口数字 = 代码内 MODEL_REGISTRY，运行配置 = .env |
+| State | 【v0.7 起】messages 在内存（生命周期 = 单轮问答）；跨会话状态在 SQLite（data/agentclaw.db，AGENT_MEMORY_DB 可覆盖）：长期记忆 / 会话 QA 骨架 / 会话摘要三组表。Source of Truth：窗口数字 = 代码内 MODEL_REGISTRY，运行配置 = .env，记忆 = data/ 下 DB 文件 |
 | Consistency | 唯一一致性不变量 = tool_call_id 配对（I1）；事务/最终一致 N/A |
 | Failure | max_iterations、fit_context fail-fast、三级降级、工具内部异常捕获；API 异常当前崩穿 REPL（F1 已知缺陷） |
 | Scale | N/A——单进程教学项目，诚实标注而非假装设计 |
@@ -91,23 +120,32 @@ SubAgent（Soul 实例化的 run_react 调用，上下文隔离，只回传最�
 - **运行时唯一状态** = messages 数组（内存，生命周期 = 单次问答）
 - **环境数据**【v0.4】= 启动时快照（系统时间等），注入 system prompt，会话内不刷新
 - **配置数据** = .env（LLM_* > ZHIPUAI_*/ZAI_BASE_URL）+ MODEL_REGISTRY（只登查证数字）
-- **无持久化层**——Session/Memory 缺位是刻意留白，5.3 M1-M4 的演进起点
-- 秘密只在 .env，.gitignore 覆盖 `.env` 与 `*API*Key*.txt`
+- **持久化层**【v0.7】= SQLite（默认 data/agentclaw.db，AGENT_MEMORY_DB 可覆盖）：
+  - `memories`（content/category/author/created_at）+ `memories_fts`（FTS5
+    trigram 外部内容表，手动同步；SQLite < 3.34 跳过建表，recall 降级 LIKE）
+  - `messages`（session_id/agent/role/content）——全量存档含 SubAgent 过程，
+    重放只取 agent='lead'（存档 ≠ 回灌）
+  - `sessions`（session_id/summary）——M4 归档摘要
+- 秘密只在 .env，.gitignore 覆盖 `.env` 与 `*API*Key*.txt`；记忆库 data/ 已 ignore
 
 ## 7. Contract
 
 **外部契约（人审，变更需走 SPEC 修订）**：
-- TOOL_SCHEMA：6 个工具【v0.5】的名称/参数/描述（模型可见的"能力说明书"）；
+- TOOL_SCHEMA：8 个工具【v0.5 +v0.7 remember/recall】的名称/参数/描述
+  （模型可见的"能力说明书"）；
   PLANNER_SYSTEM 中的文字转述工具清单必须与之同步（3.3 手动同步契约）
 - 权限分级与确认门【v0.5】：TOOL_PERMISSION（read/write/execute）+
   execute_tool 唯一收口处的确认回调；execute 恒需确认，write 可经
-  AGENT_AUTO_APPROVE 免确认
+  AGENT_AUTO_APPROVE 免确认；【v0.7】remember/recall 归 read（见 §3 领域规则）
 - .env 配置键：LLM_API_KEY / LLM_MODEL / LLM_BASE_URL / LLM_CONTEXT_WINDOW /
-  【v0.5】AGENT_AUTO_APPROVE（旧键 ZHIPUAI_* / ZAI_BASE_URL 兼容读取）
+  【v0.5】AGENT_AUTO_APPROVE /【v0.7】AGENT_MEMORY_DB
+  （旧键 ZHIPUAI_* / ZAI_BASE_URL 兼容读取）
 - 【v0.6】Soul 文件契约：souls/<name>.md——YAML 子集 frontmatter
   （description 必填；tools 可选白名单）+ 正文（角色 system prompt）；
   name = 文件名（单一事实源）。 Lead 的环境块注入花名册（name+description）
-- CLI 协议：stdin 逐行输入，q/quit/exit 退出
+- 【v0.7】CLI 协议：stdin 逐行输入，q/quit/exit 退出；`--resume <session_id>`
+  重放历史（react 逐条重放；plan 作为 Planner 参考上下文）；退出时自动归档
+  （空会话跳过；归档失败只警告）
 - 端点假设：OpenAI 兼容协议（/chat/completions + tools 参数）
 
 **内部接口（AI 权限，可重构）**：`(client, cfg, ...)` 签名族、fit_context、
@@ -135,6 +173,9 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 【v0.4】Router:  user_input → Decision{react|plan, reason} → 派发对应内核
 【v0.6】SubAgent: Lead 循环 --delegate(soul,task)--> 独立 SubAgent 循环（深度 1）
                  --最终结论--> 回填 Lead 的 tool 消息
+【v0.7】会话生命周期: start(session_id) --> 每轮 QA 落库(messages 表)
+                 --> 退出 --> archive(摘要→sessions 表)；--resume 从
+                 messages 表重放 lead 侧 QA 骨架进内核上下文
 ```
 
 ## 11. Failure Model
@@ -152,6 +193,9 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F9 | 【审计轮】模型 tool_calls 的 arguments 畸形/被截断（finish_reason=length 高发，长参数任务尤甚） | parse_tool_arguments 解析失败 → 错误以 tool 消息回填，模型自行重试，循环不死 | 稳定（F5 同哲学：错误给模型不给异常） |
 | F10 | 【审计轮】模型最终回答为 None/空字符串 | 各内核出口统一占位文案兜底（I7 非空回答） | 稳定 |
 | F11 | 【审计轮】REPL 输入流 EOF / Ctrl+C | EOF 优雅退出；任务执行中 Ctrl+C 仅取消本轮，REPL 存活 | 稳定 |
+| F12 | 【v0.7】recall 查询不可用（拆词后全 <3 字符 / FTS 语法字符 / 无 FTS 表的老库） | 三道兜底：短词显式提示；词包双引号短语查询语法免疫；OperationalError 或无 FTS 表降级 LIKE（多词 AND 同语义） | 稳定（单测覆盖三路） |
+| F13 | 【v0.7】记忆库不可用（DB 文件损坏/磁盘满/锁死） | init_db 失败启动警告不阻断；各工具函数内部 except → 错误文案给模型；落库失败只警告不连累问答与退出 | 稳定（记忆是增值功能，不拦主流程） |
+| F14 | 【v0.7】退出归档失败（摘要 LLM 断连/摘要为空） | archive_session 全程 try/except：警告打印、正常退出；空会话跳过不调 LLM | 稳定（单测覆盖失败与空会话两路） |
 
 ## 12. Invariants
 
@@ -169,6 +213,8 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I8 | 【v0.5】沙箱逃逸不得发生：文件写/执行类操作的目标必须在工作区内（校验失败直接拒绝，不产生部分写入） | 单测（越界路径拒绝） |
 | I9 | 【v0.5】危险操作未经确认不得执行：execute 级恒需人工确认，AUTO_APPROVE 对其无效；拒绝路径不得执行、不得抛异常 | 单测（恒触发回调 + 拒绝后不落盘） |
 | I12 | 【v0.6】递归深度硬性 = 1：SubAgent 的工具表在任何白名单配置下都不含 delegate；白名单双防线（schema 裁剪 + execute_tool 硬校验）同时生效 | 单测（三种白名单配置均剔除 + 幻觉调用被拒） |
+| I13 | 【v0.7】长期记忆全角色共享一张表，每条必带 author 溯源：Lead 记的 author='lead'，SubAgent 干活期间记的 author='subagent:<名字>'（delegate 挂载/还原） | 单测（author 跟踪切换） |
+| I14 | 【v0.7】存档 ≠ 回灌：messages 表全量落库（含 SubAgent 过程，agent 列标记），但 load_messages 只返回 lead 侧 QA 骨架；SubAgent 上下文不自动注入记忆（需要时自己 recall） | 单测（subagent 消息不出现在重放中 + include_memory 投影） |
 
 
 ## 13. Acceptance Criteria
@@ -188,6 +234,9 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC9 | 【v0.5】write_file | 工作区内路径 / 工作区外路径 | 区内：确认后写入成功；区外：直接拒绝（沙箱边界，不经确认环节） |
 | AC10 | 【v0.6】注册后 Lead 收到专项任务 | Lead 调 delegate(soul, task) | SubAgent 以独立上下文执行并回传最终结论；Lead 汇总出非空回答；全程一个共享 client |
 | AC11 | 【v0.6】带白名单的 Soul | 检查 SubAgent 工具可见性并尝试未授权调用 | schema 只含白名单工具；execute_tool 对白名单外调用返回"无权"文案 |
+| AC12 | 【v0.7】默认配置 | 会话内"记住，我的服务器是 Ubuntu 24.04"，退出重启后 --resume 同会话问"我的服务器什么系统" | 重启后 recall 命中该条（含 author 与日期）；resume 横幅显示恢复条数 |
+| AC13 | 【v0.7】已有历史会话 | `python main.py --resume <id>`（存在 / 不存在的 id） | 存在：历史 QA 重放进 react/planner 上下文，本轮回答衔接前文；不存在：显式告知并开新会话（不静默假恢复） |
+| AC14 | 【v0.7】任意工具返回超长结果（>4000 字符） | execute_tool 收口 | 出口结果含"已截断"标记且长度有界（bash 本地 2000 更严）；10 轮循环体积上界可计算 |
 
 
 ## 14. SLO
@@ -200,7 +249,9 @@ N/A。单用户教学项目无可靠性目标。自设约束：冒烟套件可�
 三层：① 单测（provider 纯函数：fit_context T1-T4、_parse_plan、配置键解析、
 【v0.4】Router 判定与兜底、【v0.5 patch】chat_completion 重试与异常翻译——
 假客户端注入故障、参数解析防护、【v0.6】Soul 解析/工具过滤/深度 1/delegate
-端到端——假客户端剧本）；② 冒烟脚本（AC1-AC6，脚本化产出 Evidence）；
+端到端——假客户端剧本、【v0.7】记忆闭环/author 溯源/注入预算与投影/会话
+存档重放/归档失败容忍/L1 收口——临时 DB 全离线）；② 冒烟脚本（AC1-AC6，
+脚本化产出 Evidence）；
 ③ 人工 REPL 观察（教学演示本体）。无 CI（本地运行）。
 
 **版本收尾四步**（2026-10-09 审计轮后固化。教训：v0.5 提交时 14 项单测全绿，
@@ -228,10 +279,10 @@ N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。唯�
 最小安全门 ✅（bash 是首个危险工具，信任边界跃迁，图书素材）→ 【v0.6】
 Soul 文件化 + SubAgent ✅（5.4 落地 Multi Role：souls/*.md 配置即角色，
 delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open question
-"递归深度"的 v0.6 答案 = 硬性 1，多层团队留给 v0.7+）→ 【v0.7+】5.2 预算
-L1-L4、5.3 记忆 M1-M4（补齐 system prompt 其余缺口；**多角色记忆协调方案
-已定稿**——隔离上下文/共享长期记忆/schema 加 agent+author 两列/记忆工具进
-soul 白名单，见素材库 5.3 末节）、7.6 Extensions 正式化
+"递归深度"的 v0.6 答案 = 硬性 1，多层团队留给 v0.7+）→ 【v0.7】记忆系统 +
+预算 L1 收口 ✅（5.3 M1-M4 + 多角色记忆协调 + 5.2 L1："关掉终端还记得什么"；
+运行中 compaction 与记忆 forget 留待后续，见 §2 不做清单）→ 【v0.8+】
+5.2 预算 L2-L3（运行中压缩，与 M4 归档共享技术）、7.6 Extensions 正式化
 （register() + execute_tool 收口 + confirm 回调注入已是其原型）、多层
 SubAgent（Lead→PM→专家，重开"递归深度"决策）。
 

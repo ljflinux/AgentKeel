@@ -1,0 +1,279 @@
+"""记忆层（v0.7）——跨会话持久化：长期记忆 + 会话存档。
+
+v0.6 之前 Agent 的全部状态在内存里的 messages，终端一关全部遗忘
+（素材库 5.3 的原始问题）。本模块把两样东西落进 SQLite：
+
+1. 长期记忆（M2）：remember / recall 背后的存储。
+   - **检索代替回放**是设计哲学：存得全（SQLite 任意容量）+ 取得精
+     （recall 按需 top-k），全量回放既撑爆预算又稀释注意力
+   - 中文全文检索用 FTS5 的 trigram 分词器（unicode61 对中文无效，
+     这是素材库 5.3 记录的 Hermes 踩坑）。trigram 要求 token ≥ 3 字符，
+     短查询在 recall 里单独兜底
+   - **author 列**是多角色协调（5.3 末节）的落地点：谁写的记谁，
+     recall 结果带来源——"analyst 记的"和"devops 记的"可信度可以不同
+
+2. 会话存档（M1/M4）：messages 逐条落库（agent 列标记 lead/subagent），
+   会话摘要存 sessions 表。**存档 ≠ 回灌**：落库是为了 --resume 重放、
+   调试与审计，绝不自动回进当前上下文。
+
+分层边界：本模块是**纯存储层**——只依赖 sqlite3 标准库，不 import 任何
+项目模块、不发起任何 LLM 调用（M4 的摘要编排属于入口层 main.py）。
+因此所有函数都能离线单测，且被 tools / runtime / main / subagent
+任意方向导入都不会成环。
+
+DB 位置：默认项目根 data/agentclaw.db（记忆是 Agent 的长期资产，
+跟着项目走而不是跟着任务工作区走）；AGENT_MEMORY_DB 环境变量可覆盖
+（单测靠它把 DB 指到临时目录）。
+"""
+import os
+import sqlite3
+from pathlib import Path
+
+# M3 热记忆注入的字符预算：注入式记忆必须小（每轮都重复计费、稀释注意力）；
+# 检索式记忆（整张表）不怕大——这个不对称就是"检索代替回放"的代价结构
+MEMORY_INJECTION_BUDGET = 2000
+
+# 记忆库是 Agent 的私有笔记而非共享世界状态：写在项目 data/ 下
+_DEFAULT_DB = Path(__file__).parent / "data" / "agentclaw.db"
+
+
+def db_path() -> Path:
+    """解析记忆库路径。每次现场读环境变量（不缓存）——单测改 AGENT_MEMORY_DB
+    后立即生效，无需重载模块。"""
+    return Path(os.getenv("AGENT_MEMORY_DB") or _DEFAULT_DB)
+
+
+def _connect() -> sqlite3.Connection:
+    """打开连接。行访问用 sqlite3.Row（按列名取值，可读性优先）。"""
+    p = db_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(p)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    """建表（幂等，启动时调一次——提前暴露 DB 不可用，而不是第一次
+    remember 时才炸）。三组表：长期记忆 + FTS 索引 + 会话存档。"""
+    with _connect() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS memories (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                content    TEXT NOT NULL,
+                category   TEXT NOT NULL DEFAULT 'fact',
+                author     TEXT NOT NULL DEFAULT 'lead',
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+            CREATE TABLE IF NOT EXISTS messages (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                agent      TEXT NOT NULL DEFAULT 'lead',
+                role       TEXT NOT NULL,
+                content    TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_messages_session
+                ON messages(session_id, id);
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id TEXT PRIMARY KEY,
+                summary    TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+        """)
+        # FTS5 trigram 需要 SQLite ≥ 3.34；老环境优雅降级——跳过索引，
+        # recall 自动退回 LIKE 扫描（慢但正确）
+        if sqlite3.sqlite_version_info >= (3, 34, 0):
+            conn.execute("""
+                CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+                    content, category, author,
+                    content='memories', tokenize='trigram'
+                );
+            """)
+
+
+# ────────────────────────────────────────────────────────────────────────
+# M2：长期记忆——remember / recall 的存储侧
+# ────────────────────────────────────────────────────────────────────────
+def save_memory(content: str, category: str = "fact",
+                author: str = "lead") -> str:
+    """写入一条长期记忆，返回确认文案（含编号，模型可向用户复述）。
+
+    FTS 外部内容表（content='memories'）不自动同步，手动写一份索引——
+    两行 INSERT 就是"存得全"的全部成本。v0.7 不做 forget（不做清单：
+    记忆审计交给 author 列 + 用户直接看 DB）。
+    """
+    try:
+        with _connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO memories (content, category, author) VALUES (?, ?, ?)",
+                (content, category, author))
+            if _has_fts(conn):
+                conn.execute(
+                    "INSERT INTO memories_fts (rowid, content, category, author) "
+                    "VALUES (?, ?, ?, ?)",
+                    (cur.lastrowid, content, category, author))
+        return f"已记住（#{cur.lastrowid}，类别 {category}，记录者 {author}）"
+    except Exception as e:
+        return f"错误：记忆写入失败（{e}）"
+
+
+def recall_memories(query: str, top_k: int = 3) -> str:
+    """按关键词检索长期记忆，返回带来源与日期的条目列表（工具语义的字符串）。
+
+    查询语义：query 按空白拆成多个关键词，**取 AND**（各词都出现才算命中）
+    ——与搜索引擎的直觉一致。FTS 是字面子串匹配（trigram 对中文不分词），
+    关键词必须用记忆原文中真实出现的字串；这是"检索代替回放"的使用前提。
+
+    四道兜底，对应几类真实故障（边界四问的产物）：
+    1. 拆词后无 ≥3 字符的词：trigram 天然匹配不到 → 显式提示，不给空结果误导
+    2. 每个词包进双引号做短语查询 → FTS 语法字符（NEAR/OR/引号）全部免疫
+    3. FTS 索引仍报错（如老版本差异）→ OperationalError → 降级 LIKE
+    4. 无 FTS 表（老 SQLite 建库时跳过）→ 直接 LIKE
+    """
+    q = query.strip()
+    words = [w for w in q.split() if len(w) >= 3]
+    if not words:
+        return ("提示：每个检索关键词至少 3 个字符（trigram 分词限制），"
+                "且要用记忆原文中出现的字串，多个关键词用空格分隔（取交集）。")
+    try:
+        with _connect() as conn:
+            if _has_fts(conn):
+                # 短语查询：词包进双引号并转义内部引号——语法字符免疫
+                phrases = " AND ".join(
+                    '"' + w.replace('"', '""') + '"' for w in words)
+                try:
+                    rows = conn.execute(
+                        "SELECT m.content, m.category, m.author, m.created_at "
+                        "FROM memories_fts f JOIN memories m ON m.id = f.rowid "
+                        "WHERE memories_fts MATCH ? ORDER BY rank LIMIT ?",
+                        (phrases, top_k)).fetchall()
+                except sqlite3.OperationalError:
+                    rows = _like_search(conn, words, top_k)
+            else:
+                rows = _like_search(conn, words, top_k)
+    except Exception as e:
+        return f"错误：记忆检索失败（{e}）"
+
+    if not rows:
+        return (f"未检索到与'{q}'相关的记忆。"
+                f"提示：关键词要用记忆原文中的字串（检索是字面匹配，不懂同义词）。")
+    lines = [f"检索到 {len(rows)} 条相关记忆："]
+    for r in rows:
+        lines.append(f"- {r['content']}（{r['category']}，"
+                     f"记录者 {r['author']}，{r['created_at'][:10]}）")
+    return "\n".join(lines)
+
+
+def _has_fts(conn: sqlite3.Connection) -> bool:
+    """FTS 索引表是否存在（老 SQLite 环境没有）。"""
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE name = 'memories_fts'").fetchone()
+    return row is not None
+
+
+def _like_search(conn: sqlite3.Connection, words: list[str], top_k: int) -> list:
+    """LIKE 降级检索：慢但正确，FTS 不可用/查询报错时兜底。
+    与 FTS 同语义：多词 AND；%/_ 通配符转义防词内容干扰模式。"""
+    conds = " AND ".join("content LIKE ? ESCAPE '\\'" for _ in words)
+    params = [f"%{w.replace(chr(92), chr(92)*2).replace('%', r'\%').replace('_', r'\_')}%"
+              for w in words]
+    return conn.execute(
+        f"SELECT content, category, author, created_at FROM memories "
+        f"WHERE {conds} ORDER BY id DESC LIMIT ?",
+        (*params, top_k)).fetchall()
+
+
+def injection_block(budget: int = MEMORY_INJECTION_BUDGET) -> str:
+    """M3 热记忆注入：偏好类（preference）记忆渲染成 system prompt 块。
+
+    只取 preference——fact/project 靠 recall 按需查（检索制），每轮
+    常驻上下文的必须是最小集。按行累加到预算为止（不切半行），
+    超预算截断并提示走 recall——注入块的"装不下"正是检索制的广告。
+    """
+    try:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT content, author, created_at FROM memories "
+                "WHERE category = 'preference' ORDER BY id DESC").fetchall()
+    except Exception as e:
+        return f"【长期记忆加载失败：{e}】"
+
+    if not rows:
+        return ""
+    header = "【长期记忆（用户偏好，启动时注入）】"
+    lines, total = [], len(header)
+    dropped = 0
+    for r in rows:
+        line = f"- {r['content']}（{r['author']}，{r['created_at'][:10]}）"
+        if total + len(line) > budget:
+            dropped += 1
+            continue
+        lines.append(line)
+        total += len(line) + 1
+    if not lines:
+        return ""
+    block = header + "\n" + "\n".join(lines)
+    if dropped:
+        block += f"\n…[另有 {dropped} 条未注入，超预算，可用 recall 工具检索]"
+    return block
+
+
+# ────────────────────────────────────────────────────────────────────────
+# M1/M4：会话存档——落库与重放
+# ────────────────────────────────────────────────────────────────────────
+def log_message(session_id: str, agent: str, role: str, content: str) -> None:
+    """追加一条会话消息。agent 列区分 lead / subagent:<名字>——
+    存档是全量的（调试/审计/将来蒸馏），但重放（load_messages）只取
+    lead 的：这是"存档 ≠ 回灌"在 schema 层的表达。"""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO sessions (session_id) VALUES (?)",
+            (session_id,))
+        conn.execute(
+            "INSERT INTO messages (session_id, agent, role, content) "
+            "VALUES (?, ?, ?, ?)",
+            (session_id, agent, role, content))
+
+
+def load_messages(session_id: str) -> list[dict]:
+    """取出某会话的 lead 侧问答（user/assistant），供 --resume 重放。
+
+    不含 SubAgent 消息、不含中间 tool 往返（v0.7 落库范围就是 QA 骨架）
+    ——意外红利：重放的消息里没有 tool_call_id，v0.3 担心的
+    "tool_call_id 重映射"问题从根上不存在了。"""
+    try:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT role, content FROM messages "
+                "WHERE session_id = ? AND agent = 'lead' ORDER BY id",
+                (session_id,)).fetchall()
+    except Exception:
+        return []
+    return [{"role": r["role"], "content": r["content"]} for r in rows]
+
+
+def session_exists(session_id: str) -> bool:
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM sessions WHERE session_id = ?",
+            (session_id,)).fetchone()
+    return row is not None
+
+
+def session_message_count(session_id: str) -> int:
+    """会话消息总数（M4 归档前判断"有没有可归档的内容"）。"""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM messages WHERE session_id = ?",
+            (session_id,)).fetchone()
+    return row["n"] if row else 0
+
+
+def save_summary(session_id: str, summary: str) -> None:
+    """写入/覆盖会话摘要（M4）。之后 recall 体系可把它当作
+    category='summary' 的检索对象——v0.7 先落库，检索接入留给下版。"""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO sessions (session_id, summary) VALUES (?, ?) "
+            "ON CONFLICT(session_id) DO UPDATE SET summary = excluded.summary",
+            (session_id, summary))

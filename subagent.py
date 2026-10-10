@@ -19,6 +19,7 @@
 """
 from soul import list_souls, load_soul, tools_for_soul
 from react import run_react
+import memory
 import tools
 
 
@@ -28,12 +29,16 @@ import tools
 _client = None
 _cfg = None
 _max_iterations = 10
+_session_id = None   # v0.7：SubAgent 消息落库时的会话归属
 
 
-def set_context(client, cfg, max_iterations: int) -> None:
-    """入口启动时注入共享运行时（main.py 调一次）。"""
-    global _client, _cfg, _max_iterations
+def set_context(client, cfg, max_iterations: int,
+                session_id: str | None = None) -> None:
+    """入口启动时注入共享运行时（main.py 调一次）。session_id 供
+    delegate 把 SubAgent 的任务与结论落进会话存档（agent 列标记来源）。"""
+    global _client, _cfg, _max_iterations, _session_id
     _client, _cfg, _max_iterations = client, cfg, max_iterations
+    _session_id = session_id
 
 
 def delegate(soul: str, task: str) -> str:
@@ -49,8 +54,27 @@ def delegate(soul: str, task: str) -> str:
 
     print(f"  [delegate] 派出 SubAgent<{s.name}>：{task[:60]}"
           f"{'…' if len(task) > 60 else ''}")
-    # 上下文隔离：全新 messages（react.py 内部构建），不用 Lead 的历史
-    answer = run_react(task, _client, _cfg, _max_iterations, soul=s)
+    # SubAgent 期间 remember 的记录者挂成 soul 名（会话结束还原）——
+    # 长期记忆的 author 列因此能区分"analyst 记的"与"devops 记的"
+    prev_author = tools._CURRENT_AUTHOR
+    tools._CURRENT_AUTHOR = f"subagent:{s.name}"
+    try:
+        # 上下文隔离：全新 messages（react.py 内部构建），不用 Lead 的历史
+        answer = run_react(task, _client, _cfg, _max_iterations, soul=s)
+    finally:
+        tools._CURRENT_AUTHOR = prev_author
+
+    # 会话存档（存档 ≠ 回灌）：任务与结论落库、打上 agent 标签——
+    # 供调试/审计，永不自动回进 Lead 上下文（回传结论是唯一同步点）。
+    # 落库失败绝不能连累结论回传（活不能白干）——降级为警告，
+    # 让 execute_tool 的收口拿到正常结论而不是"工具执行失败"
+    if _session_id:
+        try:
+            memory.log_message(_session_id, f"subagent:{s.name}", "user", task)
+            memory.log_message(_session_id, f"subagent:{s.name}", "assistant", answer)
+        except Exception as e:
+            print(f"  [delegate] 警告：SubAgent 过程落库失败（{e}），结论照常回传")
+
     print(f"  [delegate] SubAgent<{s.name}> 完成，结论已回传 Lead")
     return answer
 

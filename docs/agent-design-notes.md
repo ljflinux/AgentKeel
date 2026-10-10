@@ -666,7 +666,19 @@ REPL 存活是底线。
 **推荐组合**：L1 + L4 必做（合计 ~20 行），L2 简化版可选，L3 留作 v0.3 练习题。
 【写书钩子】预算设计的次序是"先让溢出不可能，再让失败体面，最后才追求聪明"。
 
-### 5.3 记忆系统【完整设计】
+### 5.3 记忆系统【已实现 ✅ v0.7】
+
+> **实现注记（2026-10-10，commit 见 ReleaseNotes v0.7）**：M1-M4 全部落地
+> ——M2 记忆工具（memory.py 纯 sqlite3 层 + remember/recall 进双注册表，
+> 循环零改动）；M1 会话延续（messages 落库 + `--resume`，react 逐条重放 /
+> plan 进 Planner 参考上下文；只落 QA 骨架 → tool_call_id 重映射问题从根上
+> 消失）；M3 热记忆注入（preference 进 Lead system prompt，2000 字符预算，
+> SubAgent 不注入）；M4 退出归档（LLM 摘要存 sessions 表，失败不拦退出）。
+> 多角色协调（末节设计）同步落地：author 列由 delegate 挂载 soul 名、
+> analyst 只 recall / devops 读写都给。L1 源头截断同步收口（execute_tool
+> 出口统一 clamp_result 4000，bash 本地 2000 更严）。实测教训：FTS trigram
+> 是字面匹配、多词取交集——查询语义在 schema 描述里直接告知模型；运行中
+> compaction（L2/L3）与记忆 forget 留待后续（SPEC §2 不做清单）。
 
 **本节回答的问题：怎么让 Agent 跨问题、跨会话地记住事情？**
 

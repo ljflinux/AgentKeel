@@ -19,6 +19,8 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
+import memory   # v0.7：remember/recall 的存储层（纯 sqlite3，无环）
+
 load_dotenv()
 
 # ────────────────────────────────────────────────────────────────────────
@@ -26,6 +28,11 @@ load_dotenv()
 # 留 None 表示不限制（不推荐生产用）
 # ────────────────────────────────────────────────────────────────────────
 WORKSPACE_ROOT = os.getenv("AGENT_WORKSPACE")  # 例如 D:\VibeCoding\AgentClaw
+
+# L1 源头截断的全局兜底预算（v0.7）：单条工具结果的最大字符数。
+# bash 有自己更严的本地预算（2000）；其余工具（如 tavily 理论上可控、
+# 但未来工具未必自律）由 execute_tool 收口处统一保证不超过此值
+MAX_TOOL_RESULT_CHARS = 4000
 
 # v0.4 移除 get_current_time：日期属于"进程内已知且零成本"的环境事实，
 # 改由 runtime.build_system_prompt 在启动时注入 system prompt（SPEC §4-9）。
@@ -261,11 +268,17 @@ def write_file(path: str, content: str) -> str:
 # 工具 6：bash 执行 shell 命令（v0.5 新增——项目第一个"执行"权限工具）
 # ────────────────────────────────────────────────────────────────────────
 BASH_TIMEOUT = 30        # 秒；命令超时杀进程
-BASH_OUTPUT_LIMIT = 2000  # 字符；超出截断——工具结果无长度预算会烧穿上下文窗口
+BASH_OUTPUT_LIMIT = 2000  # 字符；stdout/stderr 各自的本地预算（比全局 4000 更严）
 
 
-def _truncate_output(text: str, limit: int = BASH_OUTPUT_LIMIT) -> str:
-    """超长输出截断并注明——防工具结果撑爆上下文窗口（L2 预算的工具侧前哨）。"""
+def clamp_result(text: str, limit: int) -> str:
+    """超长文本截断并注明原长——上下文预算的 L1 源头截断（素材库 5.2）。
+
+    v0.7 起成为全项目唯一的截断实现：bash 的 2000 和 execute_tool 收口处
+    的 4000 调的是同一个函数，只是预算不同——工具可以设更严的本地预算
+    （bash 输出最容易爆炸），收口处再兜一道全局底。两层都是"让溢出在
+    数学上不可能"的一部分。
+    """
     if len(text) <= limit:
         return text
     return (text[:limit]
@@ -301,8 +314,8 @@ def bash(command: str) -> str:
                     continue
             return raw.decode("utf-8", errors="replace")
 
-        stdout = _truncate_output(_decode(proc.stdout))
-        stderr = _truncate_output(_decode(proc.stderr))
+        stdout = clamp_result(_decode(proc.stdout), BASH_OUTPUT_LIMIT)
+        stderr = clamp_result(_decode(proc.stderr), BASH_OUTPUT_LIMIT)
 
         parts = [f"exit_code={proc.returncode}"]
         if stdout.strip():
@@ -316,6 +329,30 @@ def bash(command: str) -> str:
         return f"错误：命令超过 {BASH_TIMEOUT} 秒未完成，已终止：{command}"
     except Exception as e:
         return f"命令执行失败：{e}"
+
+
+# ────────────────────────────────────────────────────────────────────────
+# 工具 7/8：长期记忆 remember / recall（v0.7 新增——M2"记忆即工具"）
+# ────────────────────────────────────────────────────────────────────────
+# 当前记录者（author）：默认 lead；SubAgent 干活期间由 subagent.delegate
+# 挂上 soul 名、结束还原——工具函数本身不知道调用者是谁，author 作为
+# "谁在说话"的会话级上下文住在模块级（与 subagent.set_context 同款模式）。
+# 单线程 REPL 下可接受；并发化时它就是 5.4 Selective Parallelism
+# 要解决的状态隔离问题。
+_CURRENT_AUTHOR = "lead"
+
+
+def remember(content: str, category: str = "fact") -> str:
+    """把一条事实/偏好写进长期记忆（SQLite），作者记为当前角色。
+    类别建议：fact（事实）/ preference（用户偏好，会进启动注入）/ project。"""
+    return memory.save_memory(content, category=category,
+                              author=_CURRENT_AUTHOR)
+
+
+def recall(query: str, top_k: int = 3) -> str:
+    """按关键词检索长期记忆，返回带来源（author）与日期的条目——
+    来源让 Lead 能掂量"analyst 记的"与"devops 记的"可信度。"""
+    return memory.recall_memories(query, top_k=top_k)
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -440,6 +477,50 @@ TOOL_SCHEMA = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember",
+            "description": "把一条重要事实或用户偏好存入长期记忆（跨会话可查）。只记结论性事实（如'用户服务器是 Ubuntu 24.04'），不要记中间过程。category 建议值：fact（事实）/ preference（用户偏好，会随启动自动注入）/ project（项目背景）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "description": "要记住的内容，一句话说清。",
+                    },
+                    "category": {
+                        "type": "string",
+                        "description": "记忆类别：fact / preference / project，默认 fact。",
+                    },
+                },
+                "required": ["content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "recall",
+            "description": "按关键词检索长期记忆（跨会话），返回最相关的几条，带记录者与日期。开始任务前如果怀疑有相关历史记忆（用户偏好、服务器环境、项目背景），先 recall 一下。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "检索关键词，用记忆原文中出现的字串（字面匹配，"
+                                       "不同义词查不到）；多个词用空格分隔（取交集）。"
+                                       "每个词至少 3 个字符。",
+                    },
+                    "top_k": {
+                        "type": "integer",
+                        "description": "最多返回几条，默认 3。",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 
@@ -450,6 +531,8 @@ TOOL_FUNCTIONS = {
     "read_file": read_file,
     "write_file": write_file,
     "bash": bash,
+    "remember": remember,
+    "recall": recall,
 }
 
 # ────────────────────────────────────────────────────────────────────────
@@ -458,6 +541,12 @@ TOOL_FUNCTIONS = {
 #   write   改变世界状态——默认要确认，.env 配 AGENT_AUTO_APPROVE=write 可免
 #   execute 任意命令执行——**永远**要确认，AUTO_APPROVE 对它无效（不变量 I9）
 # 未登记的新工具按 "execute" 对待（默认最严，安全侧失配好过事故）
+#
+# v0.7 注：remember 虽然写 SQLite，仍归 read 级（自动放行）——
+# 记忆库是沙箱内 Agent 的私有笔记，不触及外部世界；且"记住 X"是用户
+# 显式指令，再弹确认纯属摩擦。写入质量风险（乱记垃圾）由三道缓解兜住：
+# soul prompt 的"只记结论性事实"约束 + author 列可溯源 + recall 可审计
+# （多角色记忆协调设计，素材库 5.3 末节）。
 # ────────────────────────────────────────────────────────────────────────
 TOOL_PERMISSION = {
     "tavily_search": "read",
@@ -466,6 +555,8 @@ TOOL_PERMISSION = {
     "read_file": "read",
     "write_file": "write",
     "bash": "execute",
+    "remember": "read",
+    "recall": "read",
 }
 
 # 免确认白名单：AGENT_AUTO_APPROVE=write（逗号分隔多个级别）
@@ -532,6 +623,9 @@ def execute_tool(name: str, arguments: dict, confirm=None,
 
     try:
         result = TOOL_FUNCTIONS[name](**arguments)
-        return str(result)
+        # L1 全局兜底截断（v0.7）：不管工具内部有没有自己的预算，
+        # 收口处统一保证单条工具结果不超过 MAX_TOOL_RESULT_CHARS——
+        # 10 轮循环的体积上界由此可计算，溢出在数学上不可能（素材库 5.2）
+        return clamp_result(str(result), MAX_TOOL_RESULT_CHARS)
     except Exception as e:
         return f"工具 {name} 执行失败：{e}"

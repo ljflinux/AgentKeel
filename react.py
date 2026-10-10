@@ -23,7 +23,8 @@ from tools import TOOL_FUNCTIONS, TOOL_SCHEMA, execute_tool, parse_tool_argument
 
 
 def run_react(user_input: str, client, cfg, max_iterations: int,
-              soul: Soul | None = None) -> str:
+              soul: Soul | None = None,
+              history: list[dict] | None = None) -> str:
     """运行 ReAct 循环，返回最终回答文本。
 
     参数：
@@ -34,6 +35,9 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
         soul           角色配置（v0.6）：None = 默认主 Agent（全部工具）；
                        传入 Soul = SubAgent——system prompt 与工具表都由
                        Soul 决定（Agent = Soul + Shared Runtime 的落地点）
+        history        （v0.7）--resume 恢复的历史问答（user/assistant），
+                       重放在 system 之后、本轮输入之前——messages 全量
+                       重放机制因此天然支持跨会话延续（素材库 5.3 M1）
     """
     # Soul 参数化：同一份循环代码，不同的大脑与工具范围。
     # SubAgent 的 allowed_tools 在两处生效——schema 裁剪（模型看不到）
@@ -47,11 +51,14 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
 
     # 首轮 messages：system 永远排第一（fit_context 的 I2 保证裁剪不丢它），
     # 环境注入（今天的日期/工作目录）就住在这里——模型因此不需要时间工具。
-    # SubAgent 不注入专家花名册（它是 Lead 的选人依据，投影因角色而异）
+    # SubAgent 不注入专家花名册与热记忆（花名册是 Lead 的选人依据；偏好
+    # 记忆需要时 SubAgent 自己 recall）——投影因角色而异（5.4.3）
     messages = [
         {"role": "system",
          "content": build_system_prompt(base_prompt,
-                                        include_experts=soul is None)},
+                                        include_experts=soul is None,
+                                        include_memory=soul is None)},
+        *(history or []),          # --resume：历史问答原样重放（M1 会话延续）
         {"role": "user", "content": user_input},
     ]
 
