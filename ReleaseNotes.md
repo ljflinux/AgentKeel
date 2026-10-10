@@ -70,14 +70,14 @@ L4 降级）全部闭环。
   漂移：assistant 角色标签从"Agent:"变为"助手:"，不影响摘要质量）
 
 ### 测试
-- 新增 tests/test_v08_offline.py **21 项**（16 项压缩 + 5 项观测性
+- 新增 tests/test_v08_offline.py **22 项**（16 项压缩 + 6 项观测性
   补丁）：摘要器形状与混合消息、源文本上限保尾、触发/不触发两路、
   四种 keep_tail 下配对完整（I15）、F19 断连与空摘要降级、禁再摘要、
   阈值 env 解析/夹取/NaN/生效、压缩不落库（I14 回归）、run_react
   集成、双触发点组合回归（口径差钉子）、滑窗 [slide] 留痕/未触发
   静默、usage 打印与缺失容忍、context_report 分类归并/budget 分母/
-  探针口径
-- 全仓 6 套 **65 项离线单测全绿**，无回归
+  探针口径、命令注册表与 /help 自动列表
+- 全仓 6 套 **66 项离线单测全绿**，无回归
 
 ### 实测证据
 - live 压缩冒烟（react 内核路径）：小窗口 + 20 条长历史，
@@ -124,6 +124,11 @@ L4 降级）全部闭环。
   messages 重算、永不失真。**探针口径**：报表对 system+history 计算
   （main.context_probe），与压缩触发同一视角——不带 system 的报表
   数字会比触发线低一个 system 宽度，Important-1 口径差的报表翻版
+- **REPL 命令注册表制**：q/quit/exit 三个裸词退出改为斜杠命令
+  （/q，/quit /exit 为别名），新增 `/help`——帮助文本即 COMMANDS
+  注册表（名字 → 说明 + 统一签名 (client, cfg, history) 的处理器，
+  返回 "quit" 表示退出），加命令 = 注册表加一行，列表自动跟上，
+  不需要记得改第二处
 
 运行时至此三层观测：`[llm]` 真实 usage（常显）→ `[compact]`/`[slide]`
 事件行（触发时）→ `/context` 明细报表（按需），对应 Claude Code 的

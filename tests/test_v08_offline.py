@@ -510,6 +510,33 @@ def test_context_probe_matches_trigger_view():
     assert len(entry.context_probe([])) == 1
 
 
+def test_slash_command_registry_and_help():
+    """命令注册表制：/help 的列表就是注册表（加命令自动进列表，不需
+    要记得改第二处）；/q 处理器返回 quit 信号（/quit /exit 别名的
+    归一化在 REPL 分支，不属注册表）；/context 经注册表调用同样出
+    报表——处理器签名统一 (client, cfg, history)。"""
+    import io
+    from contextlib import redirect_stdout
+    import main as entry
+
+    assert set(entry.COMMANDS) == {"/help", "/context", "/q"}, entry.COMMANDS
+    assert entry.COMMANDS["/q"][1](None, CFG_BIG, []) == "quit"
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        entry.COMMANDS["/help"][1](None, CFG_BIG, [])
+    printed = buf.getvalue()
+    for name in entry.COMMANDS:
+        assert name in printed, (name, printed)
+    assert "上下文" in printed, printed          # 说明列不是空的
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        entry.COMMANDS["/context"][1](None, CFG_BIG,
+                                      [{"role": "user", "content": "hi"}])
+    assert "[context]" in buf.getvalue(), buf.getvalue()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

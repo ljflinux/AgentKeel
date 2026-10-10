@@ -17,8 +17,9 @@ v0.8 变化（素材库 5.2 预算 L3：运行中上下文压缩）：
   压缩结果跨轮复用，--resume 的超长历史回放被同一检查点天然覆盖
 - 退出归档改调 compaction.summarize_messages——与运行中压缩共享
   同一个摘要器（v0.7 归档注释里埋的"与 L3 共享技术"在此兑现）
-- REPL 斜杠命令 /context：分门别类查看当前上下文用量（报表是投影，
-  按需从 messages 现算，探针口径与压缩触发同一视角）
+- REPL 斜杠命令注册表制：/help 列命令 / /context 上下文报表 / /q 退出
+  （原 q/quit/exit 改为斜杠命令）——help 的列表即注册表，加命令 =
+  COMMANDS 加一行；报表是投影，探针口径与压缩触发同一视角
 
 可观测性（SPEC §17）：每轮打印路由决策（mode + reason）——reason 是
 未来路由准确率评测的标注素材。
@@ -72,6 +73,28 @@ def context_probe(history: list) -> list:
     口径差教训在报表上的翻版：投影也要和触发点看同一个世界。
     """
     return [{"role": "system", "content": build_system_prompt()}] + history
+
+
+def _print_help(commands) -> None:
+    """/help 处理器：遍历注册表打印全部命令——帮助文本即注册表，
+    新增命令自动出现在列表里，不需要记得改第二处（prompt 漂移
+    教训的 REPL 版：同一件事只写一份）。"""
+    print("[Agent] 可用命令（元操作：不进历史、不派发内核）：")
+    for name, (desc, _) in commands.items():
+        print(f"  {name:<12}{desc}")
+
+
+# REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
+# 处理器签名统一 (client, cfg, history)；返回 "quit" 表示退出 REPL。
+# /help 遍历本表生成帮助文本——加命令只需在这里加一行。
+COMMANDS = {
+    "/help": ("显示所有可用命令",
+              lambda c, g, h: _print_help(COMMANDS)),
+    "/context": ("查看当前上下文分类用量报表",
+                 lambda c, g, h: print(context_report(context_probe(h), g))),
+    "/q": ("退出（/quit、/exit 同义）",
+           lambda c, g, h: "quit"),
+}
 
 
 def archive_session(client, cfg, session_id: str) -> None:
@@ -147,7 +170,7 @@ def main():
         # _ensure_in_workspace 在 WORKSPACE_ROOT 为空时直接放行）
         print("[警告] 未设置 AGENT_WORKSPACE：文件工具没有沙箱边界，"
               "建议在 .env 中配置（示例见 .env.example）。")
-    print("[Agent] 输入任务开始，输入 q 退出。范式由 Router 自动选择。\n")
+    print("[Agent] 输入任务开始；/help 查看命令，/q 退出。范式由 Router 自动选择。\n")
 
     # M1 会话延续：--resume 时把历史 QA 重放进内核上下文。react 逐条
     # 重放；plan 作为 Planner 的参考上下文（见 agent.run_agent）
@@ -165,18 +188,20 @@ def main():
         except KeyboardInterrupt:
             print("\n[Agent] 收到 Ctrl+C，退出。")
             break
-        if user_input.lower() in {"q", "quit", "exit"}:
-            break
         if not user_input:
             continue
 
-        # ── REPL 斜杠命令：元操作，不进历史、不派发内核 ──
-        # 报表是投影（I14 观测版）：按需从 messages 现算，零额外状态
-        if user_input.lower() == "/context":
-            print(context_report(context_probe(history), cfg))
+        # ── REPL 斜杠命令：查注册表派发——元操作，不进历史、不派发
+        # 内核（报表是投影：按需从 messages 现算，零额外状态）──
+        key = user_input.lower()
+        if key in {"/quit", "/exit"}:
+            key = "/q"                       # 退出命令的别名
+        if key in COMMANDS:
+            if COMMANDS[key][1](client, cfg, history) == "quit":
+                break                        # EOF / Ctrl+C 外的显式出口
             continue
-        if user_input.startswith("/"):
-            print(f"[Agent] 未知命令 {user_input}（可用：/context）")
+        if key.startswith("/"):
+            print(f"[Agent] 未知命令 {key}，/help 查看可用命令。")
             continue
 
         # ── 路由 + 派发：整个"本轮任务"在一个 try 里 ──

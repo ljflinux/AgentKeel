@@ -57,7 +57,8 @@ python main.py --resume <session_id>
 
 ```
 main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会话延续 + 退出归档（v0.7）；
-                   每轮派发前过 L3 历史压缩（v0.8）；REPL 命令 /context 查看上下文分类报表
+                   每轮派发前过 L3 历史压缩（v0.8）；REPL 斜杠命令注册表制：
+                   /help 列命令 / /context 上下文分类报表 / /q 退出
 react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化；
                    v0.8 起循环内先压缩后滑窗）
 router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react
