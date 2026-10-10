@@ -28,12 +28,16 @@ fail-fast）；【v0.4】范式路由（入口判断走哪个内核）+ 环境�
 【v0.7】记忆系统（素材库 5.3 M1-M4 + 多角色记忆协调）：remember/recall 工具 +
 SQLite 存储层（长期记忆/会话存档/会话摘要三组表，FTS5 trigram 中文检索）+
 --resume 会话延续 + 热记忆注入（preference 类进 Lead system prompt）+
-退出归档（LLM 摘要）；上下文预算 L1 收口（工具结果统一截断，5.2）。
+退出归档（LLM 摘要）；上下文预算 L1 收口（工具结果统一截断，5.2）；
+【v0.8】上下文预算 L3 运行中压缩（5.2）：共享摘要器 summarize_messages +
+阈值触发的 maybe_compact（默认 0.9，COMPACTION_THRESHOLD 可配）——三个
+消费点收敛到一个模块：react 循环内（单轮工具往返撑爆场景）、main 层每轮
+派发前（跨轮复用压缩结果，--resume 长历史同路径覆盖）、退出归档。
 
 **不做**（每项挂演进锚点）：记忆的 forget/编辑（v0.7 只增不改，审计靠
-author 列 + 直接查 DB）；运行中 compaction（超阈值触发摘要替换——v0.7 只做
-会话结束的一次性归档，共享技术已就位 →5.2 L3）；归档摘要接入 recall 检索
-（sessions.summary 只落库，recall 只查 memories 表 →下版）；并发/多用户
+author 列 + 直接查 DB）；压缩的分级摘要（摘要有摘要的金字塔）与 L2
+"[结果已省略]"占位符细化（→5.2 后续）；归档摘要接入 recall 检索
+（sessions.summary 只落库，recall 只查 memories 表 →后续）；并发/多用户
 （N/A 教学项目）；流式输出（→5.6 待解决）；多模态（→5.6 待解决）；prompt 注入
 防御与细粒度权限审批（→7.2）；评测体系（→7.7）；写前备份/文件版本管理
 （覆盖写是刻意取舍——教学项目最小实现，【审计轮】显式登记）。
@@ -70,6 +74,12 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
   溯源 + recall 可审计兜住（不做审核机制）
 - 【v0.7】recall 是字面匹配：FTS trigram 对中文不分词，关键词必须是记忆
   原文中出现的字串，多词取交集——检索代替回放的使用前提
+- 【v0.8】压缩是投影不是状态：compaction 的摘要替换只在内存 messages 生效，
+  不落库不改存档（I14 的运行时版）——宁可下次 resume 再花一次摘要钱，
+  不让有损摘要污染唯一事实源
+- 【v0.8】压缩切分点必须落在非 tool 消息上：tool 结果与其携带
+  tool_call_id 的 assistant(tool_calls) 同生共死（I1），切在 tool 消息上
+  = 一侧留下孤儿（I15）
 
 ## 4. Mechanism
 
@@ -104,6 +114,19 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
 13. 【v0.7】上下文预算 L1 收口：execute_tool 出口统一 clamp_result（全局
    4000 字符，bash 本地更严 2000）——单条工具结果体积有了数学上界，
    10 轮循环的总量上界可计算（5.2"先让溢出不可能"）
+14. 【v0.8】预算 L3 阈值压缩（"上下文满了怎么办"）：est 超过
+   threshold×budget（与 fit_context 同一把尺子：context_budget +
+   estimate_messages_tokens 只此一份）→ 中段历史经共享摘要器压成
+   `[历史摘要]` 占位 user 消息，tail（最近 keep_tail=6 条，切分点自动
+   回退到非 tool 消息）原样保留。一个 summarizer 三个消费点：react
+   循环内（单轮工具往返撑爆）、main 派发前（跨轮复用 + --resume 长历史；
+   探针含 system prompt——内核口径是 est(system+history+input)，只看
+   est(history) 会差出一个 system 的宽度，历史落在口径差区间时每轮
+   重复摘要）、退出归档。历史继续增长再次越线时滚动重摘（旧占位在
+   摘要源里标注"此前摘要"）——上下文随会话增长持续收缩的机制。
+   阈值取 0.9 的余量数学：budget 已含输出预留，触发点 ≈
+   0.88×窗口，摘要调用自身的输入输出都装得下（Claude Code auto-compact
+   同量级）；失败降级不压缩（F19），滑窗永远是兜底
 
 ## 5. Architecture（SDD 六问 · 单进程版）
 
@@ -113,12 +136,14 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
 | Time | 全同步阻塞调用；无 MQ/异步（教学清晰度优先） |
 | State | 【v0.7 起】messages 在内存（生命周期 = 单轮问答）；跨会话状态在 SQLite（data/agentclaw.db，AGENT_MEMORY_DB 可覆盖）：长期记忆 / 会话 QA 骨架 / 会话摘要三组表。Source of Truth：窗口数字 = 代码内 MODEL_REGISTRY，运行配置 = .env，记忆 = data/ 下 DB 文件 |
 | Consistency | 唯一一致性不变量 = tool_call_id 配对（I1）；事务/最终一致 N/A |
-| Failure | max_iterations、fit_context fail-fast、三级降级、工具内部异常捕获；API 异常当前崩穿 REPL（F1 已知缺陷） |
+| Failure | max_iterations、fit_context fail-fast、三级降级、工具内部异常捕获；LLM 异常翻译为 LLMUnavailableError 入口兜底（F1，v0.5 patch）；压缩失败降级不压缩（F19） |
 | Scale | N/A——单进程教学项目，诚实标注而非假装设计 |
 
 ## 6. Data
 
-- **运行时唯一状态** = messages 数组（内存，生命周期 = 单次问答）
+- **运行时唯一状态** = messages 数组（内存，生命周期 = 单次问答）；
+  【v0.8】压缩投影（`[历史摘要]` 占位替换中段）也是内存态——活到下一轮
+  重建 messages 为止，不落库（见 §3 领域规则）
 - **环境数据**【v0.4】= 启动时快照（系统时间等），注入 system prompt，会话内不刷新
 - **配置数据** = .env（LLM_* > ZHIPUAI_*/ZAI_BASE_URL）+ MODEL_REGISTRY（只登查证数字）
 - **持久化层**【v0.7】= SQLite（默认 data/agentclaw.db，AGENT_MEMORY_DB 可覆盖）：
@@ -184,7 +209,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | # | 故障 | 当前行为 | 演进锚点 |
 |---|------|---------|---------|
 | F1 | API 429/超时/断连 | 【v0.5 patch 已修】chat_completion 收口：瞬态错误（断连/超时/5xx）重试 3 次，确定性错误（429/401）快速失败；最终翻译为 LLMUnavailableError，入口兜底，REPL 不崩 | 稳定；长生成期间的进度体验靠流式输出（→5.6） |
-| F2 | 超上下文窗口 | 滑动裁剪；单条超窗 fail-fast | 5.2 预算分级；裁剪前落 Memory（5.3） |
+| F2 | 超上下文窗口 | 【v0.8】两级：先过 L3 阈值压缩（中段→`[历史摘要]`），残余滑动裁剪；单条超窗 fail-fast | 5.2 预算分级 L1-L3 已闭环；裁剪前落 Memory（5.3 已落） |
 | F3 | Subtask 达到内部迭代上限 | 返回"[步骤 N] 未完成"文案 | Plan 无失败态，下游 Synthesizer 不知情 |
 | F4 | 模型输出非合法 JSON plan | 三级降级 → 单任务 plan | 稳定（防御性代码范本，图书素材） |
 | F5 | 工具内部异常 | 广谱 except → 返回错误字符串给模型 | 稳定；可加错误分类 |
@@ -201,6 +226,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F16 | 【v0.7 patch】--resume 启动校验链上 DB 损坏裸抛（session_exists 无自兜，F13 的"不拦主流程"在下一个调用点失守） | session_exists 自兜异常返回 False（损坏等价"会话不存在"）；load_messages 同款降级 | 稳定（损坏库回归单测） |
 | F17 | 【v0.7 patch】单条消息超上下文预算（粘贴长文 / 窗口配置过小）触发 fit_context fail-fast，异常穿顶裸崩 REPL 且归档不执行 | 入口 dispatch 兜住 ContextWindowExceededError：可读提示 + 回提示符（fail-fast 保留在 provider 层，I3 不变） | 稳定（代码审查；REPL 层人工冒烟） |
 | F18 | 【v0.7 patch】路由的 M1 LLM 调用窗口按 Ctrl+C——route 站在 dispatch try 之外，KeyboardInterrupt 穿顶崩 REPL | 路由并入本轮任务的同一个 try：断连/Ctrl+C 都只取消本轮（F11 纪律全覆盖） | 稳定（代码审查） |
+| F19 | 【v0.8】压缩/恢复/归档三处的摘要 LLM 调用失败（断连/限流/超时重试耗尽）或返回空摘要 | 压缩处降级为"本轮不压缩"（滑窗兜底，压缩是优化不能升级成故障）；空摘要同待遇（拿占位符替换全部历史=销毁历史）；归档处维持 F14 纪律警告退出 | 稳定（单测覆盖断连与空摘要两路） |
 
 ## 12. Invariants
 
@@ -219,7 +245,8 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I9 | 【v0.5】危险操作未经确认不得执行：execute 级恒需人工确认，AUTO_APPROVE 对其无效；拒绝路径不得执行、不得抛异常 | 单测（恒触发回调 + 拒绝后不落盘） |
 | I12 | 【v0.6】递归深度硬性 = 1：SubAgent 的工具表在任何白名单配置下都不含 delegate；白名单双防线（schema 裁剪 + execute_tool 硬校验）同时生效 | 单测（三种白名单配置均剔除 + 幻觉调用被拒） |
 | I13 | 【v0.7】长期记忆全角色共享一张表，每条必带 author 溯源：Lead 记的 author='lead'，SubAgent 干活期间记的 author='subagent:<名字>'（delegate 挂载/还原） | 单测（author 跟踪切换） |
-| I14 | 【v0.7】存档 ≠ 回灌：messages 表全量落库（含 SubAgent 过程，agent 列标记），但 load_messages 只返回 lead 侧 QA 骨架；SubAgent 上下文不自动注入记忆（需要时自己 recall） | 单测（subagent 消息不出现在重放中 + include_memory 投影） |
+| I14 | 【v0.7】存档 ≠ 回灌：messages 表全量落库（含 SubAgent 过程，agent 列标记），但 load_messages 只返回 lead 侧 QA 骨架；SubAgent 上下文不自动注入记忆（需要时自己 recall）。【v0.8 精确化 → 存档 ≠ 全量回灌】压缩投影也不回写：compaction 的 `[历史摘要]` 替换只在内存生效，不落库不改存档，下次 resume 从全量重来 | 单测（subagent 消息不出现在重放中 + include_memory 投影 + 压缩后 DB 行数不变） |
+| I15 | 【v0.8】压缩切分点必须落在非 tool 消息上：输出序列中每个 tool 结果都能在前方 assistant.tool_calls 找到凭证、每个调用都被应答（I1 在压缩路径的延伸） | 单测（四种 keep_tail 下 _pairing_ok 全过） |
 
 
 ## 13. Acceptance Criteria
@@ -242,6 +269,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC12 | 【v0.7】默认配置 | 会话内"记住，我的服务器是 Ubuntu 24.04"，退出重启后 --resume 同会话问"我的服务器什么系统" | 重启后 recall 命中该条（含 author 与日期）；resume 横幅显示恢复条数 |
 | AC13 | 【v0.7】已有历史会话 | `python main.py --resume <id>`（存在 / 不存在的 id） | 存在：历史 QA 重放进 react/planner 上下文，本轮回答衔接前文；不存在：显式告知并开新会话（不静默假恢复） |
 | AC14 | 【v0.7】任意工具返回超长结果（>4000 字符） | execute_tool 收口 | 出口结果含"已截断"标记且长度有界（bash 本地 2000 更严）；10 轮循环体积上界可计算 |
+| AC15 | 【v0.8】小窗口 + 长历史（est 超过 threshold×budget）：继续对话 / --resume / 单轮内多次工具往返 / 压缩 LLM 断连 | 各触发点继续执行 | 中段替换为 `[历史摘要]` 占位且最近消息原样保留（tool 配对完整）；模型下次调用看到占位消息；失败轮降级不压缩照常回答；DB 存档行数不变（压缩不落库） |
 
 
 ## 14. SLO
@@ -255,7 +283,9 @@ N/A。单用户教学项目无可靠性目标。自设约束：冒烟套件可�
 【v0.4】Router 判定与兜底、【v0.5 patch】chat_completion 重试与异常翻译——
 假客户端注入故障、参数解析防护、【v0.6】Soul 解析/工具过滤/深度 1/delegate
 端到端——假客户端剧本、【v0.7】记忆闭环/author 溯源/注入预算与投影/会话
-存档重放/归档失败容忍/L1 收口——临时 DB 全离线）；② 冒烟脚本（AC1-AC6，
+存档重放/归档失败容忍/L1 收口——临时 DB 全离线、【v0.8】共享摘要器形状/
+触发与不触发/切分配对（I15）/F19 降级/阈值 env/压缩不落库（I14）/run_react
+集成——录制客户端断言"模型实际看到了什么"）；② 冒烟脚本（AC1-AC6，
 脚本化产出 Evidence）；
 ③ 人工 REPL 观察（教学演示本体）。无 CI（本地运行）。
 
@@ -285,11 +315,13 @@ N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。唯�
 Soul 文件化 + SubAgent ✅（5.4 落地 Multi Role：souls/*.md 配置即角色，
 delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open question
 "递归深度"的 v0.6 答案 = 硬性 1，多层团队留给 v0.7+）→ 【v0.7】记忆系统 +
-预算 L1 收口 ✅（5.3 M1-M4 + 多角色记忆协调 + 5.2 L1："关掉终端还记得什么"；
-运行中 compaction 与记忆 forget 留待后续，见 §2 不做清单）→ 【v0.8+】
-5.2 预算 L2-L3（运行中压缩，与 M4 归档共享技术）、7.6 Extensions 正式化
-（register() + execute_tool 收口 + confirm 回调注入已是其原型）、多层
-SubAgent（Lead→PM→专家，重开"递归深度"决策）。
+预算 L1 收口 ✅（5.3 M1-M4 + 多角色记忆协调 + 5.2 L1："关掉终端还记得什么"）→
+【v0.8】预算 L3 运行中压缩 ✅（5.2 L3："上下文满了怎么办"——共享摘要器
+三消费点：react 循环内 / main 派发前含 --resume / 退出归档；阈值 0.9 可配；
+失败降级 F19；压缩不落库 I14；记忆 forget 留待后续见 §2 不做清单）→
+【v0.9+】7.6 Extensions 正式化（register() + execute_tool 收口 + confirm
+回调注入已是其原型）、多层 SubAgent（Lead→PM→专家，重开"递归深度"决策）、
+归档摘要接入 recall 检索。
 
 **保留扩展点**：双注册表（加工具不改循环）、provider（换厂商不改业务）、
 输入入口（Router/Extensions 钩子位）、execute_tool 收口（审批钩子位）。

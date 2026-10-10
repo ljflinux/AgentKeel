@@ -12,6 +12,12 @@ v0.7 变化（素材库 5.3 记忆系统 M1-M4 + 多角色记忆协调）：
 - 存档 ≠ 回灌（多角色协调不变量）：落库是全量的（含 SubAgent 过程，
   agent 列标记来源），重放只取 lead 侧 QA 骨架
 
+v0.8 变化（素材库 5.2 预算 L3：运行中上下文压缩）：
+- 每轮派发前对 history 过 L3 阈值压缩（超预算 → 摘要占位 + 最近几条），
+  压缩结果跨轮复用，--resume 的超长历史回放被同一检查点天然覆盖
+- 退出归档改调 compaction.summarize_messages——与运行中压缩共享
+  同一个摘要器（v0.7 归档注释里埋的"与 L3 共享技术"在此兑现）
+
 可观测性（SPEC §17）：每轮打印路由决策（mode + reason）——reason 是
 未来路由准确率评测的标注素材。
 
@@ -26,24 +32,42 @@ from console import setup_utf8_console
 setup_utf8_console()
 
 from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
+import compaction                                # v0.8：预算 L3 上下文压缩
 import memory                                    # v0.7：记忆层
 import subagent                                  # SubAgent 派生（v0.6）
 from provider import (ContextWindowExceededError, LLMUnavailableError,
-                      chat_completion, create_client, load_provider_config)
+                      create_client, load_provider_config)
 from react import run_react                      # ReAct 推理-行动循环
 from router import route
+from runtime import build_system_prompt
 
-# M4 归档时喂给摘要模型的最大原文长度——QA 可能很多轮，硬性截断保证
-# 摘要调用本身不撞窗口（真超长场景的完整方案是 5.2 L3 运行中压缩，
-# v0.7 只做会话结束的一次性归档）
-ARCHIVE_SOURCE_LIMIT = 6000
+
+def compact_history(client, cfg, history: list) -> list:
+    """每轮派发前压 history（v0.8 L3 的 main 侧检查点）。
+
+    判断时探针带上 system prompt——react 内核的触发口径是
+    est(system + history + 本轮输入)，若这里只看 est(history)，两处
+    差出一个 system prompt 的宽度（环境块+花名册+热记忆，千级 token）
+    ：历史落在口径差区间时 main 不压、react 每轮压——同一段历史
+    每轮重新摘要一遍（独立复审实证的缺陷）。探针法让两处量同一把
+    尺子；压完剥掉探针的 system 副本，history 仍是纯问答序列。
+    残余的窄口径差（一条本轮输入的宽度）由 react 内的"禁再摘要"
+    防护与滑窗兜底。压缩只在内存生效（不落库），存档不受污染。
+    """
+    if not history:
+        return history
+    probe = [{"role": "system", "content": build_system_prompt()}] + history
+    compacted = compaction.maybe_compact(client, cfg, probe)
+    return history if compacted is probe else compacted[1:]
 
 
 def archive_session(client, cfg, session_id: str) -> None:
     """把本会话的问答压缩成摘要存库（M4 会话归档）。
 
-    归档是增值功能：任何失败（LLM 断连、DB 写坏）只打印警告，
-    绝不影响退出流程——REPL 存活是底线，退出干净是礼貌。
+    v0.8 起摘要器收敛到 compaction.summarize_messages——归档与运行中
+    压缩共用同一份提示词、同一个输入上限（保尾弃头），提示词漂移的
+    老教训不再有第三个温床。归档是增值功能：任何失败（LLM 断连、
+    DB 写坏）只打印警告，绝不影响退出流程。
     """
     try:
         # 归档对象 = 重放对象（lead 侧 QA 骨架）：按 load_messages 的结果
@@ -53,24 +77,7 @@ def archive_session(client, cfg, session_id: str) -> None:
         if not history:
             return   # 空会话（启动就退出 / 无 lead 侧内容）不值得一次 LLM 调用
         n = len(history)
-        lines = [f"{'用户' if m['role'] == 'user' else 'Agent'}: {m['content']}"
-                 for m in history]
-        # 保尾弃头：摘要该保留的"目标/决定/未完成事项"通常在会话尾部，
-        # 保头会系统性裁掉最新的内容
-        source = "\n".join(lines)[-ARCHIVE_SOURCE_LIMIT:]
-        response = chat_completion(
-            client, cfg,
-            messages=[
-                {"role": "system",
-                 "content": "你是对话归档员。把用户与 Agent 的对话压缩成一段"
-                            "200 字以内的摘要：保留用户的目标、关键决定、"
-                            "涉及的环境事实（如服务器系统、路径）和未完成事项。"
-                            "只输出摘要正文。"},
-                {"role": "user", "content": source},
-            ],
-            temperature=0.2,
-        )
-        summary = (response.choices[0].message.content or "").strip()
+        summary = compaction.summarize_messages(client, cfg, history)
         if summary:
             memory.save_summary(session_id, summary)
             print(f"[Agent] 会话 {session_id} 已归档（{n} 条问答 → 摘要存库）。")
@@ -157,6 +164,11 @@ def main():
         # F18 修复：路由也在这个 try 里——M1 升级含一次真实 LLM 调用，
         # 同样属于"本轮任务"，此刻的 Ctrl+C 也要只取消本轮不崩 REPL
         try:
+            # v0.8 L3：历史超阈值先压缩（摘要占位 + 最近几条）。放在
+            # main 层而非只在内核里压，压缩结果才能跨轮复用——否则
+            # 内核每轮从 history 重建 messages，同一段历史每轮重新
+            # 摘要一遍。--resume 的超长历史回放被这同一检查点覆盖
+            history = compact_history(client, cfg, history)
             decision = route(user_input, client, cfg)
             print(f"[router] mode={decision.mode} | {decision.reason}")
             if decision.mode == "plan":

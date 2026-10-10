@@ -16,6 +16,7 @@ ReAct = Reason + Act：每次调用 LLM 都是它"重新想一遍"的时刻—�
 纸面上（对照 plan 内核），而在一次次临时决策中隐式展开。
 """
 
+from compaction import maybe_compact
 from provider import chat_completion, fit_context
 from runtime import build_system_prompt
 from soul import Soul, tools_for_soul
@@ -63,8 +64,15 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
     ]
 
     for iteration in range(1, max_iterations + 1):
-        # 每次调用前过一遍上下文窗口守卫：超预算则滑动裁剪旧消息
-        #（system 前缀受 I2 保护不会被裁掉；单条超窗会 fail-fast 抛异常）
+        # L3 压缩先行（v0.8）：估算用量超阈值时把中段历史摘要化——
+        # 这是"单轮工具往返撑爆上下文"的经典场景（几十次工具调用的
+        # 观察全在 messages 里）。压缩失败自动降级不压缩（F19），
+        # SubAgent 同享此机制：专家跑长调研一样会撑爆自己的上下文
+        messages = maybe_compact(client, cfg, messages)
+
+        # L2 守卫随后：处理"压缩后仍超"的残余（tail 巨大/单条消息
+        # 过大 → fail-fast I3）。L3 管信息回收，L2 管硬性裁剪，次序
+        # 不能反——先滑窗会先把本该进摘要的历史直接扔掉
         messages = fit_context(cfg, messages)
 
         # LLM 调用统一走 provider 收口（进度打印/重试/异常翻译都在那里）；

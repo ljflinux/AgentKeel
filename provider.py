@@ -197,8 +197,13 @@ def estimate_tokens(text: str) -> int:
     return cjk + (len(text) - cjk) // 4 + 1
 
 
-def _get(message, key, default=None):
-    """兼容 dict（tool/user 消息）与 SDK 对象（assistant 消息）。"""
+def message_field(message, key, default=None):
+    """兼容 dict（tool/user 消息）与 SDK 对象（assistant 消息）取字段。
+
+    公开给 compaction 层（v0.8）：压缩器要遍历中段历史提取文本，
+    面对的是同一种混合形状——"消息长什么样"的知识属于本层，
+    不该在别处再抄一份。
+    """
     if isinstance(message, dict):
         return message.get(key, default)
     return getattr(message, key, default)
@@ -206,14 +211,29 @@ def _get(message, key, default=None):
 
 def _message_tokens(message) -> int:
     """估算单条消息的 token：正文 + tool_calls 的函数名与参数 + 固定开销。"""
-    text = _get(message, "content") or ""
-    for tc in (_get(message, "tool_calls") or []):
+    text = message_field(message, "content") or ""
+    for tc in (message_field(message, "tool_calls") or []):
         if isinstance(tc, dict):
             fn = tc.get("function") or {}
             text += fn.get("name", "") + (fn.get("arguments") or "")
         else:
             text += tc.function.name + (tc.function.arguments or "")
     return estimate_tokens(text) + 8   # 每条消息的固定开销（role 等）
+
+
+def context_budget(cfg: ProviderConfig) -> int:
+    """输入侧 token 预算：窗口减去给模型回复预留的空间。
+
+    fit_context（L2 滑窗）与 compaction（v0.8 L3 压缩）共用这一个口径
+    ——触发压缩的阈值和滑窗裁剪必须量同一把尺子，两处各算一套必然漂移
+    （prompt 漂移的教训同理：同一件事只写一份）。
+    """
+    return cfg.context_window - min(OUTPUT_RESERVE, cfg.context_window // 4)
+
+
+def estimate_messages_tokens(messages: list) -> int:
+    """估算一组消息的总 token（守卫口径，宁高勿低）。"""
+    return sum(_message_tokens(m) for m in messages)
 
 
 def fit_context(cfg: ProviderConfig, messages: list) -> list:
@@ -225,14 +245,14 @@ def fit_context(cfg: ProviderConfig, messages: list) -> list:
        保证 tool_call_id 永远成对
     3. 裁完仍超（单条消息过大）→ 显式报错，给出三个关键数字
     """
-    budget = cfg.context_window - min(OUTPUT_RESERVE, cfg.context_window // 4)
-    total = sum(_message_tokens(m) for m in messages)
+    budget = context_budget(cfg)
+    total = estimate_messages_tokens(messages)
     if total <= budget:
         return messages
 
     # 保住 system 前缀
     head, i = [], 0
-    while i < len(messages) and _get(messages[i], "role") == "system":
+    while i < len(messages) and message_field(messages[i], "role") == "system":
         head.append(messages[i])
         i += 1
 
@@ -249,7 +269,7 @@ def fit_context(cfg: ProviderConfig, messages: list) -> list:
     kept.reverse()
 
     # 丢弃开头孤儿 tool 消息（配对的 assistant.tool_calls 已被裁掉）
-    while kept and _get(kept[0], "role") == "tool":
+    while kept and message_field(kept[0], "role") == "tool":
         kept.pop(0)
 
     if not kept:

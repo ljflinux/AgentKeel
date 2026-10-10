@@ -56,11 +56,15 @@ python main.py --resume <session_id>
 ## 文件地图
 
 ```
-main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会话延续 + 退出归档（v0.7）
-react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化）
+main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会话延续 + 退出归档（v0.7）；
+                   每轮派发前过 L3 历史压缩（v0.8）
+react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化；
+                   v0.8 起循环内先压缩后滑窗）
 router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react
 runtime.py         环境注入：启动快照（日期/工作目录/可用专家/热记忆）写入 system prompt
 memory.py          记忆层（v0.7）：长期记忆 + 会话存档 + 退出归档（纯 sqlite3）
+compaction.py      上下文压缩层（v0.8）：预算 L3 阈值压缩——共享摘要器
+                   summarize_messages 三消费点（react 循环内 / main 派发前 / 退出归档）
 soul.py            Soul 加载与工具过滤（v0.6）：souls/*.md 配置即角色
 subagent.py        SubAgent 派生（v0.6）：delegate 工具 + register() 注册
 souls/             角色配置：analyst.md（只读研究）/ devops.md（运维专家）
@@ -92,6 +96,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.5 | bash/write_file + 最小安全门——Agent 首次能改世界，信任分级确认 |
 | v0.6 | Soul 文件化 + SubAgent——一份 markdown 一个专家，delegate 派活 |
 | v0.7 | 记忆系统 + 预算收口——remember/recall 跨会话，--resume 延续，退出归档 |
+| v0.8 | 预算 L3 上下文压缩——超阈值把中段历史压成摘要，`[历史摘要]` 占位续聊 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 
