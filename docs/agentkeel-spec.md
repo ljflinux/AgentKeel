@@ -1,4 +1,4 @@
-# AgentClaw SPEC
+# AgentKeel SPEC
 
 > 依据《面向 Coding Agent 的 SDD 开发设计指南 V2.0》§26 模板，按 MSS 原则裁剪。
 > 范围：v0.1-v0.3 现状 + v0.4 Router 目标。标注【v0.4】的条目尚未实现，是首个
@@ -139,7 +139,7 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
 |------|-----------|
 | Boundary | tools.py `execute_tool` 唯一收口（未来审批钩子位）；provider.py 唯一 SDK 触点；无网络服务，进程即系统 |
 | Time | 全同步阻塞调用；无 MQ/异步（教学清晰度优先） |
-| State | 【v0.7 起】messages 在内存（生命周期 = 单轮问答）；跨会话状态在 SQLite（data/agentclaw.db，AGENT_MEMORY_DB 可覆盖）：长期记忆 / 会话 QA 骨架 / 会话摘要三组表。Source of Truth：窗口数字 = 代码内 MODEL_REGISTRY，运行配置 = .env，记忆 = data/ 下 DB 文件 |
+| State | 【v0.7 起】messages 在内存（生命周期 = 单轮问答）；跨会话状态在 SQLite（data/agentkeel.db，AGENT_MEMORY_DB 可覆盖）：长期记忆 / 会话 QA 骨架 / 会话摘要三组表。Source of Truth：窗口数字 = 代码内 MODEL_REGISTRY，运行配置 = .env，记忆 = data/ 下 DB 文件 |
 | Consistency | 唯一一致性不变量 = tool_call_id 配对（I1）；事务/最终一致 N/A |
 | Failure | max_iterations、fit_context fail-fast、三级降级、工具内部异常捕获；LLM 异常翻译为 LLMUnavailableError 入口兜底（F1，v0.5 patch）；压缩失败降级不压缩（F19） |
 | Scale | N/A——单进程教学项目，诚实标注而非假装设计 |
@@ -151,7 +151,7 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
   重建 messages 为止，不落库（见 §3 领域规则）
 - **环境数据**【v0.4】= 启动时快照（系统时间等），注入 system prompt，会话内不刷新
 - **配置数据** = .env（LLM_* > ZHIPUAI_*/ZAI_BASE_URL）+ MODEL_REGISTRY（只登查证数字）
-- **持久化层**【v0.7】= SQLite（默认 data/agentclaw.db，AGENT_MEMORY_DB 可覆盖）：
+- **持久化层**【v0.7】= SQLite（默认 data/agentkeel.db，AGENT_MEMORY_DB 可覆盖）：
   - `memories`（content/category/author/created_at）+ `memories_fts`（FTS5
     trigram 外部内容表，手动同步；SQLite < 3.34 跳过建表，recall 降级 LIKE）
   - `messages`（session_id/agent/role/content）——全量存档含 SubAgent 过程，

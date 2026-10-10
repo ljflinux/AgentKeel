@@ -148,6 +148,15 @@ L4 降级）全部闭环。
 事件行（触发时）→ `/context` 明细报表（按需），对应 Claude Code 的
 usage 提示 / auto-compact 提示 / /context 三件套。
 
+### 项目更名 AgentClaw → AgentKeel（龙骨，2026-10-10）
+
+定名语义：**铺龙骨（laying the keel）是造船的第一步**——现在是学习
+项目；**一根龙骨承载未来所有上层建筑**——后续要完善为各种 AI 应用
+系统的 Core Agent。此刻改名成本最低（书未动笔、零外部依赖）；git
+mv 保留全部历史。顺手修掉横幅陈旧版本号：`VERSION` 常量收进 main.py
+单一事实源（升版要动两处的老问题，同 prompt 漂移教训）。记忆库文件
+同步更名为 `data/agentkeel.db`。
+
 ---
 
 ## v0.7 patch — 审计轮修复（2026-10-10）
@@ -451,7 +460,7 @@ usage 提示 / auto-compact 提示 / /context 三件套。
 - `react.py`：ReAct 内核从 agent-v0.1.py 抽出为可导入模块（v0.6
   Soul/runtime 分离的第一步）；agent-v0.1.py 降级为薄壳入口（教学对照保留）
 - `tests/test_v04_offline.py`：离线单测 6 项（AC7 / I5 / I6 / 工具表契约）
-- `docs/agentclaw-spec.md`：项目 SPEC（SDD V2.0 方法论，18 节，I1-I7
+- `docs/agentkeel-spec.md`：项目 SPEC（SDD V2.0 方法论，18 节，I1-I7
   不变量 + AC1-AC7 验收标准 + MSS 裁剪的 N/A 诚实标注）
 
 ### 变更

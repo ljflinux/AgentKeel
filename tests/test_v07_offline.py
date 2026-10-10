@@ -30,7 +30,7 @@ CFG = ProviderConfig(provider="test", api_key="x", base_url="y",
 
 def _fresh_db():
     """把记忆库指到新建的临时目录——每个测试独立，互不污染、不碰真实库。"""
-    d = tempfile.mkdtemp(prefix="agentclaw_v07_")
+    d = tempfile.mkdtemp(prefix="agentkeel_v07_")
     os.environ["AGENT_MEMORY_DB"] = os.path.join(d, "mem.db")
     memory.init_db()
 
@@ -233,7 +233,7 @@ def test_broken_db_degrades_gracefully():
     必须返回 False（等价"会话不存在"）而不是抛异常炸崩 REPL 启动；
     load_messages 同样降级为空列表——记忆库不可用不拦主流程（F13 纪律
     要在整条调用链上成立，不能在下一个调用点失守）。"""
-    d = tempfile.mkdtemp(prefix="agentclaw_v07_broken_")
+    d = tempfile.mkdtemp(prefix="agentkeel_v07_broken_")
     db_file = os.path.join(d, "mem.db")
     os.environ["AGENT_MEMORY_DB"] = db_file
     with open(db_file, "wb") as f:
@@ -307,7 +307,7 @@ def test_fts_backfill_after_upgrade():
     """升级回填：老 SQLite 建的库（无 FTS 表、已有记忆）跨版本升级后，
     init_db 必须回填索引——否则旧记忆在 FTS 路径下永久失明且无警告
     （查询不报错、结果为空，LIKE 兜底永不触发）。"""
-    d = tempfile.mkdtemp(prefix="agentclaw_v07_upgrade_")
+    d = tempfile.mkdtemp(prefix="agentkeel_v07_upgrade_")
     os.environ["AGENT_MEMORY_DB"] = os.path.join(d, "mem.db")
     # 手工构造"老版本"库：只有 memories 表、没有 FTS 索引
     with memory._connect() as conn:

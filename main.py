@@ -1,4 +1,4 @@
-"""AgentClaw 统一入口（v0.4 建立，v0.7 加记忆与会话延续）。
+"""AgentKeel 统一入口（v0.4 建立，v0.7 加记忆与会话延续）。
 
 统一 REPL + Router 自动派发双内核：每条输入先过 Router 判断范式
 （react / plan），再派发给对应内核——用户只管提问，不关心执行范式。
@@ -47,6 +47,10 @@ from provider import (ContextWindowExceededError, LLMUnavailableError,
 from react import run_react                      # ReAct 推理-行动循环
 from router import route
 from runtime import build_system_prompt
+
+# 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
+# 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
+VERSION = "v0.8"
 
 
 def compact_history(client, cfg, history: list) -> list:
@@ -170,7 +174,7 @@ def exit_archive(client, cfg, session_id: str) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="AgentClaw 统一入口")
+    parser = argparse.ArgumentParser(description="AgentKeel 统一入口")
     parser.add_argument("--resume", metavar="SESSION_ID", default=None,
                         help="恢复指定会话（重放历史问答后继续对话）")
     args = parser.parse_args()
@@ -210,7 +214,7 @@ def main():
     subagent.set_context(client, cfg, max_iter, session_id=session_id)
     subagent.register()
 
-    print(f"[Agent v0.7 — Router] provider={cfg.provider} | model={cfg.model} "
+    print(f"[AgentKeel {VERSION} — Router] provider={cfg.provider} | model={cfg.model} "
           f"| context_window={cfg.context_window} | session={session_id} "
           f"| memdb={memory.db_path()}")
     if not os.getenv("AGENT_WORKSPACE"):

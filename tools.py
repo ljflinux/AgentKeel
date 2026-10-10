@@ -27,7 +27,7 @@ load_dotenv()
 # 安全配置：限制 Agent 能访问的根目录
 # 留 None 表示不限制（不推荐生产用）
 # ────────────────────────────────────────────────────────────────────────
-WORKSPACE_ROOT = os.getenv("AGENT_WORKSPACE")  # 例如 D:\VibeCoding\AgentClaw
+WORKSPACE_ROOT = os.getenv("AGENT_WORKSPACE")  # 例如 D:\VibeCoding\AgentKeel
 
 # L1 源头截断的全局兜底预算（v0.7）：单条工具结果的最大字符数。
 # bash 有自己更严的本地预算（2000）；其余工具（如 tavily 理论上可控、

@@ -33,7 +33,7 @@ CFG_BIG = ProviderConfig(provider="test", api_key="x", base_url="y",
 
 
 def _fresh_db():
-    d = tempfile.mkdtemp(prefix="agentclaw_v08_")
+    d = tempfile.mkdtemp(prefix="agentkeel_v08_")
     os.environ["AGENT_MEMORY_DB"] = os.path.join(d, "mem.db")
     memory.init_db()
 

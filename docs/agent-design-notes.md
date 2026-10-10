@@ -1,4 +1,4 @@
-# AgentClaw 设计笔记 —— Agent 设计开发素材库
+# AgentKeel 设计笔记 —— Agent 设计开发素材库
 
 > **代码版本**：2026-10-08（本文所有代码摘录、行数、行为描述均对应此版本的仓库状态）
 > **素材采集**：2026-10-08 技术会话（含真实运行记录与外部案例检索）
@@ -8,7 +8,7 @@
 
 ## 0. 使用说明
 
-**这是什么**：AgentClaw 项目（一个约 500 行的智谱 GLM 学习型 Agent）的完整设计解析，
+**这是什么**：AgentKeel 项目（一个约 500 行的智谱 GLM 学习型 Agent）的完整设计解析，
 覆盖架构原理、代码逻辑、数据结构、模块划分、已知缺陷与演进设计。
 
 **这不是什么**：不是从零教程（默认读者会 Python），不是 API 文档，不是书的章节草稿。
@@ -46,13 +46,13 @@ Prompt 资产化、Subagent 专家架构、Extensions 扩展机制）在后续�
 **Harness 的全部使命，就是把无状态的 LLM 有状态化**——把一个纯函数包装成
 一台会持续推进的状态机。五个机制各司其职：
 
-| Harness 机制 | 状态机角色 | AgentClaw 对应 |
+| Harness 机制 | 状态机角色 | AgentKeel 对应 |
 |--------------|------------|----------------|
 | 循环 | 转移驱动力：一遍遍调用 LLM，让状态向前推进 | run_agent 的 while 循环（2.3） |
 | 提示词工程 | 初态设定：system prompt 决定状态机的起始行为模式 | PLANNER_SYSTEM 等常量（2.4 / 7.4） |
 | 工具调用 | 行动输出：文本意图 → 现实操作 | TOOL_SCHEMA / execute_tool（4.1-4.3） |
 | 观察 | 反馈输入：工具结果回填进状态，供下一轮决策 | tool role 消息回填 messages（4.5） |
-| 记忆 | 状态持久化：跨轮次 / 跨会话保留状态 | ⚠️ AgentClaw 缺失（5.3 补全设计） |
+| 记忆 | 状态持久化：跨轮次 / 跨会话保留状态 | ⚠️ AgentKeel 缺失（5.3 补全设计） |
 
 messages 数组就是这个模型里的状态变量（4.5）——精确的闭环刻画见 1.2：
 `S_t → C_t → A_t → O_t → S_{t+1}`。
@@ -61,7 +61,7 @@ messages 数组就是这个模型里的状态变量（4.5）——精确的闭�
 "记忆感"来自上下文重放（未来加上 5.3 的持久化），"自主感"来自循环在
 无人干预下持续推进。模型没有变聪明——是骨架让智能变得可用。
 
-AgentClaw 的 v0.1（`agent-v0.1.py`）用 87 行实现了这套 Harness 的最小形态，
+AgentKeel 的 v0.1（`agent-v0.1.py`）用 87 行实现了这套 Harness 的最小形态，
 且能真实工作。这证明：**Agent 的本质不是某个重型框架，而是一个模式**。
 
 【写书钩子】Agent 不是"更聪明的模型"，而是"模型 + 骨架 + 手脚"——
@@ -113,7 +113,7 @@ tool result + 可用工具定义。
   Context Engineering 问"**这一刻，到底该让模型知道什么？**"
 - 工程上更完整的形式是 `C_t = P(S_t, G, B, R)`——Goal / token Budget /
   Rules 在约束投影。5.2 的上下文预算管理，本质就是在 B 约束下设计 P；
-  AgentClaw v0.1 的 P 是**恒等投影**（messages 原样全量回放），这正是
+  AgentKeel v0.1 的 P 是**恒等投影**（messages 原样全量回放），这正是
   溢出缺陷（5.1/5.2）的模型化解释。
 
 **第二条：`A_t = LLM(C_t)`——LLM 是瞬时决策函数。**
@@ -147,16 +147,16 @@ token > 80%       → 触发 Compaction
 > **优秀的 Agent = 概率决策（LLM）+ 确定性控制（δ 的 Guard 部分）。**
 
 循环直到 `S_t ∈ F`（SUCCESS / FAILED / CANCELLED / TIMEOUT / ABORTED）——
-4.4 的两级终止条件就是 AgentClaw 最简的终止状态集 F。
+4.4 的两级终止条件就是 AgentKeel 最简的终止状态集 F。
 
 **感知→决策→行动→反馈的闭环**，与机器人 / 自动驾驶 / 控制系统同构：
 摄像头→环境状态→决策模型→方向盘→车辆运动→新环境，对照
 代码/测试/Git→Context→LLM→read/edit/bash→代码变化→新的测试结果。
 Agent 的本质从"聊天机器人"变成**环境中的闭环执行系统**。
 
-**用五盒子解剖 AgentClaw**（拿着模型读代码，而不是跟着代码走）：
+**用五盒子解剖 AgentKeel**（拿着模型读代码，而不是跟着代码走）：
 
-| 五盒子 | AgentClaw 对应 | 备注 |
+| 五盒子 | AgentKeel 对应 | 备注 |
 |--------|----------------|------|
 | S_t | messages 数组 + plan 黑板 | ⚠️ 工具对世界的真实副作用（如已写入的文件）不在 S 里——状态记录不全 |
 | P | v0.1 = 恒等投影（全量回放）；v0.2 = `_build_context()` | 恒等投影 = 5.2 溢出缺陷的根源 |
@@ -167,7 +167,7 @@ Agent 的本质从"聊天机器人"变成**环境中的闭环执行系统**。
 
 **概念归位**（有了模型，长期混乱的术语各就各位）：
 
-| 概念 | 在模型中的位置 | AgentClaw 现状 |
+| 概念 | 在模型中的位置 | AgentKeel 现状 |
 |------|----------------|----------------|
 | Session | S_t 的持久化载体 | ⚠️ 无（进程退出即失忆，5.3 M1） |
 | Memory | S_t 中长期可恢复的信息 | ⚠️ 无（5.3 M2） |
@@ -725,7 +725,7 @@ URL 见第 8 章）：
   tokenizer + trigram 索引解决——**中文项目用 FTS5 必须处理分词**（trigram
   需 SQLite ≥ 3.34）
 
-**AgentClaw 的演进路线 M1-M4**：
+**AgentKeel 的演进路线 M1-M4**：
 
 **M1 会话延续**（最小持久化）：
 - messages 逐条落 SQLite（schema：`messages(id, session_id, role, content,
@@ -893,7 +893,7 @@ C_t^Network = P_Network(S_t)    网络专家取：拓扑/路由/ACL/DNS/TCP 状�
 【写书钩子】世界还是同一个世界，只是不同专家观察世界的投影不同。
 缩小 Context 不仅省 Token，反而提高判断质量（Context_Domain ≪ Context_Global）。
 
-**AgentClaw 里的种子**：executor.py 的 `_build_context()` 就是最简陋的
+**AgentKeel 里的种子**：executor.py 的 `_build_context()` 就是最简陋的
 ContextProjector——它把 plan 状态投影成"总目标+当前任务+已完成摘要"。
 SRE 版只是把它换成按领域取数的投影器。
 
@@ -954,9 +954,9 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 简单故障 Lead 自己处理；专业问题委派一个 Expert；跨域复杂 Incident
 才组成临时 War Room——**这最像成熟 SRE 团队的真实工作方式**。
 
-**5.4.9 与 AgentClaw 的概念映射（图书的"从小到大"叙事桥）**
+**5.4.9 与 AgentKeel 的概念映射（图书的"从小到大"叙事桥）**
 
-| SRE 设计概念 | AgentClaw 中的对应物 / 种子 |
+| SRE 设计概念 | AgentKeel 中的对应物 / 种子 |
 |--------------|------------------------------|
 | Shared Runtime | `run_agent()`（messages+tools 进，答案出）——runtime 本来就是通用的 |
 | Agent Soul | 三个硬编码 prompt 常量 = 三个 proto-Soul（资产化后成 Soul 文件，见 7.4） |
@@ -972,7 +972,7 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 + Multiple Souls`——Multi-Agent 的准确说法不是"多个 Agent"，
 而是"一套环境，多种认知角色"。
 
-> **【v0.6 实现注记】**（2026-10-09）本节 Multi Role 已在 AgentClaw 落地：
+> **【v0.6 实现注记】**（2026-10-09）本节 Multi Role 已在 AgentKeel 落地：
 > `souls/*.md` 配置即角色（description 简历 + tools 白名单 + 正文角色设定）；
 > `soul.tools_for_soul` 裁剪双注册表 = ToolScope；`subagent.delegate(soul,
 > task)` = Lead 路由（5.4.4），SubAgent 独立 messages 只回传结论 =
@@ -1236,7 +1236,7 @@ token 估算校准、裁剪前落 Memory、stream/多模态——见 5.6 待解�
   1. 事件语义分级：notify / transform / block 的返回值约定怎么设计
   2. 多扩展同事件的处理顺序与 tool_result 改写链的组合规则
   3. 发现机制：目录扫描 + importlib 还是显式清单（对照 Pi 信任目录 + trust 门槛）
-  4. Python 侧沙箱的诚实取舍：Pi 不沙箱化靠信任，AgentClaw 学不学
+  4. Python 侧沙箱的诚实取舍：Pi 不沙箱化靠信任，AgentKeel 学不学
   5. 事件最小集选哪些（before_llm_request 直接服务 5.2 预算管理）
   6. 图书叙事："极简内核 + 一切皆扩展"对照"大而全内置"的哲学之争
 

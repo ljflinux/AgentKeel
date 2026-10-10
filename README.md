@@ -1,4 +1,4 @@
-# AgentClaw
+# AgentKeel
 
 教学演示 Agent：用约 1000 行、可全量认知的 Python 代码，看清 Agent 的本质机制。
 既是可运行的项目，也是《Agent 设计开发》图书的配套案例。
@@ -79,11 +79,11 @@ provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫�
 tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行；
                    另含权限分级表与确认门（v0.5）、L1 结果截断收口（v0.7）
 demo.py            messages 演化逐步演示
-data/              记忆库 agentclaw.db（运行时生成，已 gitignore）
+data/              记忆库 agentkeel.db（运行时生成，已 gitignore）
 tests/             离线单测
 docs/
   agent-design-notes.md   图书素材库（机制解析 + 演进设计，8 章）
-  agentclaw-spec.md       项目 SPEC（SDD V2.0 方法论，含不变量/验收标准）
+  agentkeel-spec.md       项目 SPEC（SDD V2.0 方法论，含不变量/验收标准）
 ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号）
 ```
 
@@ -105,7 +105,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 ## 配套学习资料
 
 - **机制解析 / 演进设计**：`docs/agent-design-notes.md`（每章标注对应的代码事实）
-- **项目 SPEC**：`docs/agentclaw-spec.md`（SDD V2.0 模板：Intent → Domain →
+- **项目 SPEC**：`docs/agentkeel-spec.md`（SDD V2.0 模板：Intent → Domain →
   Architecture 六问 → Invariants → Acceptance Criteria，展示"AI 时代怎么写规格"）
 
 ## 声明

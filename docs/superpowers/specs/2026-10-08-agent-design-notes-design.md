@@ -1,12 +1,12 @@
-# AgentClaw 图书素材库（agent-design-notes.md）设计文档
+# AgentKeel 图书素材库（agent-design-notes.md）设计文档
 
 - 日期：2026-10-08
 - 状态：已与用户对齐，待实现
-- 交付物：`D:\VibeCoding\AgentClaw\docs\agent-design-notes.md`（单文件）
+- 交付物：`D:\VibeCoding\AgentKeel\docs\agent-design-notes.md`（单文件）
 
 ## 1. 背景与目的
 
-AgentClaw 是一个基于智谱 GLM（zai-sdk）的学习型 Python Agent 项目，包含两种范式：
+AgentKeel 是一个基于智谱 GLM（zai-sdk）的学习型 Python Agent 项目，包含两种范式：
 v0.1 ReAct 循环（`agent-v0.1.py`）与 v0.2 Plan-and-Execute（`agent.py`）。
 2026-10-08 的技术会话中完成了：三入口冒烟验证、v0.1/v0.2 代码逻辑解析、
 工具执行器机制解析、上下文预算缺陷分析与方案设计、记忆系统缺陷分析与

@@ -21,7 +21,7 @@ v0.6 之前 Agent 的全部状态在内存里的 messages，终端一关全部�
 因此所有函数都能离线单测，且被 tools / runtime / main / subagent
 任意方向导入都不会成环。
 
-DB 位置：默认项目根 data/agentclaw.db（记忆是 Agent 的长期资产，
+DB 位置：默认项目根 data/agentkeel.db（记忆是 Agent 的长期资产，
 跟着项目走而不是跟着任务工作区走）；AGENT_MEMORY_DB 环境变量可覆盖
 （单测靠它把 DB 指到临时目录）。
 """
@@ -35,7 +35,7 @@ from pathlib import Path
 MEMORY_INJECTION_BUDGET = 2000
 
 # 记忆库是 Agent 的私有笔记而非共享世界状态：写在项目 data/ 下
-_DEFAULT_DB = Path(__file__).parent / "data" / "agentclaw.db"
+_DEFAULT_DB = Path(__file__).parent / "data" / "agentkeel.db"
 
 
 def db_path() -> Path:
