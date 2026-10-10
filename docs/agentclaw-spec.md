@@ -232,6 +232,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F17 | 【v0.7 patch】单条消息超上下文预算（粘贴长文 / 窗口配置过小）触发 fit_context fail-fast，异常穿顶裸崩 REPL 且归档不执行 | 入口 dispatch 兜住 ContextWindowExceededError：可读提示 + 回提示符（fail-fast 保留在 provider 层，I3 不变）；【v0.8 patch】同场景前移一层——输入侧 pre-flight 在路由前拒绝（机制 15），F17 兜底保留给其余超窗路径（工具结果 / 内部消息） | 稳定（代码审查；REPL 层人工冒烟） |
 | F18 | 【v0.7 patch】路由的 M1 LLM 调用窗口按 Ctrl+C——route 站在 dispatch try 之外，KeyboardInterrupt 穿顶崩 REPL | 路由并入本轮任务的同一个 try：断连/Ctrl+C 都只取消本轮（F11 纪律全覆盖） | 稳定（代码审查） |
 | F19 | 【v0.8】压缩/恢复/归档三处的摘要 LLM 调用失败（断连/限流/超时重试耗尽）或返回空摘要 | 压缩处降级为"本轮不压缩"（滑窗兜底，压缩是优化不能升级成故障）；空摘要同待遇（拿占位符替换全部历史=销毁历史）；归档处维持 F14 纪律警告退出 | 稳定（单测覆盖断连与空摘要两路） |
+| F20 | 【v0.8 patch】退出归档重试等待期的 Ctrl+C——KeyboardInterrupt 属 BaseException，archive_session 的 except Exception 接不住，穿透后裸 traceback 崩出（数据无损：骨架已实时落库） | main 出口 exit_archive 收掉取消信号：打印提示安静退出；F14"归档失败不拦退出"纪律不变 | 稳定（单测：假客户端抛 KeyboardInterrupt，取消提示 + 骨架无损） |
 
 ## 12. Invariants
 

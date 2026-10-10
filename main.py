@@ -153,6 +153,22 @@ def archive_session(client, cfg, session_id: str) -> None:
         print(f"[Agent] 会话归档失败（不影响退出）：{e}")
 
 
+def exit_archive(client, cfg, session_id: str) -> None:
+    """进程出口的归档兜底（M4 最后一层，v0.8 patch）。
+
+    archive_session 的 except Exception 接不住 Ctrl+C——
+    KeyboardInterrupt 属于 BaseException。软断网时归档重试可挂到
+    分钟级（3 次重试 × SDK 600s 读超时），此刻 Ctrl+C 会穿透
+    archive_session 裸 traceback 崩出：数据无损（QA 骨架早已实时
+    落库），缺的只是体面。出口处收掉取消信号，安静退出——与 F11
+    /F18"Ctrl+C 只取消当前动作"同一纪律，出口动作不该例外。
+    """
+    try:
+        archive_session(client, cfg, session_id)
+    except KeyboardInterrupt:
+        print("\n[Agent] 归档已取消（Ctrl+C），退出。")
+
+
 def main():
     parser = argparse.ArgumentParser(description="AgentClaw 统一入口")
     parser.add_argument("--resume", metavar="SESSION_ID", default=None,
@@ -297,8 +313,8 @@ def main():
             {"role": "assistant", "content": answer},
         ]
 
-    # M4：退出前归档（EOF / q / Ctrl+C 三个出口汇合于此）
-    archive_session(client, cfg, session_id)
+    # M4：退出前归档（EOF / /q / Ctrl+C 三个出口汇合于此）
+    exit_archive(client, cfg, session_id)
 
 
 if __name__ == "__main__":
