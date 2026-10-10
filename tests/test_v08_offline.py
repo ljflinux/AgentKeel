@@ -537,6 +537,31 @@ def test_slash_command_registry_and_help():
     assert "[context]" in buf.getvalue(), buf.getvalue()
 
 
+# ── 输入侧 pre-flight：注定超窗的大粘贴提前拒绝 ─────────────────────────
+
+def test_input_overflow_boundary_reject_and_pass():
+    """pre-flight 的"注定失败"条件 = est(system)+est(input) > budget：
+    恰好贴线放行（None）、再多一个字即拒（文案带 est/budget 数字）。
+    测试用大窗口卡精确边界——小窗口下真实 system prompt 本身就超预算，
+    任何输入都会被拒（那是窗口配置错误，不是 pre-flight 的靶子）。"""
+    import main as entry
+    import runtime
+    from provider import context_budget, estimate_messages_tokens
+
+    est_sys = estimate_messages_tokens(
+        [{"role": "system", "content": runtime.build_system_prompt()}])
+    budget = context_budget(CFG_BIG)                     # 7500
+
+    # "巨"*n 的消息 est = n+9（n 个 CJK +1 兜底 +8 固定开销）；
+    # 恰好贴线：est(sys)+est(input) == budget → 放行
+    pad = budget - est_sys - 9
+    assert entry.input_overflow("巨" * pad, CFG_BIG) is None
+    # 再多一个字：压缩救不了本轮输入（最新一条），注定 fail-fast → 拒
+    msg = entry.input_overflow("巨" * (pad + 1), CFG_BIG)
+    assert msg is not None
+    assert str(budget) in msg and "不派发" in msg, msg
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

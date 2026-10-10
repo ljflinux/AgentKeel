@@ -127,6 +127,11 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
    阈值取 0.9 的余量数学：budget 已含输出预留，触发点 ≈
    0.88×窗口，摘要调用自身的输入输出都装得下（Claude Code auto-compact
    同量级）；失败降级不压缩（F19），滑窗永远是兜底
+15. 【v0.8 patch】输入侧 pre-flight：est(system)+est(input) > budget
+   的大粘贴在路由前拒绝（本轮不派发不落库）——四级预算动不了 system
+   （I2 保护）与本轮输入（最新一条），条件成立时 fit_context 必然
+   fail-fast；提前拒绝省掉一次 M1 判别 API 往返。拒绝线是
+   system+input 而非总量：总量超但输入小时压缩/滑窗能腾位，不拒
 
 ## 5. Architecture（SDD 六问 · 单进程版）
 
@@ -224,7 +229,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F14 | 【v0.7】退出归档失败（摘要 LLM 断连/摘要为空） | archive_session 全程 try/except：警告打印、正常退出；空会话跳过不调 LLM | 稳定（单测覆盖失败与空会话两路） |
 | F15 | 【v0.7 patch】LLM 断连/超时的报错文案被当作回答落库——失败伪装成 assistant 回答，--resume 时被重放、归档时被摘要污染 | 错误分支打印 + 回提示符，本轮不进历史不落库（与 Ctrl+C 取消同一纪律） | 稳定（代码审查确认；REPL 层人工冒烟） |
 | F16 | 【v0.7 patch】--resume 启动校验链上 DB 损坏裸抛（session_exists 无自兜，F13 的"不拦主流程"在下一个调用点失守） | session_exists 自兜异常返回 False（损坏等价"会话不存在"）；load_messages 同款降级 | 稳定（损坏库回归单测） |
-| F17 | 【v0.7 patch】单条消息超上下文预算（粘贴长文 / 窗口配置过小）触发 fit_context fail-fast，异常穿顶裸崩 REPL 且归档不执行 | 入口 dispatch 兜住 ContextWindowExceededError：可读提示 + 回提示符（fail-fast 保留在 provider 层，I3 不变） | 稳定（代码审查；REPL 层人工冒烟） |
+| F17 | 【v0.7 patch】单条消息超上下文预算（粘贴长文 / 窗口配置过小）触发 fit_context fail-fast，异常穿顶裸崩 REPL 且归档不执行 | 入口 dispatch 兜住 ContextWindowExceededError：可读提示 + 回提示符（fail-fast 保留在 provider 层，I3 不变）；【v0.8 patch】同场景前移一层——输入侧 pre-flight 在路由前拒绝（机制 15），F17 兜底保留给其余超窗路径（工具结果 / 内部消息） | 稳定（代码审查；REPL 层人工冒烟） |
 | F18 | 【v0.7 patch】路由的 M1 LLM 调用窗口按 Ctrl+C——route 站在 dispatch try 之外，KeyboardInterrupt 穿顶崩 REPL | 路由并入本轮任务的同一个 try：断连/Ctrl+C 都只取消本轮（F11 纪律全覆盖） | 稳定（代码审查） |
 | F19 | 【v0.8】压缩/恢复/归档三处的摘要 LLM 调用失败（断连/限流/超时重试耗尽）或返回空摘要 | 压缩处降级为"本轮不压缩"（滑窗兜底，压缩是优化不能升级成故障）；空摘要同待遇（拿占位符替换全部历史=销毁历史）；归档处维持 F14 纪律警告退出 | 稳定（单测覆盖断连与空摘要两路） |
 

@@ -20,6 +20,9 @@ v0.8 变化（素材库 5.2 预算 L3：运行中上下文压缩）：
 - REPL 斜杠命令注册表制：/help 列命令 / /context 上下文报表 / /q 退出
   （原 q/quit/exit 改为斜杠命令）——help 的列表即注册表，加命令 =
   COMMANDS 加一行；报表是投影，探针口径与压缩触发同一视角
+- 输入侧 pre-flight：est(system)+est(input) 超预算的大粘贴在路由前
+  拒绝（四级预算都动不了 system 与本轮输入，注定 fail-fast 的场景
+  在零成本时刻失败，省一次 M1 判别往返）
 
 可观测性（SPEC §17）：每轮打印路由决策（mode + reason）——reason 是
 未来路由准确率评测的标注素材。
@@ -39,7 +42,8 @@ import compaction                                # v0.8：预算 L3 上下文压
 import memory                                    # v0.7：记忆层
 import subagent                                  # SubAgent 派生（v0.6）
 from provider import (ContextWindowExceededError, LLMUnavailableError,
-                      context_report, create_client, load_provider_config)
+                      context_budget, context_report, create_client,
+                      estimate_messages_tokens, load_provider_config)
 from react import run_react                      # ReAct 推理-行动循环
 from router import route
 from runtime import build_system_prompt
@@ -95,6 +99,34 @@ COMMANDS = {
     "/q": ("退出（/quit、/exit 同义）",
            lambda c, g, h: "quit"),
 }
+
+
+def input_overflow(user_input: str, cfg) -> str | None:
+    """输入侧 pre-flight（v0.8 patch）：单条输入注定装不下时提前拒绝。
+
+    "注定"的条件 = est(system) + est(input) > budget——四级预算谁都
+    救不了这个场景：L3 压缩只能压历史、L2 滑窗只能裁历史，system 受
+    I2 保护、本轮输入是最新一条，两者都动不了；条件成立时 fit_context
+    的 kept 必为空，走 L4 fail-fast。与其先走过路由（大粘贴常触发
+    M1 判别，白花一次 API 往返）再收 fail-fast，不如在零成本时刻
+    拒绝并给出关键数字。
+
+    拒绝线用 system+input 而非总量：总量超但输入本身小时，压缩/滑窗
+    能为输入腾出地方，不该拒。估算宁高勿低，边缘粘贴可能被误拒——
+    与守卫口径一致（宁可有界误拒，不可放过注定失败的大粘贴）。
+    返回提示文案；None = 放行派发。
+    """
+    budget = context_budget(cfg)
+    system_est = estimate_messages_tokens(
+        [{"role": "system", "content": build_system_prompt()}])
+    input_est = estimate_messages_tokens(
+        [{"role": "user", "content": user_input}])
+    if system_est + input_est <= budget:
+        return None
+    return (f"[Agent] 本次输入约 {input_est} tok，加 system prompt"
+            f"（约 {system_est} tok）超过输入预算 {budget} tok"
+            f"（窗口 {cfg.context_window}）——本轮不派发。"
+            f"请缩短或分段粘贴，或在 .env 调大 LLM_CONTEXT_WINDOW。")
 
 
 def archive_session(client, cfg, session_id: str) -> None:
@@ -211,6 +243,13 @@ def main():
         # F18 修复：路由也在这个 try 里——M1 升级含一次真实 LLM 调用，
         # 同样属于"本轮任务"，此刻的 Ctrl+C 也要只取消本轮不崩 REPL
         try:
+            # v0.8 patch 输入侧 pre-flight：注定超窗的大粘贴在零成本
+            # 时刻拒绝（先于路由——大粘贴常触发 M1 判别，不拦就是白花
+            # 一次 API 往返再收 fail-fast）
+            overflow = input_overflow(user_input, cfg)
+            if overflow:
+                print(overflow)
+                continue
             # v0.8 L3：历史超阈值先压缩（摘要占位 + 最近几条）。放在
             # main 层而非只在内核里压，压缩结果才能跨轮复用——否则
             # 内核每轮从 history 重建 messages，同一段历史每轮重新
