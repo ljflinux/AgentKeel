@@ -164,7 +164,17 @@ def chat_completion(client, cfg, messages, tools=None, temperature=None):
             if temperature is not None:
                 kwargs["temperature"] = temperature
             response = client.chat.completions.create(**kwargs)
-            print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s")
+            # usage 是 API 事后返回的真实 token 数——本地估算的天然对账单
+            #（估算宁高勿低，偏差多少每轮可见）。部分端点/流式场景不返回
+            # usage，缺了就只报耗时
+            usage = getattr(response, "usage", None)
+            prompt_toks = getattr(usage, "prompt_tokens", None) if usage else None
+            if prompt_toks is not None:
+                print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s，"
+                      f"prompt={prompt_toks}"
+                      f" completion={getattr(usage, 'completion_tokens', '?')} tok")
+            else:
+                print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s")
             return response
         except (openai.APIConnectionError,        # 断连/SSL 被掐/DNS 失败
                 openai.APITimeoutError,            # SDK 读超时（默认 600s）
@@ -278,11 +288,18 @@ def fit_context(cfg: ProviderConfig, messages: list) -> list:
             f"window={cfg.context_window}（单条消息可能过大）"
         )
 
-    # 用一条占位消息告诉模型历史被裁过（错误即反馈的友好版）
     trimmed_n = len(messages) - len(head) - len(kept)
     if trimmed_n > 0:
+        # 占位消息告诉模型历史被裁过（错误即反馈的友好版）；随后这行
+        # 打印是屏幕侧的同一原则——此前 L2 触发完全静默，历史被扔了
+        # 用户毫无感知。L3 压缩有 [compact] 行，L2 滑窗同样不能哑
         kept.insert(0, {
             "role": "user",
             "content": f"[系统提示：因上下文预算限制，较早的 {trimmed_n} 条消息已被裁剪]",
         })
+        result = head + kept
+        print(f"  [slide] 超预算（est {total} > budget {budget}），"
+              f"滑动窗口裁掉最早 {trimmed_n} 条消息，"
+              f"est {total} → {estimate_messages_tokens(result)}。")
+        return result
     return head + kept

@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import compaction
 import memory
 import react as react_mod
-from provider import LLMUnavailableError, ProviderConfig
+from provider import (LLMUnavailableError, ProviderConfig, chat_completion,
+                      fit_context)
 
 # 小窗口配置：budget = 200 - min(4096, 200//4) = 150，
 # 阈值 0.9 → est 超过 135 就触发（用中文长文本精确卡这个界）
@@ -399,6 +400,58 @@ def test_compact_history_parity_no_resummarize():
     again = compaction.maybe_compact(client2, cfg, live)
     assert client2.calls == [], "main 压过之后 react 不得再摘要一遍"
     assert again is live
+
+
+# ── 观测性补丁：L2 滑窗不再静默 + 真实 usage 对账 ────────────────────────
+
+def test_fit_context_slide_prints_and_silent_when_not_triggered():
+    """L2 滑窗触发必须留痕（[slide] 行带裁剪条数与前后 est）——此前
+    裁剪完全静默，历史被扔用户毫无感知；未触发时保持安静（条件行为，
+    不是每轮税）。"""
+    import io
+    from contextlib import redirect_stdout
+
+    msgs = [{"role": "user", "content": f"问{i}：" + "问" * 30}
+            for i in range(5)]                       # 5×41=205 > budget 150
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        out = fit_context(CFG_SMALL, msgs)
+    printed = buf.getvalue()
+    assert "[slide]" in printed, printed
+    assert "2 条" in printed, printed                # 裁掉最早的 2 条
+    assert len(out) == 4, out                        # 裁剪占位 + 保留 3 条
+    assert out[0]["content"].startswith("[系统提示"), out[0]
+
+    small = msgs[:3]                                 # 123 ≤ 150，不触发
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert fit_context(CFG_SMALL, small) is small
+    assert buf.getvalue() == "", "未触发不得打印"
+
+
+def test_chat_completion_prints_real_usage_and_tolerates_absence():
+    """usage 是 API 事后返回的真实 token 数——打印出来与本地估算对账；
+    端点不返回 usage 字段时不得崩，只报耗时（部分流式/本地部署没有）。"""
+    import io
+    from contextlib import redirect_stdout
+
+    rich = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(
+            tool_calls=None, content="好"))],
+        usage=SimpleNamespace(prompt_tokens=1234, completion_tokens=56))
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        chat_completion(_RecordingClient([rich]), CFG_BIG,
+                        [{"role": "user", "content": "hi"}])
+    assert "prompt=1234" in buf.getvalue(), buf.getvalue()
+    assert "completion=56" in buf.getvalue(), buf.getvalue()
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        chat_completion(_RecordingClient([_final("好")]), CFG_BIG,
+                        [{"role": "user", "content": "hi"}])
+    assert "prompt=" not in buf.getvalue(), buf.getvalue()
+    assert "完成" in buf.getvalue(), buf.getvalue()
 
 
 if __name__ == "__main__":
