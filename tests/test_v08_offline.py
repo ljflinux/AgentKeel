@@ -454,6 +454,62 @@ def test_chat_completion_prints_real_usage_and_tolerates_absence():
     assert "完成" in buf.getvalue(), buf.getvalue()
 
 
+# ── /context 报表：纯投影的分类归并 ──────────────────────────────────────
+
+def test_context_report_categorization():
+    """六类目按 role+内容前缀推导、各就各位；空类目隐藏；报表头部的
+    est 必须等于逐条估算之和（报表是投影，不是第二套口径）。"""
+    from provider import context_report, estimate_messages_tokens
+
+    msgs = [
+        {"role": "system", "content": "系统提示词"},
+        {"role": "user",
+         "content": "[历史摘要] 更早的对话已被压缩成以下摘要：\n旧摘要内容"},
+        {"role": "user", "content": "早前的问题"},
+        {"role": "assistant", "content": "早前的回答"},
+        _assistant_with_tools("c1", "bash"),
+        {"role": "tool", "tool_call_id": "c1", "content": "工具输出内容"},
+        {"role": "user", "content": "本轮的新问题"},
+    ]
+    report = context_report(msgs, CFG_BIG)
+    for expected in ("system prompt", "压缩占位", "历史问答",
+                     "工具往返", "本轮输入"):
+        assert expected in report, (expected, report)
+    assert "滑窗占位" not in report, "没出现的类目不占行"
+    assert f"est {estimate_messages_tokens(msgs)} tok" in report, report
+    assert "窗口 10000" in report, report
+
+
+def test_context_report_budget_is_the_denominator():
+    """百分比与进度条以 budget 为分母——与压缩/滑窗的触发判断同一把
+    尺子，报表里的 100% 就是触发线；滑窗占位同样被识别归类。"""
+    from provider import context_budget, context_report
+
+    msgs = [
+        {"role": "system", "content": "系统"},
+        {"role": "user",
+         "content": "[系统提示：因上下文预算限制，较早的 5 条消息已被裁剪]"},
+        {"role": "user", "content": "hi"},
+    ]
+    report = context_report(msgs, CFG_SMALL)
+    assert "滑窗占位" in report, report
+    assert f"budget {context_budget(CFG_SMALL)} tok" in report, report
+
+
+def test_context_probe_matches_trigger_view():
+    """/context 的探针必须带 system——与 compact_history 触发口径同
+    视角。不带 system 的报表数字会比触发线低一个 system 宽度（千级
+    token），报表看着宽裕、下一轮却触发压缩（Important-1 口径差的
+    报表版）。"""
+    import main as entry
+
+    probe = entry.context_probe([{"role": "user", "content": "hi"}])
+    assert probe[0]["role"] == "system", probe[0]
+    assert len(probe) == 2, probe
+    # 空历史时探针也不是空的：system prompt 本身就是用量的大头
+    assert len(entry.context_probe([])) == 1
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

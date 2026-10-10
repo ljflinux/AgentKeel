@@ -57,7 +57,7 @@ python main.py --resume <session_id>
 
 ```
 main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会话延续 + 退出归档（v0.7）；
-                   每轮派发前过 L3 历史压缩（v0.8）
+                   每轮派发前过 L3 历史压缩（v0.8）；REPL 命令 /context 查看上下文分类报表
 react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化；
                    v0.8 起循环内先压缩后滑窗）
 router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react
@@ -73,7 +73,8 @@ planner.py         规划器：目标 → 子任务 JSON 清单（三级降级�
 executor.py        执行器/综合器：逐个子任务执行 + 汇总
 agent-v0.1.py      ReAct 历史入口（薄壳，内核在 react.py）
 agent-v0.2.py      v0.2 历史标本（绑定旧 zai-sdk，保留作教学对照）
-provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫（唯一 SDK 触点）
+provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫（唯一 SDK 触点）；
+                   预算公共口径（v0.8）+ /context 分类报表 context_report
 tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行；
                    另含权限分级表与确认门（v0.5）、L1 结果截断收口（v0.7）
 demo.py            messages 演化逐步演示

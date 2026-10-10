@@ -305,7 +305,12 @@ N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。唯�
 ## 17. Observability
 
 现有全部可观测性：启动横幅（provider/model/context_window）、循环内 print、
-冒烟输出。无 metrics/trace（诚实 N/A）。演进位：【v0.4】Router 的 reason
+冒烟输出。【v0.8】三层上下文观测——常显：chat_completion 收口打印 API 返回
+的真实 prompt/completion token（事后真实值，与本地估算对账）；事件：L3 压缩
+`[compact]` 行 / L2 滑窗 `[slide]` 行（触发原因 + 条数 + 前后 est，滑窗不再
+静默）；按需：REPL `/context` 分门别类报表（provider.context_report 纯投影，
+分类判据 role+内容前缀，零额外状态；探针口径 system+history 与压缩触发同
+视角）。无 metrics/trace（诚实 N/A）。演进位：【v0.4】Router 的 reason
 字段持久化 = 第一个评估数据源（→7.7 评测）。
 
 ## 18. Evolution

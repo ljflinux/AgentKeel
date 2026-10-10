@@ -246,6 +246,64 @@ def estimate_messages_tokens(messages: list) -> int:
     return sum(_message_tokens(m) for m in messages)
 
 
+def context_report(messages: list, cfg: ProviderConfig) -> str:
+    """分门别类的上下文用量报表（v0.8 观测性——main 的 /context 命令）。
+
+    纯投影函数：不维护任何额外状态，分类依据全部可从消息自身推导
+    （role + 内容前缀）——"压缩是投影不是状态"（I14）的观测版，报表
+    随时可从事实源重算，永不失真。类目百分比与进度条以 budget（输入
+    侧口径）为分母——与压缩/滑窗的触发判断同一把尺子，报表里的 100%
+    就是触发线。
+
+    类目判据（顺序即优先级：占位消息也是 user 角色，必须先于
+    "本轮输入"判定）：
+      system prompt   role == system
+      压缩占位        [历史摘要] 前缀（v0.8 L3 的替换物）
+      滑窗占位        [系统提示 前缀（fit_context 的裁剪告知）
+      工具往返        role == tool，或 assistant 携带 tool_calls
+      本轮输入        列表最后一条 user
+      历史问答        其余 user / assistant
+    """
+    # 最后一条 user 的下标——它是"本轮输入"，与其余问答分开看
+    last_user = max((i for i, m in enumerate(messages)
+                     if message_field(m, "role") == "user"), default=-1)
+
+    names = ["system prompt", "压缩占位", "滑窗占位",
+             "工具往返", "本轮输入", "历史问答"]
+    toks = [0] * len(names)
+    for i, m in enumerate(messages):
+        role = message_field(m, "role")
+        text = message_field(m, "content") or ""
+        if role == "system":
+            k = 0
+        elif isinstance(text, str) and text.startswith("[历史摘要]"):
+            k = 1
+        elif isinstance(text, str) and text.startswith("[系统提示"):
+            k = 2
+        elif role == "tool" or (role == "assistant"
+                                and message_field(m, "tool_calls")):
+            k = 3
+        elif i == last_user:
+            k = 4
+        else:
+            k = 5
+        toks[k] += _message_tokens(m)
+
+    total = estimate_messages_tokens(messages)
+    budget = context_budget(cfg)
+    bar_w = 24
+    lines = [f"[context] est {total} tok / budget {budget} tok"
+             f"（窗口 {cfg.context_window}）—— {total / budget:.0%}"]
+    for name, tok in zip(names, toks):
+        if not tok:
+            continue   # 没出现的类目不占行（Claude Code /context 同款）
+        pct = tok / budget
+        filled = min(bar_w, round(pct * bar_w))
+        bar = "█" * filled + "·" * (bar_w - filled)
+        lines.append(f"  {name:<14}{tok:>7} tok {pct:6.1%}  {bar}")
+    return "\n".join(lines)
+
+
 def fit_context(cfg: ProviderConfig, messages: list) -> list:
     """超窗守卫（设计笔记 5.2 的 L2 滑动窗口 + L4 显式失败）。
 

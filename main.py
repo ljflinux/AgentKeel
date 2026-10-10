@@ -17,6 +17,8 @@ v0.8 变化（素材库 5.2 预算 L3：运行中上下文压缩）：
   压缩结果跨轮复用，--resume 的超长历史回放被同一检查点天然覆盖
 - 退出归档改调 compaction.summarize_messages——与运行中压缩共享
   同一个摘要器（v0.7 归档注释里埋的"与 L3 共享技术"在此兑现）
+- REPL 斜杠命令 /context：分门别类查看当前上下文用量（报表是投影，
+  按需从 messages 现算，探针口径与压缩触发同一视角）
 
 可观测性（SPEC §17）：每轮打印路由决策（mode + reason）——reason 是
 未来路由准确率评测的标注素材。
@@ -36,7 +38,7 @@ import compaction                                # v0.8：预算 L3 上下文压
 import memory                                    # v0.7：记忆层
 import subagent                                  # SubAgent 派生（v0.6）
 from provider import (ContextWindowExceededError, LLMUnavailableError,
-                      create_client, load_provider_config)
+                      context_report, create_client, load_provider_config)
 from react import run_react                      # ReAct 推理-行动循环
 from router import route
 from runtime import build_system_prompt
@@ -59,6 +61,17 @@ def compact_history(client, cfg, history: list) -> list:
     probe = [{"role": "system", "content": build_system_prompt()}] + history
     compacted = compaction.maybe_compact(client, cfg, probe)
     return history if compacted is probe else compacted[1:]
+
+
+def context_probe(history: list) -> list:
+    """/context 报表的探针（v0.8 观测性）：system + history。
+
+    与 compact_history 的触发口径同一视角——不带 system 的报表数字
+    会比触发线"凭空"低一个 system prompt 的宽度（环境块+花名册+热
+    记忆，千级 token），报表看着很宽裕、下一轮却触发压缩。Important-1
+    口径差教训在报表上的翻版：投影也要和触发点看同一个世界。
+    """
+    return [{"role": "system", "content": build_system_prompt()}] + history
 
 
 def archive_session(client, cfg, session_id: str) -> None:
@@ -155,6 +168,15 @@ def main():
         if user_input.lower() in {"q", "quit", "exit"}:
             break
         if not user_input:
+            continue
+
+        # ── REPL 斜杠命令：元操作，不进历史、不派发内核 ──
+        # 报表是投影（I14 观测版）：按需从 messages 现算，零额外状态
+        if user_input.lower() == "/context":
+            print(context_report(context_probe(history), cfg))
+            continue
+        if user_input.startswith("/"):
+            print(f"[Agent] 未知命令 {user_input}（可用：/context）")
             continue
 
         # ── 路由 + 派发：整个"本轮任务"在一个 try 里 ──
