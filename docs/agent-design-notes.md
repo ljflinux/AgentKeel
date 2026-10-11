@@ -1239,6 +1239,54 @@ token 估算校准、裁剪前落 Memory、stream/多模态——见 5.6 待解�
   4. Python 侧沙箱的诚实取舍：Pi 不沙箱化靠信任，AgentKeel 学不学
   5. 事件最小集选哪些（before_llm_request 直接服务 5.2 预算管理）
   6. 图书叙事："极简内核 + 一切皆扩展"对照"大而全内置"的哲学之争
+  7. 扩展运行位置：进程内（Pi 式，全信任高表达力）还是进程外 shell 钩子
+     （Claude Code 式，最小接口强隔离）——初步倾向进程内，理由见下
+
+#### 对照研究：Claude Code Hooks vs Pi Extension（2026-10-10 会话）
+
+同源思想：**生命周期拦截**——内核在固定钩子点让出控制权，"策略"不属于
+内核。两套生态的事件与语义几乎一一对应，实现哲学恰好相反。
+
+**事件映射**（Claude Code hook 事件 ↔ AgentKeel 钩子位）：
+
+| Claude Code | AgentKeel |
+|-------------|-----------|
+| UserPromptSubmit | 输入入口（v0.8 输入侧 pre-flight 所在） |
+| PreToolUse | tool_call（execute_tool 收口，确认门所在） |
+| PostToolUse | after_tool_result（L1 截断 clamp_result 所在） |
+| PreCompact | L3 压缩前（before_llm_request） |
+| SessionStart / SessionEnd | 环境注入（runtime）/ 退出归档（M4） |
+
+**语义三级映射**：notify（退出码 0，仅通知）↔ notify；transform（JSON
+改写工具入参）↔ transform；block（退出码 2 + stderr 喂回模型）↔ block。
+其中 **exit 2 的 stderr 回喂 ≈ 本项目 F8"拒绝文案返回模型、不抛异常"**
+——两套生态独立收敛到同一条原则：**拦截必须给模型可消化的反馈，而不是
+让调用方崩掉**。图书可作"殊途同归"的普适设计原则例证。
+
+**根本差异——进程内 vs 进程外**：
+
+| 维度 | Pi 式 Extension | Claude Code Hooks |
+|------|-----------------|-------------------|
+| 运行位置 | 宿主进程**内**（importlib 加载，直接函数调用） | 宿主进程**外**（事件触发时 spawn shell 命令） |
+| 注册方式 | 代码：`ext.on("tool_call", cb)` | 声明式：settings.json 配 matcher + command |
+| 通信协议 | 无——拿到的是活对象 | stdin 喂 JSON 事件快照进，exit code + stdout JSON 回传出 |
+| 能力边界 | 与宿主同权限、全信任——故也**能注册新能力**（形态 A） | 天然最小接口——只影响 exit code 约定内的行为 |
+| 能否加新工具 | 能（register_tool） | **不能**——加工具走 MCP，教知识走 Skills |
+
+**两种哲学的取舍**：Pi = 统一 API（钩子 + 注册一个 ExtensionAPI 全包，
+表达力拉满；代价：装扩展 = 完全信任，没有隔离边界可讲）；Claude Code =
+专职分工（hooks 只管拦截/审计、MCP 加工具、Skills 注入知识、settings 配
+行为；代价：机制林立、用户要分清"这事儿该用哪个"，且 hook 拿到的只是
+JSON 快照，表达力受限——改写工具入参可以，参与内核逻辑不行）。
+
+**实用差异**：声明式配置让非程序员也能配 hooks（改 JSON 即加一条
+"Bash 前过我的审计脚本"），`ext.on()` 必须程序员写 Python——安全机制
+下沉到配置层，是它作为企业级权限钩子的前提；Claude Code 的 permission
+/审计生态长在 hooks 上而非插件上，根源在此。
+
+**v0.9 设计启示**：AgentKeel 走 Pi 的进程内路线（代码量小、一条主线好
+讲）；"Pi 统一 vs Claude Code 分工"整段对照进图书 7.6 章；exit2→stderr
+与 F8 的同构作为"拦截必须反馈"原则的例证。
 
 ### 7.7 其他预留
 评测（eval）、多 Agent 协作、RAG、流式输出——各一行占位，有素材再立项。
