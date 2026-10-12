@@ -24,9 +24,10 @@
    溯源到完整派生路径。
 """
 from soul import list_souls, load_soul
-from react import run_react
+from react import fmt_elapsed, run_react
 import extensions
 import memory
+import time
 import tools
 
 
@@ -81,7 +82,10 @@ def delegate(soul: str, task: str) -> str:
     _current_depth, _current_chain = child_depth, chain
     try:
         # 上下文隔离：全新 messages（react.py 内部构建），不用 Lead 的历史；
-        # depth 传给 react——它决定工具表里有没有 delegate（I12 深度公式）
+        # depth 传给 react——它决定工具表里有没有 delegate（I12 深度公式）。
+        # sub_started（v0.10）：本子任务的耗时——与内层 react 的循环耗时
+        # 独立成行，嵌套时每层报各层的账
+        sub_started = time.monotonic()
         answer = run_react(task, _client, _cfg, _max_iterations,
                            soul=s, depth=child_depth)
     finally:
@@ -99,8 +103,9 @@ def delegate(soul: str, task: str) -> str:
         except Exception as e:
             print(f"  [delegate] 警告：SubAgent 过程落库失败（{e}），结论照常回传")
 
-    print(f"  [delegate] SubAgent<{s.name}> 完成，结论已回传上层的"
-          f"{'>'.join(_current_chain) or 'Lead'}")
+    print(f"  [delegate] SubAgent<{s.name}> 完成"
+          f"（子任务耗时 {fmt_elapsed(time.monotonic() - sub_started)}），"
+          f"结论已回传上层的{'>'.join(_current_chain) or 'Lead'}")
     return answer
 
 

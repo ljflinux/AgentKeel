@@ -19,11 +19,13 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import extensions
 import memory
 import runtime
 import subagent
 import tools
 from provider import ProviderConfig, chat_completion
+from react import fmt_elapsed, run_react
 
 CFG = ProviderConfig(provider="test", api_key="x", base_url="y",
                      model="fake", context_window=10000)
@@ -42,6 +44,13 @@ def _response_of(message):
 
 def _final(content: str):
     return _response_of(SimpleNamespace(tool_calls=None, content=content))
+
+
+def _tool_call_msg(name: str, arguments: str):
+    call = SimpleNamespace(id="call_1",
+                           function=SimpleNamespace(name=name,
+                                                    arguments=arguments))
+    return _response_of(SimpleNamespace(tool_calls=[call], content=None))
 
 
 class _RecordingClient:
@@ -151,6 +160,106 @@ def test_delegate_schema_requires_environment_context():
                   if t["function"]["name"] == "delegate")
     desc = schema["function"]["parameters"]["properties"]["task"]["description"]
     assert "环境" in desc, desc
+
+
+# ══ ② /status 投影与来源登记 ═════════════════════════════════════════════
+
+def test_tool_origin_registered():
+    """_TOOL_ORIGIN 来源登记：内置=core，delegate=builtin，扩展工具=
+    扩展名；幂等重注册不覆盖已有来源（/status 不说谎的前提）。"""
+    saved = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
+             dict(tools.TOOL_PERMISSION), dict(tools._TOOL_ORIGIN))
+    try:
+        subagent.register()
+        assert tools._TOOL_ORIGIN["delegate"] == "builtin"
+        assert tools._TOOL_ORIGIN["bash"] == "core"
+        extensions.ExtensionAPI("myext").register_tool(
+            {"type": "function",
+             "function": {"name": "my_tool", "description": "x",
+                          "parameters": {"type": "object", "properties": {}}}},
+            lambda: "ok")
+        assert tools._TOOL_ORIGIN["my_tool"] == "myext"
+        subagent.register()   # 幂等：重注册不得把来源改写
+        assert tools._TOOL_ORIGIN["delegate"] == "builtin"
+    finally:
+        tools.TOOL_SCHEMA[:] = saved[0]
+        tools.TOOL_FUNCTIONS.clear()
+        tools.TOOL_FUNCTIONS.update(saved[1])
+        tools.TOOL_PERMISSION.clear()
+        tools.TOOL_PERMISSION.update(saved[2])
+        tools._TOOL_ORIGIN.clear()
+        tools._TOOL_ORIGIN.update(saved[3])
+
+
+def test_status_projection():
+    """/status 是投影：已加载扩展、钩子归属、工具来源、角色与派生深度
+    全部从事实源现算——经注册表调用（与 REPL 同一路径）。"""
+    import main as entry
+
+    extensions._reset()
+    subagent.register()
+    try:
+        extensions.load_all({})   # 真实 guard → 扩展与钩子视图有内容
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            entry.COMMANDS["/status"][1](None, CFG, [], "")
+        out = buf.getvalue()
+        assert "guard" in out, out                    # 已加载扩展
+        assert "tool_call" in out, out                # 钩子归属分组
+        assert "builtin" in out and "core" in out     # 工具来源两类都在
+        assert "delegate" in out and "bash" in out
+        assert "analyst" in out                       # souls 花名册
+        assert "MAX_SUBAGENT_DEPTH" in out
+    finally:
+        extensions._reset()
+
+
+def test_parse_slash_with_args():
+    """带参命令解析（v0.10）：首词小写化为键、剩余为参数、别名归一。"""
+    import main as entry
+
+    assert entry.parse_slash("/approve all") == ("/approve", "all")
+    assert entry.parse_slash("/approve") == ("/approve", "")
+    assert entry.parse_slash("/QUIT") == ("/q", "")
+    assert entry.parse_slash("/context  ") == ("/context", "")
+
+
+# ══ ③ 耗时与进度显示 ═════════════════════════════════════════════════════
+
+def test_fmt_elapsed_boundaries():
+    """耗时格式化的三个刻度：秒 / 分 / 时（人眼友好，毫秒无信息量）。"""
+    assert fmt_elapsed(0) == "0s"
+    assert fmt_elapsed(45.9) == "45s"
+    assert fmt_elapsed(192.4) == "3m12s"
+    assert fmt_elapsed(3725) == "1h02m"
+
+
+def test_react_prints_progress_and_elapsed():
+    """③ 观测行：单轮即答出 [done]（轮数 · 耗时）且无 iter 行；带工具
+    轮时 iter 行带 n/max 进度分母、进度条与 ⏱ 前缀。工具选 read 级的
+    list_dir——确认门不掺和（档位无关，测试不碰 stdin）。"""
+    # 单轮：直接给最终回答
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        answer = run_react("hi", _RecordingClient([_final("最终回答")]),
+                           CFG, max_iterations=3)
+    out = buf.getvalue()
+    assert answer == "最终回答"
+    assert "[done]" in out and "耗时" in out, out
+    assert "[iter" not in out, "没有工具轮就不该有进度行"
+
+    # 工具轮：list_dir（read 级，免确认）→ 最终回答
+    script = [_tool_call_msg("list_dir", '{"path": "."}'), _final("看完了")]
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        answer = run_react("列目录", _RecordingClient(script), CFG,
+                           max_iterations=3)
+    out = buf.getvalue()
+    assert answer == "看完了"
+    assert "[iter 1/3" in out, out                  # n/max 进度分母
+    assert "█" in out and "·" in out, out           # 进度条
+    assert "⏱" in out, out                          # 工具行耗时前缀
+    assert "[done]" in out, out
 
 
 if __name__ == "__main__":

@@ -513,13 +513,14 @@ def test_context_probe_matches_trigger_view():
 def test_slash_command_registry_and_help():
     """命令注册表制：/help 的列表就是注册表（加命令自动进列表，不需
     要记得改第二处）；/q 处理器返回 quit 信号（/quit /exit 别名的
-    归一化在 REPL 分支，不属注册表）；/context 经注册表调用同样出
-    报表——处理器签名统一 (client, cfg, history)。"""
+    归一化在 parse_slash，不属注册表）；/context 经注册表调用同样出
+    报表——处理器签名统一 (client, cfg, history, arg="")。"""
     import io
     from contextlib import redirect_stdout
     import main as entry
 
-    assert set(entry.COMMANDS) == {"/help", "/context", "/q"}, entry.COMMANDS
+    assert set(entry.COMMANDS) == {"/help", "/context", "/status", "/q"}, \
+        entry.COMMANDS
     assert entry.COMMANDS["/q"][1](None, CFG_BIG, []) == "quit"
 
     buf = io.StringIO()

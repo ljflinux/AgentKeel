@@ -564,6 +564,12 @@ TOOL_PERMISSION = {
 # 免确认白名单：AGENT_AUTO_APPROVE=write（逗号分隔多个级别）
 AUTO_APPROVE = {s.strip() for s in os.getenv("AGENT_AUTO_APPROVE", "").split(",") if s.strip()}
 
+# 工具来源表（v0.10 /status 的投影源）：工具名 → 注册者。
+# 内置八件套标 "core"；subagent.register() 经 extensions.builtin 注册标
+# "builtin"；扩展注册的标扩展名（extensions.register_tool 落笔）。
+# 只在注册时写入、幂等重注册不覆盖——/status 是投影，这里不重复记账。
+_TOOL_ORIGIN: dict[str, str] = {name: "core" for name in TOOL_FUNCTIONS}
+
 
 def _default_confirm(description: str) -> bool:
     """REPL 交互确认门：打印待执行操作，等用户 y/N（默认 N——安全侧失配）。"""

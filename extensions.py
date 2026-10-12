@@ -99,6 +99,7 @@ class ExtensionAPI:
         tools.TOOL_SCHEMA.append(schema)
         tools.TOOL_FUNCTIONS[name] = func
         tools.TOOL_PERMISSION[name] = permission
+        tools._TOOL_ORIGIN[name] = self.name   # v0.10：来源登记（/status 投影）
 
     def register_command(self, name: str, description: str, handler) -> None:
         """注册 REPL 斜杠命令（handler 签名 (client, cfg, history)，
@@ -126,6 +127,22 @@ _hooks: dict[str, list] = {}
 # 内置功能的注册通道：subagent.register() 经它注册 delegate——
 # "内置降格为第一个扩展"，走与第三方扩展完全相同的路径
 builtin = ExtensionAPI("builtin")
+
+# 本次进程成功加载的扩展名（v0.10 /status 的投影源——load_all 的留痕）。
+# 是"加载成功的记录"不是"目录内容的快照"：加载失败的扩展不在此列
+_loaded: list[str] = []
+
+
+def loaded_names() -> list[str]:
+    """本次进程成功加载的扩展名（/status 投影源）。"""
+    return list(_loaded)
+
+
+def hook_owners() -> dict[str, list[str]]:
+    """事件 → 订阅扩展名列表（按注册顺序）——/status 的钩子投影源。
+    只报"谁订了什么"，回调本体不外泄：内核之外的代码没有调用回调的
+    合法场景（分发语义归 emit/transform）。"""
+    return {ev: [name for name, _ in cbs] for ev, cbs in _hooks.items()}
 
 
 def emit(event: str, *args) -> None:
@@ -191,6 +208,7 @@ def load_all(commands: dict, directory: Path = EXTENSIONS_DIR) -> list[str]:
             if callable(setup):
                 setup(ExtensionAPI(name, commands))
             loaded.append(name)
+            _loaded.append(name)
             print(f"[extensions] 已加载扩展：{name}")
         except Exception as e:
             print(f"[extensions] 警告：扩展 {name} 加载失败"
@@ -199,5 +217,6 @@ def load_all(commands: dict, directory: Path = EXTENSIONS_DIR) -> list[str]:
 
 
 def _reset() -> None:
-    """清空钩子注册表（单测隔离用，生产代码不调用）。"""
+    """清空钩子注册表与加载留痕（单测隔离用，生产代码不调用）。"""
     _hooks.clear()
+    _loaded.clear()

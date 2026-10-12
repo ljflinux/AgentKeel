@@ -16,12 +16,35 @@ ReAct = Reason + Act：每次调用 LLM 都是它"重新想一遍"的时刻—�
 纸面上（对照 plan 内核），而在一次次临时决策中隐式展开。
 """
 
+import time
+
 from compaction import maybe_compact
 from provider import chat_completion, fit_context
 from runtime import build_system_prompt
 from soul import Soul, max_subagent_depth, tools_for_soul
 from tools import TOOL_FUNCTIONS, TOOL_SCHEMA, execute_tool, parse_tool_arguments
 import extensions
+
+
+def fmt_elapsed(seconds: float) -> str:
+    """耗时格式化（v0.10）：45s / 3m12s / 1h02m——人眼友好，任务尺度下
+    毫秒没有信息量。react 与 subagent 的耗时显示共用（同一件事只写一份）。"""
+    s = int(seconds)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m{s % 60:02d}s"
+    return f"{s // 3600}h{(s % 3600) // 60:02d}m"
+
+
+def _progress_bar(done: int, total: int, width: int = 10) -> str:
+    """迭代进度条（v0.10）：分母是 max_iterations——循环次数是唯一
+    可预测的维度，LLM 每轮耗时方差太大，不做 ETA（诚实的进度条优于
+    编造的预计时间）。"""
+    if total <= 0:
+        return "█" * width
+    filled = min(width, round(width * done / total))
+    return "█" * filled + "·" * (width - filled)
 
 
 def run_react(user_input: str, client, cfg, max_iterations: int,
@@ -73,6 +96,10 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
         {"role": "user", "content": user_input},
     ]
 
+    # v0.10 任务计时：本轮循环的起点。每层（Lead / 每个嵌套 SubAgent）
+    # 独立计时——嵌套派生时子层有自己的 started，不与父层混算
+    started = time.monotonic()
+
     for iteration in range(1, max_iterations + 1):
         # L3 压缩先行（v0.8）：估算用量超阈值时把中段历史摘要化——
         # 这是"单轮工具往返撑爆上下文"的经典场景（几十次工具调用的
@@ -106,9 +133,16 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
         # content 兜底：部分模型会返回 content=None（违反 I7 非空回答），
         # 给占位文案而不是把 None 一路传到打印层
         if not message.tool_calls:
+            # v0.10 完成总结：几轮迭代、烧了多久——观测性的出口侧对账
+            print(f"  [done] {iteration} 轮迭代 · "
+                  f"耗时 {fmt_elapsed(time.monotonic() - started)}")
             return message.content or "（模型本次返回了空回答，请重试或换个问法。）"
 
-        print(f"  [iter {iteration}] tool_calls: "
+        # v0.10 进度显示：n/max + 已耗时 + 进度条（分母 max_iterations，
+        # 见 _progress_bar 的说明）
+        print(f"  [iter {iteration}/{max_iterations} · "
+              f"{fmt_elapsed(time.monotonic() - started)} "
+              f"{_progress_bar(iteration, max_iterations)}] tool_calls: "
               f"{[tc.function.name for tc in message.tool_calls]}")
 
         # 逐个执行工具并以 tool 角色回填。
@@ -133,7 +167,8 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
                                                   result, name)
                 except extensions.ExtensionBlock as e:
                     result = f"[扩展拦截] {e.reason}"
-            print(f"    -> {tool_call.function.name}{args} = {result}")
+            print(f"    -> {tool_call.function.name}{args} = {result}"
+                  f"  ⏱ {fmt_elapsed(time.monotonic() - started)}")
             messages.append({
                 "role": "tool",
                 "tool_call_id": tool_call.id,
@@ -141,4 +176,6 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
             })
 
     # 兜底出口：给显式失败文案而不是静默返回 None（不变量 I4）
+    print(f"  [done] 达到 {max_iterations} 轮上限 · "
+          f"耗时 {fmt_elapsed(time.monotonic() - started)}")
     return "已达最大迭代次数，Agent 未给出最终回答。"

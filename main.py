@@ -31,6 +31,7 @@ v0.8 变化（素材库 5.2 预算 L3：运行中上下文压缩）：
 """
 import argparse
 import os
+import time
 import uuid
 
 # 必须在所有 print 之前调用
@@ -42,12 +43,14 @@ import compaction                                # v0.8：预算 L3 上下文压
 import extensions                                # v0.9：扩展机制
 import memory                                    # v0.7：记忆层
 import subagent                                  # SubAgent 派生（v0.6/v0.9 多层）
+import tools                                     # v0.10：/status 的工具视图
 from provider import (ContextWindowExceededError, LLMUnavailableError,
                       context_budget, context_report, create_client,
                       estimate_messages_tokens, load_provider_config)
-from react import run_react                      # ReAct 推理-行动循环
+from react import fmt_elapsed, run_react         # ReAct 推理-行动循环
 from router import route
 from runtime import build_system_prompt
+from soul import list_souls, load_soul, max_subagent_depth   # v0.10：角色视图
 
 # 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
 # 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
@@ -93,16 +96,49 @@ def _print_help(commands) -> None:
         print(f"  {name:<12}{desc}")
 
 
+def _print_status() -> None:
+    """/status 处理器（v0.10）：内核装载状态的纯投影——扩展、工具、角色
+    三个视图全部从事实源现算（_hooks / 三张表 / souls 目录），不维护
+    第二份状态（与 /context 报表同一哲学：报表是投影，不是缓存）。"""
+    loaded = extensions.loaded_names()
+    print(f"[status] extensions（{len(loaded)}）：{', '.join(loaded) or '（无）'}")
+    hooks = extensions.hook_owners()
+    for ev in sorted(hooks):
+        print(f"  hooks.{ev}: {', '.join(hooks[ev])}")
+    print(f"[status] tools（{len(tools.TOOL_FUNCTIONS)} 个）—— 名字 ← 来源 · 权限：")
+    for name in tools.TOOL_FUNCTIONS:
+        print(f"  {name:<14}← {tools._TOOL_ORIGIN.get(name, '?'):<8}"
+              f"{tools.TOOL_PERMISSION.get(name, 'execute')}")
+    depth = max_subagent_depth()
+    print(f"[status] souls（MAX_SUBAGENT_DEPTH={depth}，深度 <{depth} 可再派生）：")
+    for n in list_souls():
+        print(f"  {n:<10}{load_soul(n).description}")
+
+
+def parse_slash(user_input: str) -> tuple[str, str]:
+    """/命令行解析（v0.10）：首词（小写化）为命令名，剩余为参数——
+    /approve all 这类带参元命令的入口。别名归一（/quit、/exit → /q）
+    也在这里，派发循环只认归一后的键。"""
+    parts = user_input.split(None, 1)
+    key = parts[0].lower() if parts else ""
+    if key in {"/quit", "/exit"}:
+        key = "/q"                       # 退出命令的别名
+    return key, (parts[1].strip() if len(parts) > 1 else "")
+
+
 # REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
-# 处理器签名统一 (client, cfg, history)；返回 "quit" 表示退出 REPL。
+# 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
+# 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
 # /help 遍历本表生成帮助文本——加命令只需在这里加一行。
 COMMANDS = {
     "/help": ("显示所有可用命令",
-              lambda c, g, h: _print_help(COMMANDS)),
+              lambda c, g, h, a="": _print_help(COMMANDS)),
     "/context": ("查看当前上下文分类用量报表",
-                 lambda c, g, h: print(context_report(context_probe(h), g))),
+                 lambda c, g, h, a="": print(context_report(context_probe(h), g))),
+    "/status": ("查看扩展/工具/角色的装载状态",
+                lambda c, g, h, a="": _print_status()),
     "/q": ("退出（/quit、/exit 同义）",
-           lambda c, g, h: "quit"),
+           lambda c, g, h, a="": "quit"),
 }
 
 
@@ -254,12 +290,11 @@ def main():
             continue
 
         # ── REPL 斜杠命令：查注册表派发——元操作，不进历史、不派发
-        # 内核（报表是投影：按需从 messages 现算，零额外状态）──
-        key = user_input.lower()
-        if key in {"/quit", "/exit"}:
-            key = "/q"                       # 退出命令的别名
+        # 内核（报表是投影：按需从 messages 现算，零额外状态）；
+        # v0.10 起支持带参命令，解析收口在 parse_slash ──
+        key, arg = parse_slash(user_input)
         if key in COMMANDS:
-            if COMMANDS[key][1](client, cfg, history) == "quit":
+            if COMMANDS[key][1](client, cfg, history, arg) == "quit":
                 break                        # EOF / Ctrl+C 外的显式出口
             continue
         if key.startswith("/"):
@@ -272,6 +307,9 @@ def main():
         # REPL 继续活着（此前异常会直接崩穿整个程序）
         # F18 修复：路由也在这个 try 里——M1 升级含一次真实 LLM 调用，
         # 同样属于"本轮任务"，此刻的 Ctrl+C 也要只取消本轮不崩 REPL
+        # round_started（v0.10）：本轮总计时起点——与 react 内层的分轮
+        # 耗时互补：内层答"循环烧了多久"，这里答"这轮从回车到回答等了多久"
+        round_started = time.monotonic()
         try:
             # v0.8 patch 输入侧 pre-flight：注定超窗的大粘贴在零成本
             # 时刻拒绝（先于路由——大粘贴常触发 M1 判别，不拦就是白花
@@ -312,6 +350,8 @@ def main():
             continue
 
         print(f"\nAgent: {answer}\n")
+        # v0.10：本轮总耗时（含路由判别、历史压缩与全部工具往返）
+        print(f"[done] 本轮总耗时 {fmt_elapsed(time.monotonic() - round_started)}")
 
         # M1 落库：问答骨架逐条进 messages 表（agent='lead'）。
         # Ctrl+C 取消的轮次走不到这里——存档里只有完整问答
