@@ -16,8 +16,17 @@ v0.7 已落地：热记忆注入（M3）——偏好类长期记忆随启动渲�
 system prompt（include_memory 参数，字符预算硬限在 memory.injection_block）。
 SubAgent 不注入（多角色记忆协调设计：需要时自己 recall，按需检索优于
 自动灌入）。专家清单与热记忆都是"同一世界、因角色而异的投影"。
+
+v0.10 已落地：会话级快照（cache 命中率的地基）——system prompt 是
+provider 前缀缓存的最长前缀，前缀里任何一部分会话内变化都会让其后的
+全部 token 缓存失效。环境块的时间戳（分钟级）与热记忆（remember 即变）
+正是两大隐形杀手；两者都改为会话内只采集一次（首条请求时刻）全程复用。
+环境块同时自述操作系统与 shell（模型写命令前看得到平台差异），并新增
+对所有角色统一追加的公共工作纪律——Soul 的 system 会整体替换
+AGENT_BASE_PROMPT，纪律放 base 里到专家就丢了，必须由 runtime 注入。
 """
 import os
+import platform
 from datetime import datetime
 
 import memory
@@ -41,22 +50,73 @@ AGENT_BASE_PROMPT = """你是 AgentKeel，一个通过调用工具来完成用�
 - 网页、天气等进程外的世界信息，用工具查询"""
 
 
-def snapshot_env() -> str:
-    """采集启动时刻的环境事实，格式化成注入 system prompt 的文本块。
+# 公共工作纪律（v0.10）：所有角色（Lead 与全部专家）统一追加的行为约束。
+# 不放进 AGENT_BASE_PROMPT 的原因：Soul 的 system 会**整体替换** base
+# prompt（见 build_system_prompt），写进 base 的纪律到专家那里就丢了。
+# 纪律属于"所有角色共同的身体本能"，归 runtime 注入——与环境块同一通道。
+# 背景（实测 2026-10）：devops 做 K8s 巡检建议时反复尝试连接不存在的
+# 集群、在 Windows 上凭 Unix 直觉写 sed 连败两轮才换 wsl——专家不缺
+# 领域知识，缺的是"先确认环境再动手"的公共本能。
+_WORK_DISCIPLINE = """工作纪律（所有角色通用）：
+1. 【环境信息】描述的是本智能体自身的运行环境；任务目标（远程服务器/K8s 集群/数据库等）是否可达、是否有凭据，先用最小代价（如一次版本查询）确认再动手，不可达或无凭据时立即如实报告并停止，不要反复尝试
+2. 同类操作连续失败两次：必须换方法或如实报告障碍，禁止第三次盲试
+3. 写命令前先对照环境块的平台与 shell 说明；POSIX 命令不可用时用可用的等价物（如 wsl bash -c 或 PowerShell），并在回答中说明实际执行方式"""
+
+
+# ── v0.10 会话级快照：cache 命中率的地基 ────────────────────────────────
+# system prompt 是 provider 前缀缓存（prompt caching）的最长前缀：前缀里
+# 任何一部分变化，其后全部 token 的缓存即失效。这里有两个隐形杀手：
+# - 时间戳到分钟：每跨一分钟，下一次请求的 system prompt 就整体变 cold
+# - 热记忆每次现查：会话中途 remember 一条偏好，前缀立刻变化
+# 修复：两者在会话内只采集一次（首条请求时刻），之后全程复用——
+# "启动时注入，会话内不刷新"从 v0.4 起就是文档承诺，直到 v0.10 才在
+# 代码层面成立（此前每次 build_system_prompt 都重新采集）。
+_env_snapshot: str | None = None
+_memory_snapshot: str | None = None
+
+
+def reset_prompt_cache() -> None:
+    """清空会话级快照（单测隔离用：换库/换环境后强制重采；生产 REPL
+    一进程一会话，不需要调用）。"""
+    global _env_snapshot, _memory_snapshot
+    _env_snapshot = None
+    _memory_snapshot = None
+
+
+def _collect_env() -> str:
+    """采集环境事实并格式化成注入 system prompt 的文本块（会话内只调
+    一次——结果被 _env_snapshot 缓存）。
 
     返回示例：
+        【环境信息】
         - 今天是 2026-10-09 周四 17:30（启动时注入，会话内不刷新）
         - 工作目录：D:\\VibeCoding\\AgentKeel
+        - 操作系统：Windows 11
+        - shell：bash 工具实际经 cmd.exe 执行……
 
     为什么"会话内不刷新"也要写明：让模型知道这个日期的保鲜度，
     避免它把注入日期当成实时时钟（长会话中可能过时）。
+
+    v0.10 起含操作系统与 shell 自述：模型此前对"bash 工具在 Windows 上
+    到底是什么"一无所知，凭 Unix 直觉写 sed 直接失败、烧掉一整轮迭代才
+    试出 wsl——平台差异属于"进程内已知且零成本"的环境事实（同 §4-9
+    判据），注入优于让模型踩坑。
     """
     now = datetime.now()
     date_str = f"{now.strftime('%Y-%m-%d %H:%M')} {_WEEKDAYS[now.weekday()]}"
     workspace = os.getenv("AGENT_WORKSPACE") or os.getcwd()
-    return (f"【环境信息】\n"
-            f"- 今天是 {date_str}（启动时注入，会话内不刷新）\n"
-            f"- 工作目录：{workspace}")
+    os_name, release = platform.system(), platform.release()
+    lines = ["【环境信息】",
+             f"- 今天是 {date_str}（启动时注入，会话内不刷新）",
+             f"- 工作目录：{workspace}",
+             f"- 操作系统：{os_name} {release}".rstrip()]
+    if os_name == "Windows":
+        lines.append("- shell：bash 工具实际经 cmd.exe 执行——sed/grep/awk 等"
+                     " POSIX 命令不可直接用，需要时用 wsl bash -c \"…\" 或 "
+                     "PowerShell 等价命令")
+    else:
+        lines.append("- shell：bash 工具直接执行 POSIX shell 命令")
+    return "\n".join(lines)
 
 
 def _experts_block() -> str:
@@ -92,13 +152,22 @@ def build_system_prompt(base: str | None = None,
     SubAgent 是干专项活的，需要历史知识时自己 recall（检索制按需取），
     不自动灌入。同一环境，投影不同（ContextProjector 的最小演示）。
     """
-    env = snapshot_env()
+    # v0.10 快照：环境块与热记忆都是会话内只采一次（_env_snapshot /
+    # _memory_snapshot）。include_memory=False 的调用（SubAgent）不读
+    # 也不写记忆快照——否则 SubAgent 先启动会把"空记忆"固化成全会话前缀，
+    # Lead 后面的热记忆就永远进不了 system prompt
+    global _env_snapshot, _memory_snapshot
+    if _env_snapshot is None:
+        _env_snapshot = _collect_env()
+    env = _env_snapshot
     if include_experts:
         experts = _experts_block()
         if experts:
             env += "\n" + experts
     if include_memory:
-        mem = memory.injection_block()
-        if mem:
-            env += "\n" + mem
-    return f"{base or AGENT_BASE_PROMPT}\n\n{env}"
+        if _memory_snapshot is None:
+            _memory_snapshot = memory.injection_block()
+        if _memory_snapshot:
+            env += "\n" + _memory_snapshot
+    # 公共工作纪律对所有角色统一追加（SubAgent 的 base 被整体替换也带得上）
+    return f"{base or AGENT_BASE_PROMPT}\n\n{_WORK_DISCIPLINE}\n\n{env}"

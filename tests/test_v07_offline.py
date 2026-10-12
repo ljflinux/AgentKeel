@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import main as entry            # 归档编排函数住在这里（archive_session）
 import memory
+import runtime
 import tools
 from provider import ProviderConfig
 from tools import clamp_result, execute_tool
@@ -166,10 +167,13 @@ def test_injection_block_budget_and_filter():
 def test_memory_injection_projection():
     """投影差异：Lead 的 system prompt 含记忆块；include_memory=False 不含。"""
     _fresh_db()
+    # v0.10 快照：换库后必须强制重采——否则这里读到的是此前测试（可能
+    # 指向真实/别的临时库）缓存进 system prompt 的旧记忆前缀
+    runtime.reset_prompt_cache()
     memory.save_memory("用户偏好深色主题", category="preference")
-    lead_prompt = __import__("runtime").build_system_prompt()
+    lead_prompt = runtime.build_system_prompt()
     assert "长期记忆" in lead_prompt and "深色主题" in lead_prompt
-    sub_prompt = __import__("runtime").build_system_prompt(
+    sub_prompt = runtime.build_system_prompt(
         "你是专家", include_memory=False)
     assert "长期记忆" not in sub_prompt
     assert "工作目录" in sub_prompt            # 环境块其余部分仍在

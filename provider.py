@@ -196,8 +196,17 @@ def chat_completion(client, cfg, messages, tools=None, temperature=None):
             usage = getattr(response, "usage", None)
             prompt_toks = getattr(usage, "prompt_tokens", None) if usage else None
             if prompt_toks is not None:
+                # cache 命中数（v0.10）：支持前缀缓存的端点在
+                # prompt_tokens_details.cached_tokens 里返回命中量——命中
+                # 部分按缓存价计费（通常为全价的零头），这一行就是"缓存
+                # 有没有生效"的直接对账单（v0.10 快照修复的效果可见化）。
+                # 端点不返回时缺省不打印——与 usage 缺失同一纪律：容忍
+                # 而非假设，不编造数字
+                details = getattr(usage, "prompt_tokens_details", None)
+                cached = getattr(details, "cached_tokens", None) if details else None
+                cache_part = f" cache={cached}" if cached is not None else ""
                 print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s，"
-                      f"prompt={prompt_toks}"
+                      f"prompt={prompt_toks}{cache_part}"
                       f" completion={getattr(usage, 'completion_tokens', '?')} tok")
             else:
                 print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s")
