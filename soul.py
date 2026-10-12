@@ -87,16 +87,46 @@ def list_souls() -> list[str]:
     return sorted(p.stem for p in SOULS_DIR.glob("*.md"))
 
 
-def tools_for_soul(soul: Soul) -> tuple[list, dict]:
+# ────────────────────────────────────────────────────────────────────────
+# 递归深度（v0.9 重开 v0.6 的 open question）：v0.6 硬性 1（SubAgent 不能
+# 再派生），v0.9 改为可配深度上限——Lead→PM→专家的分层团队由此成为可能。
+# 防失控不需要额外的环检测：pm 派 pm 也会一层层撞到深度上限停下，
+# 派生树天然有界（SPEC I12 深度公式）。
+# ────────────────────────────────────────────────────────────────────────
+DEFAULT_MAX_DEPTH = 2
+
+
+def max_subagent_depth() -> int:
+    """解析 MAX_SUBAGENT_DEPTH（默认 2，最小钳到 1）。
+
+    每次现场读环境变量不缓存——单测 monkeypatch 后立即生效。设 1 即
+    完全回到 v0.6 行为（回归测试钉死）。非法值显式告警后回退默认——
+    静默回退会让人以为配置生效了（与 MAX_ITERATIONS 同一纪律）。
+    """
+    raw = os.getenv("MAX_SUBAGENT_DEPTH", "").strip()
+    if not raw:
+        return DEFAULT_MAX_DEPTH
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        print(f"[警告] MAX_SUBAGENT_DEPTH='{raw}' 不是数字，"
+              f"用默认 {DEFAULT_MAX_DEPTH}。")
+        return DEFAULT_MAX_DEPTH
+
+
+def tools_for_soul(soul: Soul, depth: int) -> tuple[list, dict]:
     """按 Soul 的白名单裁剪工具双注册表，返回 (schema, functions)。
 
-    深度 1 硬约束：无论如何剔除 delegate——SubAgent 不能再派 SubAgent
-    （SPEC open question 的 v0.6 答案：递归深度固定为 1，防派生失控；
-    多层团队留给 v0.7+）。注意对 allowed_tools=None（不限工具）同样生效。
+    depth 是必填参数（不给默认值——深度是运行时事实，静默猜一个容易
+    把"该有 delegate 的中层"裁成哑巴、或把"到顶的专家"放成派生者）。
+    delegate 保留条件 = I12 深度公式：depth < MAX_SUBAGENT_DEPTH。
+    注意对 allowed_tools=None（不限工具）与白名单显式写了 delegate 的
+    情形同样生效——到顶就裁，没有例外。
     """
     names = set(soul.allowed_tools) if soul.allowed_tools is not None \
         else set(TOOL_FUNCTIONS)
-    names.discard("delegate")   # 深度 1：白名单里写了也不给
+    if depth >= max_subagent_depth():
+        names.discard("delegate")   # 深度到顶：白名单里写了也不给
     schema = [t for t in TOOL_SCHEMA if t["function"]["name"] in names]
     functions = {n: f for n, f in TOOL_FUNCTIONS.items() if n in names}
     return schema, functions

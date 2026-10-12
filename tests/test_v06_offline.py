@@ -2,7 +2,8 @@
 
 对应 SPEC：AC10（delegate 端到端：Lead 派活 → SubAgent 执行 → 结论回传）、
 AC11（Soul 工具白名单：SubAgent 看不到且调不了未授权工具）、
-不变量 I12（递归深度 1：SubAgent 工具表无 delegate，双防线）。
+不变量 I12（递归深度——v0.6 硬性 1，v0.9 改写为深度公式，本套件
+按"MAX=1 即 v0.6 行为"的口径保持回归）。
 运行：python tests/test_v06_offline.py（全部通过打印 ALL PASS）
 """
 import os
@@ -78,7 +79,7 @@ def test_load_soul_errors():
 
 def test_tools_for_soul_scope():
     """工具白名单裁剪：devops 拿到写/执行 + 记忆读写（v0.7）；analyst 只读 + recall。"""
-    schema, functions = tools_for_soul(load_soul("devops"))
+    schema, functions = tools_for_soul(load_soul("devops"), depth=1)
     names = {t["function"]["name"] for t in schema}
     assert names == {"bash", "write_file", "read_file", "list_dir",
                      "remember", "recall"}
@@ -86,11 +87,40 @@ def test_tools_for_soul_scope():
 
 
 def test_depth1_no_delegate():
-    """不变量 I12：SubAgent 工具表强制无 delegate——白名单不写、甚至显式
-    写了 delegate、或不限工具（None），三种情况都拿不到。"""
-    _, f1 = tools_for_soul(Soul("a", "d", "s", None))
-    _, f2 = tools_for_soul(Soul("a", "d", "s", ["delegate", "bash"]))
-    assert "delegate" not in f1 and "delegate" not in f2
+    """不变量 I12（v0.9 深度公式）：有 delegate ⟺ 深度 d < MAX_SUBAGENT_DEPTH。
+
+    MAX=1：深度 1 已到顶——白名单不写、显式写了 delegate、不限工具（None）
+    三种配置都拿不到（= v0.6"递归深度硬性 1"的精确回归）。
+    MAX=2：深度 1 保留 delegate（中层协调者的存在前提），深度 2 到顶——
+    白名单显式写了也裁掉。"""
+    # MAX=2 分支断言 delegate "在"表里——前提是 delegate 已注册（v0.9 起注册
+    # 走 extensions.builtin.register_tool；此用例按字母序先于注册用例执行，
+    # 必须自己注册并还原，否则"在"的断言建立在一个未注册的工具上）
+    subagent.register()
+    saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
+                    dict(tools.TOOL_PERMISSION))
+    saved = os.environ.get("MAX_SUBAGENT_DEPTH")
+    try:
+        os.environ["MAX_SUBAGENT_DEPTH"] = "1"
+        _, f1 = tools_for_soul(Soul("a", "d", "s", None), depth=1)
+        _, f2 = tools_for_soul(Soul("a", "d", "s", ["delegate", "bash"]), depth=1)
+        assert "delegate" not in f1 and "delegate" not in f2
+        os.environ["MAX_SUBAGENT_DEPTH"] = "2"
+        _, f3 = tools_for_soul(Soul("pm", "d", "s", None), depth=1)
+        assert "delegate" in f3, "深度 1 在 MAX=2 下应可继续派生"
+        _, f4 = tools_for_soul(Soul("a", "d", "s", ["delegate"]), depth=2)
+        _, f5 = tools_for_soul(Soul("a", "d", "s", None), depth=2)
+        assert "delegate" not in f4 and "delegate" not in f5
+    finally:
+        if saved is None:
+            os.environ.pop("MAX_SUBAGENT_DEPTH", None)
+        else:
+            os.environ["MAX_SUBAGENT_DEPTH"] = saved
+        tools.TOOL_SCHEMA[:] = saved_tables[0]
+        tools.TOOL_FUNCTIONS.clear()
+        tools.TOOL_FUNCTIONS.update(saved_tables[1])
+        tools.TOOL_PERMISSION.clear()
+        tools.TOOL_PERMISSION.update(saved_tables[2])
 
 
 def test_execute_tool_allowed_check():

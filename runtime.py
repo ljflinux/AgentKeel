@@ -83,8 +83,11 @@ def build_system_prompt(base: str | None = None,
     （planner/executor/synthesizer）传入自己的角色 prompt，环境块统一追加
     ——保证"任意入口的首条消息都是 system 且含当前日期"（不变量 I2/AC7）。
 
-    include_experts（v0.6）：SubAgent 传 False——专家清单是 Lead 的选人
-    依据，SubAgent 没有 delegate 工具，看到花名册只会徒增干扰。
+    include_experts（v0.6 引入，v0.9 改写条件）：专家花名册只注入
+    **有 delegate 的角色**——调用方传入 can_delegate（深度公式 d < MAX，
+    见 soul.max_subagent_depth）。 Lead 恒真；可继续派生的中层（如 pm）
+    同样要看花名册选人；深度到顶的专家没有 delegate，看花名册纯属干扰
+    （ContextProjector：同一世界，因角色而异的投影）。
     include_memory（v0.7）：SubAgent 传 False——偏好记忆是"用户的偏好"，
     SubAgent 是干专项活的，需要历史知识时自己 recall（检索制按需取），
     不自动灌入。同一环境，投影不同（ContextProjector 的最小演示）。

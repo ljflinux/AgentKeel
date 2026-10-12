@@ -19,14 +19,15 @@ ReAct = Reason + Act：每次调用 LLM 都是它"重新想一遍"的时刻—�
 from compaction import maybe_compact
 from provider import chat_completion, fit_context
 from runtime import build_system_prompt
-from soul import Soul, tools_for_soul
+from soul import Soul, max_subagent_depth, tools_for_soul
 from tools import TOOL_FUNCTIONS, TOOL_SCHEMA, execute_tool, parse_tool_arguments
 import extensions
 
 
 def run_react(user_input: str, client, cfg, max_iterations: int,
               soul: Soul | None = None,
-              history: list[dict] | None = None) -> str:
+              history: list[dict] | None = None,
+              depth: int = 0) -> str:
     """运行 ReAct 循环，返回最终回答文本。
 
     参数：
@@ -40,16 +41,24 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
         history        （v0.7）--resume 恢复的历史问答（user/assistant），
                        重放在 system 之后、本轮输入之前——messages 全量
                        重放机制因此天然支持跨会话延续（素材库 5.3 M1）
+        depth          （v0.9）当前 Agent 的派生深度：Lead = 0，SubAgent
+                       由 delegate 按"父深度 + 1"传入。深度决定两件事——
+                       工具表里有没有 delegate（I12 深度公式）、以及
+                       花名册注不注入（有 delegate 才需要选人）
     """
     # Soul 参数化：同一份循环代码，不同的大脑与工具范围。
     # SubAgent 的 allowed_tools 在两处生效——schema 裁剪（模型看不到）
     # 与 execute_tool 的 allowed_tools 硬校验（幻觉调用也被拒）
     if soul is not None:
-        tool_schema, tool_functions = tools_for_soul(soul)
+        tool_schema, tool_functions = tools_for_soul(soul, depth=depth)
         base_prompt = soul.system
     else:
         tool_schema, tool_functions = TOOL_SCHEMA, TOOL_FUNCTIONS
         base_prompt = None
+    # 花名册条件（v0.9 改写）：从"是 Lead"改为"有 delegate"——PM 这类
+    # 中层协调者同样要看花名册才能选人；深度到顶的专家没有 delegate，
+    # 看花名册纯属干扰（ContextProjector：同一世界，因角色而异的投影）
+    can_delegate = depth < max_subagent_depth()
 
     # 首轮 messages：system 永远排第一（fit_context 的 I2 保证裁剪不丢它），
     # 环境注入（今天的日期/工作目录）就住在这里——模型因此不需要时间工具。
@@ -58,7 +67,7 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
     messages = [
         {"role": "system",
          "content": build_system_prompt(base_prompt,
-                                        include_experts=soul is None,
+                                        include_experts=can_delegate,
                                         include_memory=soul is None)},
         *(history or []),          # --resume：历史问答原样重放（M1 会话延续）
         {"role": "user", "content": user_input},
