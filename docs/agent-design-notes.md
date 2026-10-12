@@ -225,7 +225,7 @@ LLM 调用**——Planner 不带工具纯推理（想清楚），Executor 带工
 
 | 文件 | 职责 | 行数级 |
 |------|------|--------|
-| `console.py` | Windows 终端 UTF-8 编码修复（环境工程） | 60 |
+| `console.py` | 终端工程：UTF-8 编码修复（环境）+ Spinner 等待动画 + verbose 开关（屏幕） | 160 |
 | `tools.py` | 工具层：5 个工具本体 + TOOL_SCHEMA + TOOL_FUNCTIONS + execute_tool 分发 | 337 |
 | `agent-v0.1.py` | ReAct 最小循环（load_config / run_agent / main） | 87 |
 | `planner.py` | 目标 → 子任务 JSON 清单（纯推理，不带工具） | 88 |
@@ -309,6 +309,30 @@ messages 长度轨迹 `1 → 2 → 3 → 4` 是理解 Agent 的钥匙：**每轮
 2026-10-08 管道测试中还发现：Git Bash 管道喂中文给 `input()` 时，
 `stdin` 侧读到代理字符（`\udc86`）导致 httpx 编码崩溃——`setup_utf8_console`
 只管输出侧，输入侧要靠运行时 `PYTHONUTF8=1`。**环境问题不会因为用了 LLM 就消失。**
+
+**v0.11 扩展——Spinner 与 verbose 开关**：本模块从"编码工程"长出
+"屏幕工程"的第二根支柱：
+
+- `Spinner`：上下文管理器形态的行内等待指示器（`with Spinner("思考中"):`
+  包住阻塞调用）。后台 **daemon 线程**每 0.1s 重写一行「帧符 + 文本 +
+  (Ns)」——create() 不返回，主线程没法既等又画，动画只能住后台；
+  `threading.Event.wait(0.1)` 一石二鸟（帧间隔即停止信号，少一次竞态）。
+  行内刷新用 `\r` 重写同一行（不依赖 ANSI 转义，Windows 传统控制台
+  也能用），行尾补空格清上一帧残影
+- 两个兜底是本设计的精华：**非 TTY 自动退化**（`sys.stdout.isatty()`
+  判定——\r 动画重定向到管道/文件/测试捕获流里是一屏乱码，此时进入
+  打一次静态行、退出零输出、线程整个跳过；日志可 grep、测试确定性
+  免费获得）；**帧集随 stdout 编码选**（utf-8 用 braille 转轮
+  ⠋⠙⠹…，GBK 等旧编码退 `|/-\`——兜底不放在 try/except 打印处，
+  放在源头选帧集处）
+- `_verbose` 模块级状态位（`set_verbose`/`is_verbose`）：/quiet 安静
+  模式的开关，与 tools._approve_override 同款模式（简单、可测、测试
+  手工 save/restore）；默认值读 `AGENT_QUIET` 环境变量，默认**详细**
+  ——教学项目的立身之本是观测行，安静模式是日常使用的选项
+
+**设计动机（v0.11 的核心句）**：安静模式折叠的只是**屏幕投影**，不是
+事实源——工具结果全文仍在 messages 里，模型照样看得见。UI 层的省略
+永远不该影响模型看到什么；把"屏幕"和"事实源"分开，安静模式才敢删。
 
 ### 2.2 tools.py —— 工具层（全项目最核心的模块）
 

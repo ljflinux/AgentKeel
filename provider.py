@@ -24,6 +24,8 @@ from dotenv import load_dotenv
 import openai
 from openai import OpenAI
 
+from console import Spinner, is_verbose   # v0.11：等待动画与安静模式开关
+
 # 仅登记核实过官方文档的模型（docs.bigmodel.cn「模型概览」，2026-10-08 核对）。
 # 未登记的模型走保守兜底值——窗口宁小勿大，或直接在 .env 显式配置 LLM_CONTEXT_WINDOW。
 MODEL_REGISTRY: dict[str, int] = {
@@ -183,11 +185,14 @@ def chat_completion(client, cfg, messages, tools=None, temperature=None,
     只重试瞬态错误（断连/超时/5xx）。**不重试 429**：限流/余额不足是
     确定性错误（本项目还靠它实证端点计费边界，见 SPEC AC4），快速失败
     比干等三次更有信息量。
+
+    v0.11 输出工程：等待期间由 Spinner 行内动画指示（替代此前的静态
+    "调用中…"行——静态行打完终端照样几分钟没动静）。安静模式（/quiet）
+    下动画文本更短、完成行折叠为一行紧凑对账；详细模式保留完整对账行。
+    失败/重试行两种模式都打——错误即反馈，不随安静模式折叠。
     """
     last_error = None
     for attempt in range(1, LLM_MAX_ATTEMPTS + 1):
-        print(f"  [llm] 调用模型 {cfg.model}"
-              f"（第 {attempt}/{LLM_MAX_ATTEMPTS} 次），长任务可能需要 1-2 分钟…")
         started = time.time()
         try:
             kwargs = {"model": cfg.model, "messages": messages}
@@ -197,7 +202,13 @@ def chat_completion(client, cfg, messages, tools=None, temperature=None,
                 kwargs["temperature"] = temperature
             if max_tokens is not None:
                 kwargs["max_tokens"] = max_tokens
-            response = client.chat.completions.create(**kwargs)
+            # Spinner 文本本身承载"在干嘛"（模型名/第几次尝试）——TTY 下
+            # 是动画行，非 TTY 下 Spinner 自动退化为静态一行（日志保留
+            # "调用发生在何时"的记录），详细度只影响文本长短
+            label = (f"[llm] {cfg.model} 思考中（第 {attempt}/{LLM_MAX_ATTEMPTS} 次）"
+                     if is_verbose() else "思考中")
+            with Spinner(label):
+                response = client.chat.completions.create(**kwargs)
             # usage 是 API 事后返回的真实 token 数——本地估算的天然对账单
             #（估算宁高勿低，偏差多少每轮可见）。部分端点/流式场景不返回
             # usage，缺了就只报耗时
@@ -213,11 +224,21 @@ def chat_completion(client, cfg, messages, tools=None, temperature=None,
                 details = getattr(usage, "prompt_tokens_details", None)
                 cached = getattr(details, "cached_tokens", None) if details else None
                 cache_part = f" cache={cached}" if cached is not None else ""
-                print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s，"
-                      f"prompt={prompt_toks}{cache_part}"
-                      f" completion={getattr(usage, 'completion_tokens', '?')} tok")
+                if is_verbose():
+                    print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s，"
+                          f"prompt={prompt_toks}{cache_part}"
+                          f" completion={getattr(usage, 'completion_tokens', '?')} tok")
+                else:
+                    # 安静模式：一行紧凑对账（token 数与缓存命中仍在——
+                    # v0.10 的对账纪律不随安静模式消失，只折叠）
+                    print(f"  [llm] {time.time() - started:.1f}s · "
+                          f"prompt={prompt_toks}{cache_part} "
+                          f"completion={getattr(usage, 'completion_tokens', '?')}")
             else:
-                print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s")
+                if is_verbose():
+                    print(f"  [llm] 完成，耗时 {time.time() - started:.1f}s")
+                else:
+                    print(f"  [llm] {time.time() - started:.1f}s")
             return response
         except (openai.APIConnectionError,        # 断连/SSL 被掐/DNS 失败
                 openai.APITimeoutError,            # SDK 读超时（默认 600s）

@@ -289,6 +289,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC20 | 【v0.10】同一会话连续两轮对话（跨过分钟边界，中途 remember 过偏好） | 对比两轮请求的 system prompt | 逐字相同（I20 快照）；[llm] 行的 cache= 值随端点命中可见；reset_prompt_cache 后重采到新偏好 |
 | AC21 | 【v0.10】REPL 执行 /status | 查看装载状态 | 报出已加载扩展、事件钩子归属、工具名 ← 来源（core/builtin/扩展名）· 权限、souls 花名册与 MAX_SUBAGENT_DEPTH |
 | AC22 | 【v0.10】/approve all 生效后执行 bash | 无害命令（echo）/ 危险命令（rm -rf /） | 前者免确认直接执行且本轮内不再弹确认；后者仍被内核危险层拦截（文案带命令原文与命中理由），confirm 回调不触达；重启后档位回 .env 默认 |
+| AC23 | 【v0.11】REPL 执行 /quiet on 后跑一轮带工具调用的任务，再 /quiet off | 观察两轮输出 | 安静轮：无工具结果正文与 [iter] 行，只有 `· 工具名(参数摘要) ⏱` 摘要行、[llm] 紧凑对账行与 [done]；详细轮恢复完整观测行（v0.10 行为）；AGENT_QUIET=1 启动则默认安静（仅本会话开关，重启回 .env 默认） |
 
 
 ## 14. SLO
@@ -325,7 +326,9 @@ AGENT_AUTO_APPROVE / AGENT_WORKSPACE（v0.5；【v0.10】运行中可经 /approv
 off|write|all 做会话级覆盖——.env 是默认值不是天花板，豁免 execute 只此
 一路且不落盘）；记忆 AGENT_MEMORY_DB
 （v0.7）；压缩 COMPACTION_THRESHOLD（v0.8）；派生深度 MAX_SUBAGENT_DEPTH
-（v0.9）。全部键缺省可跑，显式配置是调优不是门槛。
+（v0.9）；输出面 AGENT_QUIET（v0.11，安静模式默认档——运行中 /quiet on|off
+会话级覆盖，与 /approve 同款".env 是默认值不是天花板"）。全部键缺省可跑，
+显式配置是调优不是门槛。
 
 ## 17. Observability
 
@@ -341,6 +344,11 @@ cached_tokens，缓存命中率的直接对账单，缺省不打印）；iter �
 进度条 + 已耗时（分母只有 max_iterations 可预测，不做 ETA）；工具行
 ⏱ 前缀、react 完成行与 main 每轮 [done] 总耗时（每层独立计时）；
 /status 装载状态投影（扩展/钩子归属/工具来源/角色与深度）。
+【v0.11】节奏与安静——LLM 调用期间的 Spinner 行内动画（帧轮换 + 已耗时
+秒数，非 TTY 自动退化为静态一行）；/quiet 安静模式：折叠的只是屏幕投影
+（工具结果正文、iter 行、LLM 调用行），对账行（[llm] token/cache）、
+[done]、确认门与错误行永不折叠——事实源（messages）不受影响，模型照样
+看到完整工具结果。
 无 metrics/trace（诚实 N/A）。演进位：【v0.4】Router 的 reason
 字段持久化 = 第一个评估数据源（→7.7 评测）。
 
@@ -361,7 +369,27 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 实现纪要见素材库 7.6；离线单测全仓 88 项全绿）→
 【v0.10】成本/观测/环境认知/审批四件套 ✅（cache 快照 I20 + /status +
 耗时进度 + 环境纪律 + /approve 与内核危险层 I9 精确化——详见下方设计
-定稿；离线单测全仓 105 项全绿）。
+定稿；离线单测全仓 105 项全绿）→
+【v0.11】输出工程：Spinner + 安静模式 ✅（等待动画 + /quiet 折叠刷屏
+——详见下方设计定稿；离线单测全仓 112 项全绿）。
+
+【v0.11 设计定稿】✅（2026-10-13 定稿并当日实现）：
+- **① Spinner**：create() 是阻塞调用，动画只能放后台 daemon 线程；
+  threading.Event.wait(0.1) 同时承担帧间隔与停止信号；行内刷新用 \r
+  （不依赖 ANSI，Windows 传统控制台可用），行尾补空格清残影。两个
+  兜底：非 TTY（管道/文件/测试捕获）自动退化为静态一行——\r 动画
+  在重定向流里是一屏乱码，日志与测试必须保持确定性；帧集随 stdout
+  编码选（utf-8 用 braille 转轮，GBK 等旧编码用 |/-\，否则帧符直接
+  UnicodeEncodeError）。诚实边界：spinner 只包住 LLM 调用与工具执行
+  的等待期，plan 内核 executor/planner 的静态打印未接入。
+- **② /quiet 安静模式**：console 模块级 _verbose 状态位（默认详细——
+  教学项目的立身之本是观测行；AGENT_QUIET=1 改默认），react/provider
+  各打印点一行 is_verbose() 查询。折叠规则：工具结果正文 → `· 名字(
+  参数摘要) ⏱` 一行（_brief_args 取首参数截 40 字，知道在动哪个东西
+  即可）；iter 行折叠；LLM 调用行 → spinner 文本。**永不折叠**：
+  token/cache 对账行（成本纪律不随安静消失）、[done]、HITL 确认门、
+  错误与重试行。设计核心一句话：**折叠的只是屏幕投影，不是事实源**
+  ——结果全文仍在 messages 里，模型照样看得见。
 
 【v0.10 设计定稿】✅（2026-10-12 定稿并当日实现）：
 - **① cache 快照**：system prompt 是 provider 前缀缓存的最长前缀，

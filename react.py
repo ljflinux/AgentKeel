@@ -19,6 +19,7 @@ ReAct = Reason + Act：每次调用 LLM 都是它"重新想一遍"的时刻—�
 import time
 
 from compaction import maybe_compact
+from console import is_verbose
 from provider import chat_completion, fit_context
 from runtime import build_system_prompt
 from soul import Soul, max_subagent_depth, tools_for_soul
@@ -35,6 +36,16 @@ def fmt_elapsed(seconds: float) -> str:
     if s < 3600:
         return f"{s // 60}m{s % 60:02d}s"
     return f"{s // 3600}h{(s % 3600) // 60:02d}m"
+
+
+def _brief_args(args: dict, width: int = 40) -> str:
+    """安静模式工具行的参数摘要（v0.11）：取第一个参数的值截到 width
+    ——目的只是"知道在动哪个东西"（read_file(.env)、bash(kubectl get…)），
+    不是可复制性（那是详细模式的事）。换行压成空格防多行刷屏。"""
+    for v in (args or {}).values():
+        s = " ".join(str(v).split())
+        return s if len(s) <= width else s[:width] + "…"
+    return ""
 
 
 def _progress_bar(done: int, total: int, width: int = 10) -> str:
@@ -139,11 +150,14 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
             return message.content or "（模型本次返回了空回答，请重试或换个问法。）"
 
         # v0.10 进度显示：n/max + 已耗时 + 进度条（分母 max_iterations，
-        # 见 _progress_bar 的说明）
-        print(f"  [iter {iteration}/{max_iterations} · "
-              f"{fmt_elapsed(time.monotonic() - started)} "
-              f"{_progress_bar(iteration, max_iterations)}] tool_calls: "
-              f"{[tc.function.name for tc in message.tool_calls]}")
+        # 见 _progress_bar 的说明）。安静模式（v0.11）整行折叠——每轮
+        # 的节奏信息由 Spinner 动画与 [done] 行承载，iter 行是详细模式
+        # 的教学观测面
+        if is_verbose():
+            print(f"  [iter {iteration}/{max_iterations} · "
+                  f"{fmt_elapsed(time.monotonic() - started)} "
+                  f"{_progress_bar(iteration, max_iterations)}] tool_calls: "
+                  f"{[tc.function.name for tc in message.tool_calls]}")
 
         # 逐个执行工具并以 tool 角色回填。
         # tool_call_id 是调用与结果的配对凭证——顺序可以乱，配对不能断（I1）
@@ -167,8 +181,17 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
                                                   result, name)
                 except extensions.ExtensionBlock as e:
                     result = f"[扩展拦截] {e.reason}"
-            print(f"    -> {tool_call.function.name}{args} = {result}"
-                  f"  ⏱ {fmt_elapsed(time.monotonic() - started)}")
+            # 工具结果行（v0.11 分叉）：详细模式 = 完整参数 + 结果全文
+            #（教学观测面——"模型看到了什么"一屏可见）；安静模式 = 只打
+            # 工具名 + 参数摘要 + 耗时，**结果正文不上屏**——几十页的
+            # 搜索结果正是用户抱怨的刷屏源头，正文始终在 messages 里，
+            # 模型照样看得见（折叠的只是屏幕投影，不是事实源）
+            if is_verbose():
+                print(f"    -> {tool_call.function.name}{args} = {result}"
+                      f"  ⏱ {fmt_elapsed(time.monotonic() - started)}")
+            else:
+                print(f"    · {tool_call.function.name}({_brief_args(args)})"
+                      f"  ⏱ {fmt_elapsed(time.monotonic() - started)}")
             messages.append({
                 "role": "tool",
                 "tool_call_id": tool_call.id,

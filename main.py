@@ -40,6 +40,7 @@ setup_utf8_console()
 
 from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
 import compaction                                # v0.8：预算 L3 上下文压缩
+import console                                   # v0.11：Spinner 与安静模式
 import extensions                                # v0.9：扩展机制
 import memory                                    # v0.7：记忆层
 import subagent                                  # SubAgent 派生（v0.6/v0.9 多层）
@@ -54,7 +55,7 @@ from soul import list_souls, load_soul, max_subagent_depth   # v0.10：角色视
 
 # 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
 # 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
-VERSION = "v0.10"
+VERSION = "v0.11"
 
 
 def compact_history(client, cfg, history: list) -> list:
@@ -147,6 +148,28 @@ def _print_approve(client, cfg, history, arg: str = "") -> None:
               "确认之前拦截，但那是最后一道闸。")
 
 
+def _print_quiet(client, cfg, history, arg: str = "") -> None:
+    """/quiet 处理器（v0.11）：无参显示当前模式；on/off 切换安静模式。
+
+    安静模式折叠的是"屏幕投影"——工具结果正文、iter 行、LLM 调用行；
+    [done] 耗时、确认门、错误与重试行永不折叠（对账与 HITL 不安静）。
+    与 /approve 同款：会话级，重启回到 .env 的 AGENT_QUIET 默认。"""
+    arg = arg.strip().lower()
+    if arg in {"on", "1", "true"}:
+        console.set_verbose(False)
+    elif arg in {"off", "0", "false"}:
+        console.set_verbose(True)
+    elif arg:
+        print("[quiet] 未知参数，可用：on | off")
+        return
+    if console.is_verbose():
+        print("[quiet] 当前：详细模式（/quiet on 进入安静模式——"
+              "执行中只见 spinner 动画与每工具一行的摘要）")
+    else:
+        print("[quiet] 当前：安静模式（/quiet off 切回详细；仅本会话有效，"
+              ".env 用 AGENT_QUIET=1 改默认）")
+
+
 # REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
 # 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
 # 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
@@ -160,6 +183,8 @@ COMMANDS = {
                 lambda c, g, h, a="": _print_status()),
     "/approve": ("查看/设置免确认档位：/approve off|write|all",
                  _print_approve),
+    "/quiet": ("切换安静模式：/quiet on|off（安静=spinner+每工具一行摘要）",
+               _print_quiet),
     "/q": ("退出（/quit、/exit 同义）",
            lambda c, g, h, a="": "quit"),
 }
