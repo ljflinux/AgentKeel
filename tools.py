@@ -13,6 +13,7 @@
 """
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -289,8 +290,11 @@ def bash(command: str) -> str:
     """在工作区目录执行 shell 命令，返回合并的 stdout/stderr。
 
     设计说明：
-    - 这是全项目最危险的工具（任意命令执行），因此权限级别 "execute"
-      **永远**需要人工确认，AGENT_AUTO_APPROVE 对它无效（不变量 I9）
+    - 这是全项目最危险的工具（任意命令执行），权限级别 "execute"：
+      默认每次人工确认；唯一豁免路是会话内的 /approve all（显式命令 +
+      醒目警告 + 仅本会话有效），.env 白名单对它无效（不变量 I9 的
+      v0.10 精确化：execute 不可被**静默**免确认）。危险命令清单
+      （check_dangerous）在确认门之前生效，任何档位都拦
     - cwd 固定在工作区：命令的相对路径语义与文件工具一致
     - 超时（BASH_TIMEOUT）与非零退出码都作为错误信息返回给模型，
       让它自己决定重试、换命令还是放弃（对照 F5：错误回给模型而非崩掉循环）
@@ -464,7 +468,7 @@ TOOL_SCHEMA = [
         "type": "function",
         "function": {
             "name": "bash",
-            "description": "执行一条 shell 命令并返回输出。在工作区目录内执行，超过 30 秒会被终止。适合运行程序、安装依赖、文件批处理等。每条命令执行前需要用户确认。",
+            "description": "执行一条 shell 命令并返回输出。在工作区目录内执行，超过 30 秒会被终止。适合运行程序、安装依赖、文件批处理等。执行前通常需要用户确认（会话内可用 /approve 调整确认档位）；危险命令（如删除根目录、格式化磁盘）任何情况都会被拦截。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -538,10 +542,12 @@ TOOL_FUNCTIONS = {
 }
 
 # ────────────────────────────────────────────────────────────────────────
-# 权限分级（7.2 最小安全门，v0.5）：
+# 权限分级（7.2 最小安全门，v0.5；v0.10 随 /approve 精确化）：
 #   read    只读工具——自动放行
 #   write   改变世界状态——默认要确认，.env 配 AGENT_AUTO_APPROVE=write 可免
-#   execute 任意命令执行——**永远**要确认，AUTO_APPROVE 对它无效（不变量 I9）
+#   execute 任意命令执行——默认要确认；.env 白名单对它无效，唯一豁免路
+#           是会话内显式的 /approve all（I9 v0.10 精确化：execute 不可被
+#           **静默**免确认）；危险命令清单在确认门之前、任何档位都拦
 # 未登记的新工具按 "execute" 对待（默认最严，安全侧失配好过事故）
 #
 # v0.7 注：remember 虽然写 SQLite，仍归 read 级（自动放行）——
@@ -563,6 +569,115 @@ TOOL_PERMISSION = {
 
 # 免确认白名单：AGENT_AUTO_APPROVE=write（逗号分隔多个级别）
 AUTO_APPROVE = {s.strip() for s in os.getenv("AGENT_AUTO_APPROVE", "").split(",") if s.strip()}
+
+# ────────────────────────────────────────────────────────────────────────
+# 危险命令清单（v0.10）：正则 + 一句话理由，check_dangerous 逐条匹配。
+# 这是内核级安全层——在 execute_tool 的确认门**之前**生效，任何确认
+# 档位（包括 /approve all）都拦。为什么放内核而不只留在 guard 扩展：
+# 扩展是可卸载的（删掉 extensions/guard.py 就没了），而"免确认档位下
+# 危险命令仍要被过滤"是项目级需求——安全底线必须长在不依赖可选件的
+# 地方。guard 扩展保留（演示钩子机制 + 确认门前的更早反馈），与本层
+# 共用同一份清单——两层防御，一个事实源。
+# 口径：正则带词边界与目标约束，宁可少拦不可误伤——"rm -rf /tmp/build"
+# 是合法的清理命令，不能被 "rm -rf /" 的直觉子串匹配误杀。
+# 诚实边界：正则挡不住变形（引号拼接/变量间接/编码混淆），它是一道
+# "防手滑"的闸，不是安全边界本身——沙箱（AGENT_WORKSPACE）与确认门
+# 才是。生产级防护应做成可配置规则库。
+# ────────────────────────────────────────────────────────────────────────
+DANGEROUS_RULES: list[tuple[str, str]] = [
+    # 文件系统/块设备直写（rm 不在此列——flag 形态太多，见 _check_rm 特判）
+    (r"\bmkfs", "格式化文件系统"),
+    (r"\bdd\b[^;&|]*\bof=/dev/(?:sd|nvme|hd|vd)", "dd 直写块设备"),
+    (r">\s*/dev/(?:sd|nvme|hd|vd)", "重定向覆盖块设备"),
+    # Windows（cmd / PowerShell）
+    (r"\bformat\s+[a-zA-Z]:", "格式化磁盘"),
+    (r"\b(?:rd|rmdir)\b[^;&|]*/[sq][^;&|]*/[sq]\s+[a-zA-Z]:\\(?:\s|$)",
+     "递归静默删除盘根"),
+    (r"\bdel\b[^;&|]*/[sqf][^;&|]*/[sqf][^;&|]*/[sqf]\s+[a-zA-Z]:\\(?:\s|$)",
+     "递归静默删除盘根"),
+    (r"Remove-Item\b[^;&|]*-Recurse\b[^;&|]*-Force\b[^;&|]*\s+[A-Za-z]:\\\s*$",
+     "PowerShell 递归强制删除盘根"),
+    (r"\bdiskpart\b", "磁盘分区工具"),
+]
+
+# 灾难级删除目标：rm 递归删到这些目标上才拦（目标校验防误伤——
+# "rm -rf /tmp/build" 的目标是 /tmp/build，不在名单里，合法放行）
+_DEADLY_TARGETS = {"/", "//", "~", "~/", "/*", "~/*", "*", ".", "./"}
+
+
+def _check_rm(command: str) -> str | None:
+    """rm 特判：flag 可拆分（"rm -r -f /"）、可长写（"--recursive
+    --force"）、可带路径前缀（"/usr/bin/rm"），单一正则难以两全——
+    改为定位 rm 之后逐 token 解析：收集 flag 字母与目标，组合判定。
+
+    - 递归+强制（-r 与 -f，可分散在多个 token）删灾难目标 → 拦
+    - 仅递归（无 -f）删根目录 → 同样拦（不带 f 也是灾难）
+    - 目标不在灾难名单 → 放行（交给确认门/沙箱）
+    """
+    m = re.search(r"\brm\s+(.+)", command, re.DOTALL)
+    if not m:
+        return None
+    flags: set[str] = set()
+    targets: list[str] = []
+    for tok in m.group(1).split():
+        if tok.startswith("-") and len(tok) > 1:
+            # "--recursive" 展开成字母集合——长选项顺带被覆盖
+            flags.update(tok.lstrip("-"))
+        else:
+            targets.append(tok)
+    if targets and "r" in flags:
+        if "f" in flags and any(t in _DEADLY_TARGETS for t in targets):
+            return "递归强制删除根目录/家目录/全局通配"
+        if any(t in {"/", "//"} for t in targets):
+            return "递归删除根目录"
+    return None
+
+
+def check_dangerous(command: str) -> str | None:
+    """危险命令检查（内核级，确认门之前）：命中返回理由，None = 放行。
+
+    实现为"分形状的检查"而不是一个巨型正则——rm 特判（_check_rm）+
+    每条规则对应一类明确灾难的正则清单，可读、可单独测试、拦截理由
+    直接取自命中的规则（I18：拦截反馈要能被模型和用户理解）。"""
+    if not command:
+        return None
+    if reason := _check_rm(command):
+        return reason
+    for pattern, reason in DANGEROUS_RULES:
+        if re.search(pattern, command, re.IGNORECASE):
+            return reason
+    return None
+
+
+# 会话级免确认档位（v0.10 /approve）：None = 跟随 .env 的 AUTO_APPROVE；
+# "off"   = 本会话全确认（write/execute 都问，比 .env 白名单更严）；
+# "write" = write 级免确认，execute 仍确认；
+# "all"   = 全免（含 execute）。I9（v0.10 精确化）：execute 不可被
+# **静默**免确认——豁免的三要件是显式命令（/approve all）+ 醒目警告 +
+# 仅本会话有效；.env 白名单永远豁免不了 execute。
+# 档位只活在内存里，重启回到 .env 默认——危险档位不落盘。
+_approve_override: str | None = None
+
+_APPROVE_LEVELS = ("off", "write", "all")
+
+
+def set_auto_approve(level: str | None) -> None:
+    """设置会话级免确认档位（main 的 /approve 调用；None = 清除覆盖，
+    回到 .env 默认）。未知档位抛 ValueError——调用方（命令处理器）把
+    它当输入校验。"""
+    global _approve_override
+    if level is not None and level not in _APPROVE_LEVELS:
+        raise ValueError(f"未知档位 {level!r}（可用：{'/'.join(_APPROVE_LEVELS)}）")
+    _approve_override = level
+
+
+def get_auto_approve() -> str:
+    """/approve 展示用：当前实际生效的档位（会话覆盖生效时显示档位名，
+    否则显示 .env 白名单现状）。"""
+    if _approve_override is not None:
+        return _approve_override
+    return ".env 默认（AGENT_AUTO_APPROVE=" + (
+        ",".join(sorted(AUTO_APPROVE)) or "未设置") + "）"
 
 # 工具来源表（v0.10 /status 的投影源）：工具名 → 注册者。
 # 内置八件套标 "core"；subagent.register() 经 extensions.builtin 注册标
@@ -615,13 +730,31 @@ def execute_tool(name: str, arguments: dict, confirm=None,
     if allowed_tools is not None and name not in allowed_tools:
         return f"错误：当前角色无权使用工具 {name}（已按角色权限裁剪）"
 
+    # v0.10 危险命令层（内核级）：确认门**之前**、任何档位都拦——
+    # 免确认（/approve all）不能关掉它（这是 /approve all 的设计前提，
+    # 不是附带效果）。命中直接以文案回模型（F5：错误给模型不给异常），
+    # confirm 回调根本不会被触达
+    if name == "bash":
+        reason = check_dangerous(str(arguments.get("command", "")))
+        if reason:
+            return (f"[安全拦截] 危险命令（{reason}）已被内核安全层拒绝，"
+                    f"任何确认级别都不可绕过：{arguments.get('command', '')}")
+
     level = TOOL_PERMISSION.get(name, "execute")
-    # 三级判定：read 无条件放行；execute 恒需确认（I9，白名单对它无效）；
-    # write 默认确认、AUTO_APPROVE 白名单可免。
+    # 四态判定（v0.10）：会话级档位优先，None 才看 .env 白名单。
+    # read 无条件放行；execute 只有一条豁免路（/approve all：显式 +
+    # 警告 + 仅会话，I9 精确化）；write 在 off/默认档需要确认。
     # （首版 bug：read 也被要求确认——白名单为空时连 list_dir 都要按 y，
     # 线上冒烟暴露；单测补 read 直通用例防回归）
-    needs_confirm = level != "read" and (
-        level == "execute" or level not in AUTO_APPROVE)
+    if _approve_override == "all":
+        needs_confirm = False
+    elif _approve_override == "write":
+        needs_confirm = level == "execute"
+    elif _approve_override == "off":
+        needs_confirm = level != "read"
+    else:
+        needs_confirm = level != "read" and (
+            level == "execute" or level not in AUTO_APPROVE)
     if needs_confirm:
         args_preview = ", ".join(f"{k}={str(v)[:60]!r}" for k, v in arguments.items())
         checker = confirm or _default_confirm

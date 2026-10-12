@@ -126,6 +126,27 @@ def parse_slash(user_input: str) -> tuple[str, str]:
     return key, (parts[1].strip() if len(parts) > 1 else "")
 
 
+def _print_approve(client, cfg, history, arg: str = "") -> None:
+    """/approve 处理器（v0.10）：无参显示当前档位；带 off/write/all 设置
+    会话级免确认档位。all 档的醒目警告 + 仅本会话有效是 I9"显式豁免"
+    要件的承载点（.env 白名单永远豁免不了 execute——静默豁免不存在）。"""
+    arg = arg.strip().lower()
+    if not arg:
+        print(f"[approve] 当前档位：{tools.get_auto_approve()}")
+        print("         档位说明：off=全部确认 | write=写文件免确认 | "
+              "all=含 bash 在内全免（仅本会话）")
+        return
+    if arg not in tools._APPROVE_LEVELS:
+        print(f"[approve] 未知档位 '{arg}'，可用：off | write | all")
+        return
+    tools.set_auto_approve(arg)
+    print(f"[approve] 已切换到档位：{arg}（仅本会话有效，重启回到 .env 默认）")
+    if arg == "all":
+        print("[approve] ⚠ bash 等执行级工具将不再弹出确认——请确认你清楚"
+              "当前环境里正在发生什么。危险命令清单（如 rm -rf /）仍在"
+              "确认之前拦截，但那是最后一道闸。")
+
+
 # REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
 # 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
 # 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
@@ -137,6 +158,8 @@ COMMANDS = {
                  lambda c, g, h, a="": print(context_report(context_probe(h), g))),
     "/status": ("查看扩展/工具/角色的装载状态",
                 lambda c, g, h, a="": _print_status()),
+    "/approve": ("查看/设置免确认档位：/approve off|write|all",
+                 _print_approve),
     "/q": ("退出（/quit、/exit 同义）",
            lambda c, g, h, a="": "quit"),
 }

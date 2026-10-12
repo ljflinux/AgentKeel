@@ -238,9 +238,12 @@ def test_load_all_real_dir_loads_guard():
         assert "guard" in loaded, loaded
         assert "tool_call" in extensions._hooks
         # guard 直接行为（AC17 的单元面）：危险命令 block，安全命令放行
+        #（v0.10 起清单收编进内核 tools.check_dangerous，口径从子串匹配
+        # 精确化——"rm -rf /tmp/x" 是合法清理命令不再误伤，拦截用例改用
+        # 真正的根目录目标；扩展 reason 带命令原文，断言不受影响）
         try:
             extensions.transform("tool_call",
-                                 {"command": "rm -rf /tmp/x"}, "bash")
+                                 {"command": "rm -rf /"}, "bash")
             raise AssertionError("危险命令应被拦截")
         except ExtensionBlock as e:
             assert "rm -rf /" in e.reason

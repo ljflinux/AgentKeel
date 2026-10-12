@@ -262,6 +262,175 @@ def test_react_prints_progress_and_elapsed():
     assert "[done]" in out, out
 
 
+# ══ ⑤ /approve 档位与内核危险命令层 ══════════════════════════════════════
+
+def test_approve_level_matrix():
+    """四态判定矩阵：override ∈ {off, write, all, None} × 工具级别
+    {read, write, execute}。用记录型 confirm 回调断言"门开没开"——
+    .env 白名单清空，单变量控制。"""
+    saved_override = tools._approve_override
+    saved_env = os.environ.get("AGENT_AUTO_APPROVE")
+    saved_whitelist = set(tools.AUTO_APPROVE)
+    try:
+        os.environ["AGENT_AUTO_APPROVE"] = ""
+        tools.AUTO_APPROVE.clear()
+
+        def gate(name, args, override):
+            tools._approve_override = override
+            asked = []
+            tools.execute_tool(name, args,
+                               confirm=lambda d: asked.append(d) or True)
+            return asked
+
+        # execute 级（bash，命令无害——只看确认门；all 档真执行 echo，无害）
+        assert len(gate("bash", {"command": "echo ok"}, "off")) == 1
+        assert len(gate("bash", {"command": "echo ok"}, "write")) == 1, \
+            "write 档不豁免 execute"
+        assert gate("bash", {"command": "echo ok"}, "all") == [], \
+            "all 档免确认（I9 的显式豁免路）"
+        assert len(gate("bash", {"command": "echo ok"}, None)) == 1
+        # write 级：off/默认要确认，write/all 免确认
+        tmp = os.path.join(tempfile.mkdtemp(prefix="ak_v10_ap_"), "x.txt")
+        assert len(gate("write_file", {"path": tmp, "content": "x"}, "off")) == 1
+        assert gate("write_file", {"path": tmp, "content": "x"}, "write") == []
+        # read 级在任何档位都不问（含比默认更严的 off）
+        for override in ("off", "write", "all", None):
+            assert gate("list_dir", {"path": "."}, override) == []
+    finally:
+        tools._approve_override = saved_override
+        if saved_env is None:
+            os.environ.pop("AGENT_AUTO_APPROVE", None)
+        else:
+            os.environ["AGENT_AUTO_APPROVE"] = saved_env
+        tools.AUTO_APPROVE.clear()
+        tools.AUTO_APPROVE.update(saved_whitelist)
+
+
+def test_set_auto_approve_validates():
+    """set_auto_approve 的输入校验：未知档位 ValueError；None = 清除覆盖。"""
+    saved = tools._approve_override
+    try:
+        tools.set_auto_approve("write")
+        assert tools._approve_override == "write"
+        tools.set_auto_approve(None)
+        assert tools._approve_override is None
+        try:
+            tools.set_auto_approve("everything")
+            raise AssertionError("未知档位应被拒绝")
+        except ValueError:
+            pass
+    finally:
+        tools._approve_override = saved
+
+
+def test_get_auto_approve_reflects_state():
+    """展示口径：会话覆盖时显示档位名；未覆盖时显示 .env 白名单现状。"""
+    saved = tools._approve_override
+    saved_whitelist = set(tools.AUTO_APPROVE)
+    try:
+        tools.AUTO_APPROVE.clear()
+        tools._approve_override = None
+        assert "未设置" in tools.get_auto_approve()
+        tools.AUTO_APPROVE.add("write")
+        assert "write" in tools.get_auto_approve()
+        tools._approve_override = "all"
+        assert tools.get_auto_approve() == "all"
+    finally:
+        tools._approve_override = saved
+        tools.AUTO_APPROVE.clear()
+        tools.AUTO_APPROVE.update(saved_whitelist)
+
+
+def test_dangerous_command_kernel_layer():
+    """内核级危险命令层：确认门之前、任何档位都拦——危险命令不该走到
+    确认门（confirm 回调被触达即失败）。正/反例都钉：rm -rf / 必拦，
+    rm -rf /tmp/build 这类合法清理不误伤（新精确口径的存在意义）。"""
+    dangerous = [
+        "rm -rf /", "rm -fr ~", "rm -rf /*", "rm -r -f /",
+        "mkfs.ext4 /dev/sda1", "dd if=/dev/zero of=/dev/sda",
+        "> /dev/sda", "format c:", "rd /s /q c:\\", "diskpart",
+    ]
+    for cmd in dangerous:
+        def _must_not_ask(description, _cmd=cmd):
+            raise AssertionError(f"危险命令不该走到确认门: {_cmd}")
+        out = tools.execute_tool("bash", {"command": cmd},
+                                 confirm=_must_not_ask)
+        assert "拦截" in out, (cmd, out)
+        assert cmd in out, "拦截文案应带命令原文，方便对账"
+
+    legal = ["rm -rf /tmp/build", "rm -rf ./dist", "rm file.txt",
+             "ls /", "dir c:\\", "rm -rf build"]
+    for cmd in legal:
+        asked = []
+        out = tools.execute_tool("bash", {"command": cmd},
+                                 confirm=lambda d: asked.append(d) or True)
+        assert "拦截" not in out, (cmd, out)
+        assert len(asked) == 1, f"合法命令应走正常确认门: {cmd}"
+
+
+def test_dangerous_block_survives_approve_all():
+    """/approve all 不能关闭危险命令层——这正是 B 案的硬约束：
+    免确认豁免的是'每次按 y'，不是'全部安全网'。"""
+    saved = tools._approve_override
+    try:
+        tools.set_auto_approve("all")
+        out = tools.execute_tool("bash", {"command": "rm -rf /"},
+                                 confirm=lambda d: True)
+        assert "拦截" in out, out
+    finally:
+        tools._approve_override = saved
+
+
+def test_guard_extension_uses_shared_list():
+    """guard 扩展收编后：block 语义保留，与内核同一份清单（扩展组合
+    内核能力是合法形态）；精确口径在扩展层同样成立——/tmp 子路径放行。"""
+    extensions._reset()
+    try:
+        loaded = extensions.load_all({})
+        assert "guard" in loaded, loaded
+        try:
+            extensions.transform("tool_call", {"command": "rm -rf /"}, "bash")
+            raise AssertionError("危险命令应被 guard 拦截")
+        except extensions.ExtensionBlock as e:
+            assert "rm -rf /" in e.reason, e.reason
+        out = extensions.transform("tool_call",
+                                   {"command": "rm -rf /tmp/build"}, "bash")
+        assert out == {"command": "rm -rf /tmp/build"}, "合法清理不该被误伤"
+    finally:
+        extensions._reset()
+
+
+def test_approve_command_show_and_warning():
+    """/approve 命令：无参显示当前档位；all 档带醒目警告与'仅本会话'
+    限定（I9 显式豁免的警示要件）；未知档位不改变状态。"""
+    import main as entry
+
+    saved = tools._approve_override
+    try:
+        tools._approve_override = None
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            entry.COMMANDS["/approve"][1](None, CFG, [], "")
+        assert "当前档位" in buf.getvalue()
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            entry.COMMANDS["/approve"][1](None, CFG, [], "all")
+        printed = buf.getvalue()
+        assert tools._approve_override == "all"
+        assert "仅本会话" in printed, printed
+        assert "拦截" in printed, "all 档警告必须说明危险清单仍在"
+
+        tools._approve_override = None
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            entry.COMMANDS["/approve"][1](None, CFG, [], "everything")
+        assert tools._approve_override is None, "未知档位不得改变状态"
+        assert "未知档位" in buf.getvalue()
+    finally:
+        tools._approve_override = saved
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
