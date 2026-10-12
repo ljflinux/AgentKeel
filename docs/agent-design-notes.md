@@ -72,6 +72,12 @@ Harness 让文本变成对世界的操作，再让世界的变化回流为新的
 之后再看 LangChain / Claude Code / Pi，看到的都是这 87 行的工程化放大。
 各家框架之争，本质是 Harness 设计之争（对照 7.6 Pi 的"极简内核"路线）。
 
+【术语的现实注脚（2026-10-12）】"Harness" 不是本书自造词，而是业界命名法——
+LangChain 的 DeepAgents 开篇自我介绍即 "The batteries-included **agent
+harness**"（并自述 "Inspired by Claude Code"）；腾讯开源的 Octop 更是把
+产品直接拆成 harness-agent / harness-gateway / harness-memory /
+harness-browser 四件。完整的分层生态链与逐项对照见 7.6 对照研究 2。
+
 ### 1.2 Agent 是闭环动态系统：S / P / LLM / Tool / δ
 
 **本节回答的问题：1.1 说清了 Agent 有哪些零件，但这些零件凭什么能
@@ -1239,10 +1245,12 @@ token 估算校准、裁剪前落 Memory、stream/多模态——见 5.6 待解�
   4. Python 侧沙箱的诚实取舍：Pi 不沙箱化靠信任，AgentKeel 学不学
   5. 事件最小集选哪些（before_llm_request 直接服务 5.2 预算管理）
   6. 图书叙事："极简内核 + 一切皆扩展"对照"大而全内置"的哲学之争
+     ——对照研究 2 后升级为三极：Pi 钩子 / Claude Code 分工 /
+     DeepAgents 组件可覆写
   7. 扩展运行位置：进程内（Pi 式，全信任高表达力）还是进程外 shell 钩子
      （Claude Code 式，最小接口强隔离）——初步倾向进程内，理由见下
 
-#### 对照研究：Claude Code Hooks vs Pi Extension（2026-10-10 会话）
+#### 对照研究 1：Claude Code Hooks vs Pi Extension（2026-10-10 会话）
 
 同源思想：**生命周期拦截**——内核在固定钩子点让出控制权，"策略"不属于
 内核。两套生态的事件与语义几乎一一对应，实现哲学恰好相反。
@@ -1287,6 +1295,79 @@ JSON 快照，表达力受限——改写工具入参可以，参与内核逻辑
 **v0.9 设计启示**：AgentKeel 走 Pi 的进程内路线（代码量小、一条主线好
 讲）；"Pi 统一 vs Claude Code 分工"整段对照进图书 7.6 章；exit2→stderr
 与 F8 的同构作为"拦截必须反馈"原则的例证。
+
+#### 对照研究 2：DeepAgents 与 Octop——第三种扩展哲学与 Harness 分层生态（2026-10-12 会话）
+
+来源：腾讯开源 Octop（TencentCloud/Octop，多用户多 Agent 自托管助手）
+与其 Harness 内核 langchain-ai/deepagents。用户观察："它的 harness 内核
+也是包装的开源 Agent：DeepAgents"——这句话本身就是分层生态的注脚。
+
+**Harness 分层生态链**——DeepAgents 的 FAQ 自己把三层说破（LangGraph 是
+图运行时 → create_agent 是最小 harness → Deep Agents 是 opinionated
+harness，"same building blocks, but bundled"）：
+
+```
+LangGraph           图运行时（循环本体）
+ └─ create_agent    最小 agent harness（LangChain）
+     └─ Deep Agents opinionated harness：文件系统/子代理/上下文管理/技能全内置
+         └─ Octop   产品组合：不造内核，包装 DeepAgents 再叠 Gateway/Memory/Browser
+```
+
+AgentKeel 自研的 while 循环对应 create_agent 那一层。图书定位直接用这条
+链：**看清最底下那层，上面三层都是包装**（呼应 1.1"各家框架之争，本质是
+Harness 设计之争"）。
+
+**Octop 四组件 ↔ AgentKeel 概念映射**：
+
+| Octop 组件 | 职责 | AgentKeel 对应 |
+|-----------|------|----------------|
+| harness-agent | 模型路由、工具、技能、对话检查点 | provider/router + tools + souls + `--resume`（messages 表即最简检查点） |
+| harness-gateway | 多平台 IM 归一为统一处理管线 | 无（SPEC §2 刻意只留 REPL）——Web/IM/Cron 共用一条 HarnessProcessor 链，"入口归一"的成品样例 |
+| harness-memory | 分层记忆 + 全文检索，随工作区迁移 | memory.py memories + FTS5 trigram；"分层"是我们没有的 |
+| harness-browser | CDP 浏览器自动化 | 无（7.7 预留） |
+
+两个同款架构选择值得写进图书：**单进程**（Octop ADR 001，重启后从控制面
+DB 重建全部状态——本项目"无并发、单进程"的刻意省略被证明能扛到产品级）；
+**专家即文件**（每个 Agent 工作区 = `SOUL.md + skills/`，与 v0.6
+souls/*.md 撞名——"Agent = Soul + Shared Runtime" 英雄所见略同，
+5.4 的独立佐证）。
+
+**扩展性第三哲学**：对照研究 1 里是"Pi 统一 vs Claude Code 分工"两极，
+DeepAgents 给出第三条路——不打钩子，而是 **batteries-included + 每块组件
+可 override/replace**（"Extend, override, or replace any piece without
+forking"，依赖注入式整体替换，不设事件面）：
+
+| 路线 | 机制 | 扩展者拿到什么 | 代价 |
+|------|------|----------------|------|
+| Pi 极简内核 | 事件钩子 + 能力注册 | 进程内活对象回调 | 装扩展 = 完全信任 |
+| Claude Code 专职分工 | hooks 拦截 / MCP 加工具 / Skills 注知识 | 进程外 shell + JSON 快照 | 机制林立、表达力受限 |
+| DeepAgents 大而全可覆写 | 组件可整体替换 | 内核对象模型的配置入口 | 扩展者须懂内核内部结构 |
+
+**DeepAgents 功能单 ↔ AgentKeel 逐条对账**（重合度高到可以逐项核）：
+
+| DeepAgents | AgentKeel 现状 |
+|-----------|----------------|
+| Sub-agents：隔离上下文窗口 | v0.6 一字不差——多层化（②）只需放开深度 + 派生机制，隔离模型不用动 |
+| 上下文管理：摘要长线程 | = v0.8 L3 |
+| 上下文管理：**offload 工具结果到磁盘** | **没有**——结果落盘换句柄，比 L1 截断更激进的进阶，5.2 候选续章 |
+| HITL：approve / **edit** / reject | v0.5 确认门缺 edit（审阅时改参数再放行）——差距点 |
+| Skills 按需加载 / 任意 MCP server 当工具 | 7.3 |
+| 安全："trust the LLM"，边界做在工具/沙箱层，不指望模型自律 | 与 7.2"沙箱≠沙盒"同款诚实 |
+
+**"重不重"的体感（讨论记录）**：DeepAgents 建在 LangChain + LangGraph
+之上，两层都是重依赖——LangChain 的抽象层（Runnable/链/模板/解析器）与
+LangGraph 的图运行时（state channel / reducer / checkpointer）把"发请求、
+收 tool_calls、循环"包了好几层，调试要看穿整条栈。AgentKeel 的选择是
+**只留协议层（openai SDK）、编排层手写**——协议薄且稳定值得用现成，
+编排是 Agent 灵魂所在、手写一遍才有判断力。但公平地说，"重"买到的是
+checkpoint/流式/HITL 持久化原语与模型无关路由；产品团队（如腾讯）选择
+包装而非自造是理性取舍——他们要的是交付速度。图书叙事：**协议层可买，
+编排层值得手写；手写的代价我们全记在故障表 F1-F20 里，这正是"看清再选"
+的学费单**。
+
+**对 v0.9 的直接验证**：Octop 规划中的 AgentTeams（"协调者自主调度、
+编排多位专家"）= ② 多层 SubAgent 的业界背书；③ 归档摘要接 recall ↔
+harness-memory 的分层召回是业界通行做法。
 
 ### 7.7 其他预留
 评测（eval）、多 Agent 协作、RAG、流式输出——各一行占位，有素材再立项。
@@ -1359,6 +1440,12 @@ JSON 快照，表达力受限——改写工具入参可以，参与内核逻辑
 - Pi 扩展系统两种能力形态解析（中文）：https://blog.mushroom.cv/blog/pi-agent-extension-design/
 - Agent 闭环动态系统五符号模型（S / P / LLM / Tool / δ）文章：用户提供，
   未注明公开出处（2026-10-08）——1.2 全节的母本
+- DeepAgents（langchain-ai/deepagents，"The batteries-included agent
+  harness"，自述 Inspired by Claude Code）README（2026-10-12）：
+  https://github.com/langchain-ai/deepagents
+- 腾讯 Octop（TencentCloud/Octop，多用户多 Agent 自托管助手，harness-agent
+  / gateway / memory / browser 四组件，内核包装 DeepAgents）README_CN
+  （2026-10-12）：https://github.com/TencentCloud/Octop
 
 ### 8.4 同项目其他文档
 
