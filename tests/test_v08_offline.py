@@ -519,8 +519,8 @@ def test_slash_command_registry_and_help():
     from contextlib import redirect_stdout
     import main as entry
 
-    assert set(entry.COMMANDS) == {"/help", "/context", "/status", "/q"}, \
-        entry.COMMANDS
+    assert set(entry.COMMANDS) == {"/help", "/context", "/status",
+                                   "/approve", "/q"}, entry.COMMANDS
     assert entry.COMMANDS["/q"][1](None, CFG_BIG, []) == "quit"
 
     buf = io.StringIO()

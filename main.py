@@ -54,7 +54,7 @@ from soul import list_souls, load_soul, max_subagent_depth   # v0.10：角色视
 
 # 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
 # 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
-VERSION = "v0.9"
+VERSION = "v0.10"
 
 
 def compact_history(client, cfg, history: list) -> list:

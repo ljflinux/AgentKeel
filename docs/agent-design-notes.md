@@ -1147,6 +1147,69 @@ fit_context 则是 5.2 预算分级的最简 L2 实现（超了就砍）+ L4 兜
    特有参数（如智谱 thinking）未建模
 4. temperature 等调用参数的跨厂商语义差异（同名参数不同分布）未处理
 
+### 5.7 成本工程：cache 快照、观测投影、平台事实注入【已实现 ✅ v0.10】
+
+（2026-10-12 当日定稿当日实现。这一节回答三个"不功能、但致命"的问题：
+钱花在哪、Agent 跑起来像什么、为什么专家看起来很蠢。）
+
+**① prompt cache 前缀稳定性（SPEC I20）**
+
+前缀缓存（provider 侧自动）：请求的 messages 前缀与近期请求逐字相同
+→ 命中缓存按缓存价计费（远低于全价）。system prompt 是最长、最稳定
+的候选前缀——**前缀缓存是"不要动前缀"的纪律**。
+
+本项目两大隐形杀手（都不报错，只是默默全价计费）：
+1. **分钟级时间戳**：环境块里"当前时间"每次 build 都变 → 每条请求
+   的 system prompt 都不同 → 缓存永远不命中
+2. **热记忆现查**：每次 build_system_prompt 都打一次 SQLite 查记忆
+   → 注入内容随库漂移 → 同样杀前缀
+
+修复 = **快照语义**：环境块与热记忆会话内只采一次（模块级
+`_env_snapshot`/`_memory_snapshot`，首次 build 时冻结），SubAgent
+（include_memory=False）既不读也不写快照——否则 SubAgent 先启动会把
+空前缀冻结成整个会话的前缀（快照的写时机本身就是个坑）。`[llm]` 行
+打印 `cache=<cached_tokens>`（usage.prompt_tokens_details）做命中率
+对账；端点没给就不打印，不编造。
+
+对账闭环（v0.4 文档承诺"启动时注入，会话内不刷新"，直到 v0.10 才在
+代码层面成立——**文档承诺与代码事实的漂移，靠观测行才能发现**）。
+
+诚实边界：L2 滑窗 / L3 压缩必然重置缓存（前缀变了）——压缩的成本
+不是缺陷；不做显式 Context Caching API，端点自动前缀缓存已够用。
+
+**② /status：观测是投影，不是第二份状态**
+
+装载状态报表全部**现算**：已加载扩展名（`loaded_names()`）、钩子归属
+（`_hooks` 本就存 (扩展名, 回调) 元组——零新增状态）、工具来源表
+`_TOOL_ORIGIN`（core / builtin / 扩展名，register_tool 落笔，幂等
+重注册不覆盖）、souls 花名册 + 深度上限。若为报表另存一份缓存表，
+它必然漂移、必然在最重要的时候说谎（I14"报表不造状态"的观测版）。
+
+**③ 节奏观测：诚实的进度条**
+
+每层独立计时（Lead 与每个嵌套 SubAgent 各自 monotonic 起点毫秒无关）；
+iter 行 `n/max + 进度条 + 已耗时`、工具行 ⏱ 前缀、完成行与每轮
+`[done]` 总耗时。两个"不"：
+- **不做 ETA**：LLM 每轮耗时方差太大，预测即编造——进度条分母只用
+  可预测的 max_iterations
+- **不做热键**：input() 阻塞读做不了按键事件（重写 msvcrt 不值得），
+  用 /approve 命令替代——做不到的事明说，不装做到了
+
+**④ 平台事实注入：专家不蠢，是瞎**
+
+实录：devops/analyst 专家在 Windows 上直接跑 sed 连败两次才想起
+wsl；对着不存在的 K8s 集群反复巡检。专家不缺领域知识，缺"先确认
+环境再动手"的公共本能。v0.10 两刀：
+1. **环境块自述 OS/shell**——`platform.system()` 进程内一行代码
+   就能拿到的事实，注入优于让模型用失败去试出来。Windows 下
+   明说"bash 工具实走 cmd.exe，POSIX 命令需 wsl bash -c 或 PowerShell"
+2. **公共工作纪律由 runtime 追加到所有角色**（先验证目标可达；同类
+   失败两次必须换方法；写命令前看平台说明）——关键坑：Soul 的
+   system **整体替换** base prompt，纪律写进 AGENT_BASE_PROMPT 到
+   专家就丢；放 runtime 追加层才全角色可达。delegate 的 task 描述
+   同时要求写明环境约束（专家只看得到 task 字符串，上下文不写进去
+   就是没带过去）
+
 ---
 
 ## 6. 设计原则提炼（写书的观点矿）
@@ -1191,6 +1254,15 @@ fit_context 则是 5.2 预算分级的最简 L2 实现（超了就砍）+ L4 兜
 token 估算校准、裁剪前落 Memory、stream/多模态——见 5.6 待解决问题。）
 
 ### 7.2 安全与 HITL（人在回路）
+（部分毕业：待 brainstorm #1 权限分级 → v0.5 三级落地；#2 确认门交互
+（y/N + 配置白名单）→ v0.5 落地、v0.10 /approve 档位化（off/write/all
+会话级覆盖）；#4 越权反馈 → v0.5 起拦截文案回模型。v0.10 附带一条
+架构裁决：**危险命令黑名单住内核不住扩展**——"免确认档位全开仍要拦
+rm -rf /"这条硬约束，不能押在用户可卸载的 guard 扩展上；内核
+check_dangerous 在确认门之前、任何档位都拦，guard 扩展降级为委托
+同一份清单（两层防御一个事实源）。rm 特判逐 token 解析防误杀
+（`rm -rf /tmp/build` 是合法清理）。#3 粒度、#5 注入/投毒、#6 审计、
+#7 叙事仍开放。）
 - **范围**：工具权限分级、敏感操作确认门、写操作审批流
 - **接口点**：tools.py 现有 AGENT_WORKSPACE 沙箱；execute_tool 唯一收口
   （插审批钩子的天然位置）
@@ -1436,6 +1508,8 @@ harness-memory 的分层召回是业界通行做法。
 | 5.4 Subagent 专家架构 | 用户提供的 AI SRE Team 设计稿（Lead+4 专家/Soul+Runtime/证据模型/分层状态机/演进路径） | 2026-10-08 用户提供 |
 | 5.5 范式路由 | 两范式实测对比（1.3）+ Router 接口设计 | 2026-10-08 会话讨论 |
 | 5.6 Provider 层 | provider.py ~200 行；GLM 官方模型概览窗口数字；429/1113 端点对照实测；GLM-5.3-Flash 路由（用户确认+实测） | 2026-10-08 实现并冒烟 |
+| 5.7 成本工程 | runtime.py 快照（_env_snapshot/_memory_snapshot）；provider.py cached_tokens 对账行；main.py /status 投影 + 耗时；react.py 进度条；tools.py _TOOL_ORIGIN/_approve_override/check_dangerous | 2026-10-12 实现（v0.10，105 单测全绿） |
+| 7.2 安全与 HITL（部分毕业） | tools.py 三级权限/确认门/AUTO_APPROVE（v0.5）；/approve 三档 + check_dangerous 内核层（v0.10） | 2026-10-12 |
 
 ### 8.2 中英术语表
 

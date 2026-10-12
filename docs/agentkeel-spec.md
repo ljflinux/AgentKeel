@@ -248,7 +248,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I6 | 【v0.4】Router 任何解析失败兜底 mode=react，reason 说明兜底原因 | 单测 |
 | I7 | 【v0.4】两内核对任何输入的最终回答必须是非空字符串 | AC6 |
 | I8 | 【v0.5】沙箱逃逸不得发生：文件写/执行类操作的目标必须在工作区内（校验失败直接拒绝，不产生部分写入） | 单测（越界路径拒绝） |
-| I9 | 【v0.5】危险操作未经确认不得执行：execute 级恒需人工确认，AUTO_APPROVE 对其无效；拒绝路径不得执行、不得抛异常 | 单测（恒触发回调 + 拒绝后不落盘） |
+| I9 | 【v0.5】危险操作未经确认不得执行：execute 级恒需人工确认，AUTO_APPROVE 对其无效；拒绝路径不得执行、不得抛异常。【v0.10 精确化】（先例同 I12 改写）execute 不可被**静默**免确认——豁免三要件：显式命令（/approve all）+ 醒目警告 + 仅本会话有效（重启回 .env 默认）；.env 白名单永远豁免不了 execute；危险命令清单（内核 check_dangerous）在确认门之前生效、任何档位都拦 | 单测（四态档位矩阵 × read/write/execute；危险命令确认门前拦截、confirm 不触达；/approve all 下 rm -rf / 仍拦） |
 | I12 | 【v0.6】递归深度硬性 = 1：SubAgent 的工具表在任何白名单配置下都不含 delegate。【v0.9 改写】深度公式：深度 d 的 Agent 拥有 delegate 当且仅当 d < MAX_SUBAGENT_DEPTH（默认 2，最小钳到 1）；超出深度的白名单声明同样裁掉；白名单双防线（schema 裁剪 + execute_tool 硬校验）同时生效 | 单测（深度矩阵：MAX=1/2 × 各深度；白名单写了也剔除；MAX=1 时与 v0.6 行为一致） |
 | I13 | 【v0.7】长期记忆全角色共享一张表，每条必带 author 溯源：Lead 记的 author='lead'，SubAgent 干活期间记的 author='subagent:<名字>'（delegate 挂载/还原） | 单测（author 跟踪切换） |
 | I14 | 【v0.7】存档 ≠ 回灌：messages 表全量落库（含 SubAgent 过程，agent 列标记），但 load_messages 只返回 lead 侧 QA 骨架；SubAgent 上下文不自动注入记忆（需要时自己 recall）。【v0.8 精确化 → 存档 ≠ 全量回灌】压缩投影也不回写：compaction 的 `[历史摘要]` 替换只在内存生效，不落库不改存档，下次 resume 从全量重来 | 单测（subagent 消息不出现在重放中 + include_memory 投影 + 压缩后 DB 行数不变） |
@@ -257,6 +257,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I17 | 【v0.9】扩展注册原子性：register_tool 成功后 TOOL_SCHEMA / TOOL_FUNCTIONS / TOOL_PERMISSION 三表同见同名工具；permission 缺省 "execute"（默认最严，安全侧失配） | 单测（注册后三表同查同名 + 缺省权限断言） |
 | I18 | 【v0.9】block 必须有反馈：ExtensionBlock 的 reason 必须送达该看见的一方——tool_call 拦截 → reason 作为工具结果回模型；before_llm_request 拦截 → reason 作为本轮回答；不得静默吞掉（F8"拦截必须给模型可消化的反馈"的制度化） | 单测（两条 block 路径各自收到 reason 文案） |
 | I19 | 【v0.9】recall 结果必须带来源标签：【记忆】与【会话摘要】可分辨，摘要条目含 session_id 与日期——出处不明的检索结果不可采信 | 单测（双来源命中各带标签；无摘要会话不出现） |
+| I20 | 【v0.10】会话内 system prompt 前缀稳定：环境块与热记忆快照只采一次（首条请求时刻），此后构建结果逐字相同——中途 remember、跨分钟边界都不得改变前缀（provider 前缀缓存命中的前提）；SubAgent 的 include_memory=False 不读也不写记忆快照（先启动不得把空前缀固化） | 单测（两次构建全等 + reset 后重采到新偏好 + SubAgent 不固化记忆快照） |
 
 
 ## 13. Acceptance Criteria
@@ -284,6 +285,9 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC17 | 【v0.9】示例扩展 guard.py 已加载 | bash 命令含禁止模式 / 正常命令 | 禁止：命令不执行，模型收到拦截 reason 文案（I18）；正常：照常执行 |
 | AC18 | 【v0.9】MAX_SUBAGENT_DEPTH=2 | Lead 派 pm、pm 派 analyst | 三层链路跑通；author 链 = subagent:pm>analyst；analyst（深度 2）工具表无 delegate；MAX=1 时行为与 v0.6 完全一致（回归） |
 | AC19 | 【v0.9】已归档会话的摘要含关键词 X | recall("X") | 结果含【会话摘要 session=… 日期】标签命中；无摘要会话不出现；记忆命中带【记忆】标签（I19） |
+| AC20 | 【v0.10】同一会话连续两轮对话（跨过分钟边界，中途 remember 过偏好） | 对比两轮请求的 system prompt | 逐字相同（I20 快照）；[llm] 行的 cache= 值随端点命中可见；reset_prompt_cache 后重采到新偏好 |
+| AC21 | 【v0.10】REPL 执行 /status | 查看装载状态 | 报出已加载扩展、事件钩子归属、工具名 ← 来源（core/builtin/扩展名）· 权限、souls 花名册与 MAX_SUBAGENT_DEPTH |
+| AC22 | 【v0.10】/approve all 生效后执行 bash | 无害命令（echo）/ 危险命令（rm -rf /） | 前者免确认直接执行且本轮内不再弹确认；后者仍被内核危险层拦截（文案带命令原文与命中理由），confirm 回调不触达；重启后档位回 .env 默认 |
 
 
 ## 14. SLO
@@ -316,7 +320,9 @@ set 的那套）；③ 边界自查：本版新增的每个外部交互（网络
 N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。运维面
 = .env 分组键（示例全集见 .env.example）：接入四键 LLM_*（v0.3，含 v0.9
 LLM_TIMEOUT）；工具密钥 TAVILY_*/QWEATHER_*；循环 MAX_ITERATIONS；安全
-AGENT_AUTO_APPROVE / AGENT_WORKSPACE（v0.5）；记忆 AGENT_MEMORY_DB
+AGENT_AUTO_APPROVE / AGENT_WORKSPACE（v0.5；【v0.10】运行中可经 /approve
+off|write|all 做会话级覆盖——.env 是默认值不是天花板，豁免 execute 只此
+一路且不落盘）；记忆 AGENT_MEMORY_DB
 （v0.7）；压缩 COMPACTION_THRESHOLD（v0.8）；派生深度 MAX_SUBAGENT_DEPTH
 （v0.9）。全部键缺省可跑，显式配置是调优不是门槛。
 
@@ -329,7 +335,12 @@ AGENT_AUTO_APPROVE / AGENT_WORKSPACE（v0.5）；记忆 AGENT_MEMORY_DB
 静默）；按需：REPL 斜杠命令（注册表制，/help 的列表即注册表：/context
 分门别类报表 / /q 退出；provider.context_report 纯投影，
 分类判据 role+内容前缀，零额外状态；探针口径 system+history 与压缩触发同
-视角）。无 metrics/trace（诚实 N/A）。演进位：【v0.4】Router 的 reason
+视角）。【v0.10】成本与节奏观测——[llm] 行追加 cache=（端点上报的
+cached_tokens，缓存命中率的直接对账单，缺省不打印）；iter 行 n/max +
+进度条 + 已耗时（分母只有 max_iterations 可预测，不做 ETA）；工具行
+⏱ 前缀、react 完成行与 main 每轮 [done] 总耗时（每层独立计时）；
+/status 装载状态投影（扩展/钩子归属/工具来源/角色与深度）。
+无 metrics/trace（诚实 N/A）。演进位：【v0.4】Router 的 reason
 字段持久化 = 第一个评估数据源（→7.7 评测）。
 
 ## 18. Evolution
@@ -346,7 +357,47 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 【v0.9】Extensions 正式化 + 多层 SubAgent + 归档摘要接入 recall ✅
 （register() + execute_tool 收口 + confirm 回调注入已是其原型；
 "递归深度"重开并以深度公式收官；捎带 LLM_TIMEOUT——详见下方设计定稿，
-实现纪要见素材库 7.6；离线单测全仓 88 项全绿）。
+实现纪要见素材库 7.6；离线单测全仓 88 项全绿）→
+【v0.10】成本/观测/环境认知/审批四件套 ✅（cache 快照 I20 + /status +
+耗时进度 + 环境纪律 + /approve 与内核危险层 I9 精确化——详见下方设计
+定稿；离线单测全仓 105 项全绿）。
+
+【v0.10 设计定稿】✅（2026-10-12 定稿并当日实现）：
+- **① cache 快照**：system prompt 是 provider 前缀缓存的最长前缀，
+  分钟级时间戳与每 call 现查的热记忆是两大隐形杀手——v0.4 起文档
+  承诺的"启动时注入，会话内不刷新"直到本版才在代码层面成立（此前
+  每次 build_system_prompt 都重新采集）。环境块与热记忆会话内只采
+  一次（I20），[llm] 行打 cached_tokens 对账。诚实边界：L2 滑窗/L3
+  压缩必然重置缓存（前缀变了），这是压缩的成本不是缺陷；不做显式
+  Context Caching API——端点侧自动前缀缓存已覆盖本项目场景。
+- **② /status**：装载状态纯投影——已加载扩展、钩子归属（_hooks 本就
+  存 (扩展名, 回调) 元组，零新增状态）、工具来源（新表 _TOOL_ORIGIN：
+  core / builtin / 扩展名，register_tool 落笔）、souls 花名册与深度。
+  报表是投影不是第二份状态（I14 哲学的观测版）。顺带：斜杠命令
+  支持带参（parse_slash 首词 + 剩余），处理器签名统一 +arg。
+- **③ 耗时与进度**：每层（Lead / 每个嵌套 SubAgent）独立计时；
+  iter 行 n/max + 进度条 + 已耗时，工具行 ⏱ 前缀，react 完成行与
+  main 每轮 [done] 总耗时。进度条分母只有 max_iterations——LLM 每轮
+  耗时方差太大，不做 ETA（诚实的进度条优于编造的预计时间）。
+  无快捷键：input() 阻塞读做不了按键事件（msvcrt 重写不值得，
+  /approve 即可），诚实记录取舍。
+- **④ 环境认知**：环境块自述 OS/shell（Windows：bash 工具实走
+  cmd.exe，POSIX 命令需 wsl bash -c 或 PowerShell 等价物）——平台
+  差异属"进程内已知且零成本"的环境事实（§4-9 判据），注入优于让
+  模型踩坑（sed 直败实录）。公共工作纪律（先验证目标可达再动手；
+  同类失败两次必须换方法）由 runtime 追加到**所有角色**——Soul 的
+  system 整体替换 base，纪律放 base 到专家就丢。delegate 的 task
+  描述要求写明环境约束。教训：专家不缺领域知识，缺"先确认环境再
+  动手"的公共本能（对着不存在的 K8s 集群反复巡检实录）。
+- **⑤ /approve（B 案）+ 内核危险层**：off/write/all 三档会话级覆盖
+  （tools._approve_override，None = 跟随 .env）；I9 精确化——execute
+  不可被**静默**免确认，豁免三要件 = 显式命令 + 醒目警告 + 仅本会话。
+  硬约束"免确认后仍要过滤 rm -rf /"由内核级 check_dangerous 承载：
+  确认门之前、任何档位都拦——安全底线不住在可卸载的扩展里；guard
+  扩展收编共享清单（两层防御一个事实源）。rm 用逐 token 特判替代
+  子串匹配：flag 可拆分（-r -f）/长写（--recursive）/带路径前缀，
+  目标对灾难名单校验——"rm -rf /tmp/build" 不再被子串口径误杀
+  （宁可少拦不可误伤，合法清理命令是高频操作）。
 
 【v0.9 设计定稿】✅（2026-10-12 定稿并当日实现，对照研究 1/2 直接输入）：
 - **① Extensions 正式化**：进程内路线（对照研究 brainstorm 第 7 项拍板）。

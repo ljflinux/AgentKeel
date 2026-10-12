@@ -9,6 +9,106 @@
 
 ---
 
+## v0.10 — 成本 / 观测 / 环境认知 / 审批四件套（2026-10-12）
+
+本版回答的问题："**为什么我的 bill 这么贵、黑盒跑起来像什么样子、
+专家为什么对着不存在的 K8s 反复巡检、能否少按几次 y 又不出事？**"
+四个问题同日定稿同日实现。设计输入 = 素材库对照研究 3（prompt
+cache 前缀稳定性 / 观测行设计 / 平台事实注入 / HITL 档位化）；
+SPEC I9 精确化（先例：I12 的 v0.9 改写）。
+
+### 变更
+- **① cache 快照（I20）**：system prompt 是 provider 前缀缓存的最长
+  前缀，两大隐形杀手——分钟级时间戳（每次变化）与热记忆现查（每次
+  build_system_prompt 都打库）。修复：环境块与热记忆会话内只采一次
+  （模块级 `_env_snapshot`/`_memory_snapshot`），`reset_prompt_cache()`
+  供测试换库后强制重采；SubAgent（include_memory=False）既不读也不
+  写快照——否则 SubAgent 先启动会把空前缀冻结成会话前缀；
+  `[llm]` 行打 `cache=<cached_tokens>` 对账（端点没给就不打印，
+  不编造）。诚实边界：L2 滑窗 / L3 压缩必然重置缓存（前缀变了），
+  这是压缩的成本不是缺陷；不做显式 Context Caching API——端点侧
+  自动前缀缓存已覆盖本项目场景
+- **② /status**：装载状态**纯投影**（I14 哲学的观测版——报表不造
+  第二份状态）：已加载扩展（`loaded_names()`）、钩子归属（`_hooks`
+  本就存 (扩展名, 回调) 元组，零新增状态）、工具来源（新表
+  `_TOOL_ORIGIN`：core / builtin / 扩展名，register_tool 落笔，幂等
+  重注册不覆盖）、souls 花名册 + MAX_SUBAGENT_DEPTH。顺带：斜杠命令
+  支持带参（`parse_slash` 首词 + 剩余；/quit /exit 归一 /q），
+  处理器签名统一 `(client, cfg, history, arg="")`
+- **③ 耗时与进度**：`time.monotonic()` 每层独立计时（Lead 与每个
+  嵌套 SubAgent 各自的表）；iter 行 `[iter n/max · 耗时 ▕进度条▏]`，
+  工具行 ⏱ 前缀，react 两条出口与 main 每轮 `[done] 总耗时`。
+  进度条分母只有 max_iterations——LLM 每轮耗时方差太大，**不做
+  ETA**（诚实的进度条优于编造的预计时间）。无快捷键：input() 阻塞
+  读做不了按键事件，/approve 即可（取舍记录在案）
+- **④ 环境认知**：环境块自述 OS（`platform.system()` + release）与
+  shell（Windows：bash 工具实走 cmd.exe——sed/grep 等 POSIX 命令需
+  `wsl bash -c "…"` 或 PowerShell 等价物；POSIX：直接用）。公共
+  工作纪律三条（先验证目标可达再动手；同类失败两次必须换方法；写
+  命令前先看平台/shell 说明）由 **runtime 追加到所有角色**——Soul
+  的 system 整体替换 base，纪律放 AGENT_BASE_PROMPT 到专家就丢
+  （本次修复的核心动机：sed 直败、对不存在的 K8s 反复巡检实录）。
+  delegate 的 task 描述要求写明环境约束——专家只看得到 task 字符串
+- **⑤ /approve（B 案）+ 内核危险层（I9 精确化）**：会话级三档覆盖
+  `off`（一切要确认）/`write`（写豁免、execute 仍确认）/`all`
+  （全豁免），`tools._approve_override`，None = 跟随 .env 默认；
+  仅本会话生效（重启回 .env），all 档设置时打印醒目警告。
+  I9 从"execute 一律确认"精确化为"execute 不可被**静默**免确认"
+  ——豁免三要件：显式命令 + 醒目警告 + 仅本会话。硬约束"免确认后
+  仍要过滤 rm -rf /"由**内核级** `check_dangerous` 承载：确认门
+  之前、任何档位都拦——**安全底线不住在可卸载的扩展里**；guard
+  扩展收编为委托同一份清单（两层防御一个事实源）。rm 用逐 token
+  特判（`_check_rm`）替代子串匹配：flag 可拆分（`-r -f`）/长写
+  （`--recursive`）/带路径前缀（`/usr/bin/rm`），目标对灾难名单
+  （`/`、`~`、`/*` 等）校验——`rm -rf /tmp/build` 不再误杀
+  （宁可少拦不可误伤，合法清理是高频操作）
+
+### SPEC 同步
+§12 I9 精确化改写 + I20；§13 AC20-AC22；§16 AGENT_AUTO_APPROVE 注
+"/approve 会话级覆盖"；§17 观测面 v0.10 段；§18 演进顺序 + 设计定稿。
+
+### 测试
+- 新增 tests/test_v10_offline.py **17 项**：快照稳定（中途 remember
+  不变 / reset 重采）、平台 shell 自述（按 platform 实测断言）、
+  纪律达全角色（Lead + SubAgent）、cached_tokens 有则打印无则缺省、
+  delegate schema 环境约束、_TOOL_ORIGIN 登记与幂等不覆盖、/status
+  投影全字段（经 COMMANDS 注册表走 REPL 同路径）、parse_slash 带参
+  与别名、fmt_elapsed 三刻度、react 进度行（单轮无 iter / 工具轮
+  n/max + 进度条 + ⏱）、四态判定矩阵 × 三级别（记录型 confirm
+  断言门开没开）、set_auto_approve 校验、get_auto_approve 展示口径、
+  危险命令内核层（10 反例 confirm 不触达 + 命令原文入文案；6 正例
+  含 `rm -rf /tmp/build` 走正常门）、approve all 不关危险层、guard
+  共享清单、/approve 命令展示与警告
+- 更新 test_v07_offline.py 1 项（换库后 reset_prompt_cache）、
+  test_v08_offline.py 1 项（命令表新增 /status /approve）、
+  test_v09_offline.py 1 项（guard 用例改用真根目录目标——v0.10
+  精确口径下 /tmp 子路径是合法清理）
+- 全仓 8 套 **105 项离线单测全绿**（pytest 与裸脚本双可跑），无回归
+
+### 学习要点（素材库 3 / 5.2 / 5.4）
+- **前缀缓存是"不要动前缀"的纪律**：最贵的 bug 是每条请求悄悄改
+  system prompt（时间戳、现查记忆）——缓存杀手从不报错，只是默默
+  全价计费。快照语义 = 会话内注入内容不可变
+- **观测不造第二份状态**：报表是事实源的投影（I14 观测版）——
+  /status 全部现算，缓存表必然漂移说谎
+- **诚实的进度条**：分母只有可预测的（max_iterations）；ETA 编造
+  不如不显示。无法观测的（input() 阻塞读）明说做不到，不装
+- **平台差异是零成本环境事实**：进程内 `platform.system()` 就知道
+  的事不该让模型用两次失败去试出来——注入优于踩坑
+- **安全底线的位置**：可卸载的扩展装不下不可绕过的底线；两道闸
+  可以共享一份事实源（内核层拦"绝不可跑"，扩展层演示"如何表态"）
+- **权限设计防"静默降级"**：I9 精确化的本质是"豁免必须显式"——
+  三要件缺一，免确认就从便利滑向隐患
+
+### v0.10 诚实边界
+缓存快照是会话级不是进程级（新会话重新采集，这是正确语义）；
+L2/L3 触发即缓存重置（无显式 Context Caching API 对接）；进度条
+无 ETA 无热键（input() 阻塞读的平台限制）；危险清单是黑名单思路，
+挡得住 rm -rf / 挡不住所有花样（演示防线非安全产品）；/approve
+覆盖不落盘（重启回 .env 默认——这是特性不是缺陷）。
+
+---
+
 ## v0.9 — Extensions 正式化 + 多层 SubAgent + 归档摘要接入 recall（2026-10-12）
 
 本版回答的问题："**怎么加能力而不改内核？一个专家能不能再派专家？
