@@ -39,6 +39,7 @@ setup_utf8_console()
 
 from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
 import compaction                                # v0.8：预算 L3 上下文压缩
+import extensions                                # v0.9：扩展机制
 import memory                                    # v0.7：记忆层
 import subagent                                  # SubAgent 派生（v0.6）
 from provider import (ContextWindowExceededError, LLMUnavailableError,
@@ -214,6 +215,10 @@ def main():
     subagent.set_context(client, cfg, max_iter, session_id=session_id)
     subagent.register()
 
+    # v0.9：扩展发现与加载。COMMANDS 传入供 register_command 挂载
+    # （REPL 命令注册表是扩展的合法落点）；I16 保证坏扩展只跳过不拦启动
+    extensions.load_all(commands=COMMANDS)
+
     print(f"[AgentKeel {VERSION} — Router] provider={cfg.provider} | model={cfg.model} "
           f"| context_window={cfg.context_window} | session={session_id} "
           f"| memdb={memory.db_path()}")
@@ -229,6 +234,10 @@ def main():
     history = memory.load_messages(session_id) if args.resume else []
     if history:
         print(f"[Agent] 已恢复会话 {session_id}（{len(history)} 条历史消息）。\n")
+
+    # v0.9：session_start 钩子——启动注入全部完成后、REPL 开始前。
+    # 扩展在此做一次性准备（建目录/读配置/打招呼），notify 语义
+    extensions.emit("session_start")
 
     while True:
         try:
@@ -319,6 +328,12 @@ def main():
 
     # M4：退出前归档（EOF / /q / Ctrl+C 三个出口汇合于此）
     exit_archive(client, cfg, session_id)
+    # v0.9：session_end 钩子——归档之后（扩展看到的是最终完整状态）。
+    # Ctrl+C 纪律与 F20 同款：出口动作的取消信号只取消动作，不裸崩
+    try:
+        extensions.emit("session_end")
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

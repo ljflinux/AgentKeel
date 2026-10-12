@@ -1,14 +1,15 @@
-"""SubAgent 派生（v0.6）——Lead 通过 delegate 工具创建专家实例。
+"""SubAgent 派生（v0.6 建立，v0.9 重构为扩展注册）——Lead 通过 delegate 工具创建专家实例。
 
-这是素材库 5.4「Multi Role」的最简实现：Lead（默认主 Agent）看到 delegate
+这是素材库 5.4「Multi Role」的实现：Lead（默认主 Agent）看到 delegate
 工具后自主决定"派谁、干什么"（5.4.4 Lead 路由）；专家是 Soul 文件实例化
 出的 SubAgent，干完活只把最终结论交回来。
 
-两个设计决策值得展开（图书素材）：
+核心设计决策（图书素材）：
 
-1. register() 是 7.6 Extensions「向核心注册新能力」的原型位：
-   新增一个工具 = 调一个函数，原子注册三张表（schema 喂模型 / functions
-   供执行 / permission 定权限），不改任何既有代码。
+1. register() 经 extensions.builtin 注册（v0.9 重构）：新增一个工具 =
+   调一次 register_tool，原子注册三张表。v0.6 时本模块自己搬三张表
+   （Extensions 的"原型位"），v0.9 起正式降格为"第一个扩展"——内置
+   功能与第三方扩展走完全相同的注册通道，机制的正确性由同一个实现保证。
 
 2. 上下文隔离（5.4.3 Context Projection 的收益面）：SubAgent 的 messages
    从零开始，只把最终结论字符串回传 Lead——专家的中间过程（搜索结果、
@@ -17,8 +18,9 @@
 递归深度：SubAgent 的工具表强制剔除 delegate（见 soul.tools_for_soul
 的深度 1 硬约束 + execute_tool 的 allowed_tools 校验，双保险）。
 """
-from soul import list_souls, load_soul, tools_for_soul
+from soul import list_souls, load_soul
 from react import run_react
+import extensions
 import memory
 import tools
 
@@ -79,16 +81,12 @@ def delegate(soul: str, task: str) -> str:
     return answer
 
 
-def register() -> None:
-    """把 delegate 工具原子注册进全局三张表（幂等，可重复调用）。
-
-    soul 参数用 enum 限定为当前 souls/ 目录下的角色名——模型在 schema 里
-    直接看到合法值，选错名字的概率大幅下降（能力说明书自解释）。
-    """
-    if any(t["function"]["name"] == "delegate" for t in tools.TOOL_SCHEMA):
-        return   # 已注册（重入保护）
-
-    tools.TOOL_SCHEMA.append({
+def _delegate_schema() -> dict:
+    """构建 delegate 工具的 schema。soul 参数用 enum 限定为当前 souls/
+    目录下的角色名——模型在 schema 里直接看到合法值，选错名字的概率
+    大幅下降（能力说明书自解释）。每次注册现扫目录（注册发生在启动时，
+    目录内容此后不变）。"""
+    return {
         "type": "function",
         "function": {
             "name": "delegate",
@@ -112,7 +110,16 @@ def register() -> None:
                 "required": ["soul", "task"],
             },
         },
-    })
-    tools.TOOL_FUNCTIONS["delegate"] = delegate
-    # read：派活本身零风险；风险在 SubAgent 内部，那里有自己的确认门
-    tools.TOOL_PERMISSION["delegate"] = "read"
+    }
+
+
+def register() -> None:
+    """把 delegate 工具经 extensions.builtin 注册进全局三张表（幂等）。
+
+    v0.6 时本函数自己搬三张表——那是 7.6 Extensions 的"原型位"；v0.9
+    Extensions 正式化后，它降格为 register_tool 的第一个调用者：重入
+    保护、三表原子性（I17）都由 extensions 层的同一份实现保证，本函数
+    只负责"内置功能也走扩展通道"这件事本身。
+    """
+    extensions.builtin.register_tool(_delegate_schema(), delegate,
+                                     permission="read")

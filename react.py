@@ -21,6 +21,7 @@ from provider import chat_completion, fit_context
 from runtime import build_system_prompt
 from soul import Soul, tools_for_soul
 from tools import TOOL_FUNCTIONS, TOOL_SCHEMA, execute_tool, parse_tool_arguments
+import extensions
 
 
 def run_react(user_input: str, client, cfg, max_iterations: int,
@@ -78,6 +79,13 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
         # LLM 调用统一走 provider 收口（进度打印/重试/异常翻译都在那里）；
         # 本层不再直接触碰 SDK。断连多次失败会抛 LLMUnavailableError，
         # 由入口 main.py 兜底——循环本体不负责网络恢复策略（SPEC F1）
+        # before_llm_request 钩子（v0.9）：transform 可整体替换 messages，
+        # block 短路本轮——reason 作为最终回答返回（I18：拦截必须有反馈，
+        # 走正常返回路径才能被打印、落库、被用户看见）
+        try:
+            messages = extensions.transform("before_llm_request", messages)
+        except extensions.ExtensionBlock as e:
+            return f"[扩展拦截] {e.reason}"
         response = chat_completion(client, cfg, messages, tools=tool_schema)
         message = response.choices[0].message
 
@@ -102,8 +110,20 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
             if parse_error:
                 result = parse_error
             else:
-                result = execute_tool(tool_call.function.name, args,
-                                      allowed_tools=set(tool_functions))
+                name = tool_call.function.name
+                # tool_call / after_tool_result 钩子（v0.9）：确认门**之前**
+                # 给扩展拦截/改写入参的机会（被 block 的操作不弹确认框）；
+                # 结果在 L1 截断**之后**再过一道扩展（脱敏/审计/改写）。
+                # ExtensionBlock 的 reason 作为工具结果回模型（I18——F8
+                # 同款：错误给模型不给异常），工具配对（I1）不受影响
+                try:
+                    args = extensions.transform("tool_call", args, name)
+                    result = execute_tool(name, args,
+                                          allowed_tools=set(tool_functions))
+                    result = extensions.transform("after_tool_result",
+                                                  result, name)
+                except extensions.ExtensionBlock as e:
+                    result = f"[扩展拦截] {e.reason}"
             print(f"    -> {tool_call.function.name}{args} = {result}")
             messages.append({
                 "role": "tool",
