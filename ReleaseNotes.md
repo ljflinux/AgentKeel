@@ -125,6 +125,18 @@ Redis / MongoDB / ClickHouse / 时序库）、SQL 评审调优、事务与一致
 防火墙/路由变更先给影响范围与回滚命令（防把自己踢下线）、生产设备
 不可达时输出命令清单带回分析。花名册 analyst/dba/devops/network/pm。
 
+### v0.10 patch — F21 退出归档摘要封顶（2026-10-12）
+用户实测："会话长了 /q 退出又慢又贵"——归档摘要 completion=3094 tok、
+57 秒。根因：推理模型的**思考 token 计入 completion**，提示词里
+"200 字以内"是软约束压不住；且违反 L3 余量数学"输出数百 token"的
+设计假设。修复：`chat_completion` 增加 `max_tokens` 协议透传（OpenAI
+标准字段，None = 端点默认），共享摘要器 `SUMMARY_MAX_TOKENS=1500`
+封顶（摘要目标 ~300 tok 的数倍给思考留余量）——一个修复点三个
+消费点（运行中压缩 / resume / 退出归档）同时受益；截断或思考吃满
+按既有 F19 降级。学习点：**软性长度约束必须配硬上限**，生成成本
+的方差从不来自你希望它写多少，来自模型决定写多少。测试 +2
+（透传 ×2），全仓 106 项全绿。
+
 ### v0.10 patch — devops → sre 更名与能力扩充（2026-10-12）
 `souls/devops.md` 经 `git mv` 更名 `souls/sre.md`（name=文件名，单一
 事实源），system prompt 从"K8s + Linux 运维"扩为完整 SRE：新增

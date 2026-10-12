@@ -30,6 +30,7 @@ class _FakeCompletions:
 
     def create(self, **kwargs):
         self.calls += 1
+        self.last_kwargs = kwargs
         step = self.script.pop(0) if self.script else "ok"
         if step == "fail":
             req = httpx.Request("POST", "https://example.com/v1/chat/completions")
@@ -90,6 +91,21 @@ def test_rate_limit_fails_fast():
     except LLMUnavailableError as e:
         assert "429" in str(e) or "RateLimitError" in str(e), f"报错应带原因: {e}"
     assert client.chat.completions.calls == 1, "429 必须首次即失败，不消耗重试"
+
+
+def test_max_tokens_passthrough():
+    """max_tokens 透传（v0.10 patch）：传了就出现在 create 的 kwargs 里，
+    不传就不出现该键（None = 端点默认，协议字段不硬塞）。摘要器的输出
+    硬上限以此为基础设施位。"""
+    client = _FakeClient(["ok"])
+    chat_completion(client, CFG, [{"role": "user", "content": "hi"}],
+                    max_tokens=128)
+    assert client.chat.completions.last_kwargs.get("max_tokens") == 128
+
+    client = _FakeClient(["ok"])
+    chat_completion(client, CFG, [{"role": "user", "content": "hi"}])
+    assert "max_tokens" not in client.chat.completions.last_kwargs, \
+        client.chat.completions.last_kwargs
 
 
 if __name__ == "__main__":

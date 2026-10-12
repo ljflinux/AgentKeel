@@ -98,7 +98,9 @@ def _pairing_ok(messages) -> bool:
 
 def test_summarize_basic_prompt_and_source():
     """摘要调用形状：system 用共享压缩提示词；source 带角色标注；
-    temperature 0.2（归档与压缩同参数——一份实现两处受益）。"""
+    temperature 0.2（归档与压缩同参数——一份实现两处受益）；
+    max_tokens 硬上限（v0.10 patch：推理模型的思考 token 计入
+    completion，"200 字以内"的软约束压不住，输出必须封顶）。"""
     client = _RecordingClient([_final("这是摘要")])
     msgs = [{"role": "user", "content": "帮我查服务器"},
             {"role": "assistant", "content": "是 Ubuntu 24.04"}]
@@ -110,6 +112,7 @@ def test_summarize_basic_prompt_and_source():
     assert "用户: 帮我查服务器" in sent[1]["content"], sent[1]
     assert "助手: 是 Ubuntu 24.04" in sent[1]["content"], sent[1]
     assert client.calls[0]["temperature"] == 0.2
+    assert client.calls[0]["max_tokens"] == compaction.SUMMARY_MAX_TOKENS
 
 
 def test_summarize_mixed_message_shapes():

@@ -52,6 +52,16 @@ COMPACT_KEEP_TAIL = 6
 # 超长时保尾弃头（最新的内容最该进摘要）——摘要调用自己不能先撞窗
 SUMMARIZER_SOURCE_LIMIT = 6000
 
+# 摘要输出的硬上限（max_tokens 透传 API，v0.10 patch）：提示词里
+# "200 字以内"只是软约束——推理模型（如 glm-5.3-flash）的思考 token
+# 也计入 completion，实测一次退出归档 completion=3094、耗时 57s
+# （2026-10-12），用户感知就是"/q 退出又慢又贵"。上限给到摘要目标
+# （CJK ~200 字 ≈ 200-400 tok）的数倍是给思考过程留余量；即便截断
+# 或思考吃满导致空摘要，也走既有降级路径（F19：摘要是优化不是故障）。
+# 这同时守护 L3 的余量数学——模块 docstring 里"输出（数百 token）"
+# 的假设从此有硬约束背书，不再指望模型自觉。
+SUMMARY_MAX_TOKENS = 1500
+
 SUMMARIZER_SYSTEM = (
     "你是对话压缩器。把给定的对话历史压缩成一段 200 字以内的摘要："
     "保留用户的目标、已做出的关键决定、涉及的环境事实"
@@ -131,6 +141,7 @@ def summarize_messages(client, cfg, messages: list) -> str:
             {"role": "user", "content": source},
         ],
         temperature=0.2,
+        max_tokens=SUMMARY_MAX_TOKENS,
     )
     return (response.choices[0].message.content or "").strip()
 

@@ -233,6 +233,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F18 | 【v0.7 patch】路由的 M1 LLM 调用窗口按 Ctrl+C——route 站在 dispatch try 之外，KeyboardInterrupt 穿顶崩 REPL | 路由并入本轮任务的同一个 try：断连/Ctrl+C 都只取消本轮（F11 纪律全覆盖） | 稳定（代码审查） |
 | F19 | 【v0.8】压缩/恢复/归档三处的摘要 LLM 调用失败（断连/限流/超时重试耗尽）或返回空摘要 | 压缩处降级为"本轮不压缩"（滑窗兜底，压缩是优化不能升级成故障）；空摘要同待遇（拿占位符替换全部历史=销毁历史）；归档处维持 F14 纪律警告退出 | 稳定（单测覆盖断连与空摘要两路） |
 | F20 | 【v0.8 patch】退出归档重试等待期的 Ctrl+C——KeyboardInterrupt 属 BaseException，archive_session 的 except Exception 接不住，穿透后裸 traceback 崩出（数据无损：骨架已实时落库） | main 出口 exit_archive 收掉取消信号：打印提示安静退出；F14"归档失败不拦退出"纪律不变 | 稳定（单测：假客户端抛 KeyboardInterrupt，取消提示 + 骨架无损） |
+| F21 | 【v0.10 patch】退出归档摘要无输出上限——推理模型（glm-5.3-flash）的思考 token 计入 completion，"200 字以内"软约束压不住：实测归档 completion=3094 tok、耗时 57s，用户感知"/q 又慢又贵"；同时违反 L3 余量数学"输出数百 token"的设计假设 | chat_completion 增加 max_tokens 协议透传（None = 端点默认）；共享摘要器 SUMMARY_MAX_TOKENS=1500 封顶（摘要目标 ~300 tok 的数倍给思考留余量）——一个修复点三个消费点受益；截断/空摘要走既有 F19 降级 | 稳定（单测：透传断言 ×2——摘要调用带 SUMMARY_MAX_TOKENS；chat_completion 传了就到 create、不传就不出现该键） |
 
 ## 12. Invariants
 

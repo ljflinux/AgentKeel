@@ -165,7 +165,8 @@ class LLMUnavailableError(RuntimeError):
     """
 
 
-def chat_completion(client, cfg, messages, tools=None, temperature=None):
+def chat_completion(client, cfg, messages, tools=None, temperature=None,
+                    max_tokens=None):
     """统一的 LLM 调用入口：打印进度 → 瞬态错误重试 → 失败翻译为领域异常。
 
     为什么收口在 provider 层（而不在各调用点 try/except）：
@@ -173,6 +174,11 @@ def chat_completion(client, cfg, messages, tools=None, temperature=None):
       （prompt 漂移的教训同理：同一件事只写一份）
     - openai 异常类型不得泄漏到业务层（SPEC §8：SDK 细节锁死 provider.py）
     - 每次调用打印一行进度与耗时——长生成期间用户看得见"程序活着"
+
+    max_tokens（v0.10 patch）：输出 token 硬上限的协议标准字段，需要
+    "输出必须有限"的调用点透传（如共享摘要器——推理模型的思考 token
+    计入 completion，"200 字以内"的软约束实测压不住，见 compaction 模块）。
+    None = 不传该字段，端点用默认值。
 
     只重试瞬态错误（断连/超时/5xx）。**不重试 429**：限流/余额不足是
     确定性错误（本项目还靠它实证端点计费边界，见 SPEC AC4），快速失败
@@ -189,6 +195,8 @@ def chat_completion(client, cfg, messages, tools=None, temperature=None):
                 kwargs["tools"] = tools
             if temperature is not None:
                 kwargs["temperature"] = temperature
+            if max_tokens is not None:
+                kwargs["max_tokens"] = max_tokens
             response = client.chat.completions.create(**kwargs)
             # usage 是 API 事后返回的真实 token 数——本地估算的天然对账单
             #（估算宁高勿低，偏差多少每轮可见）。部分端点/流式场景不返回
