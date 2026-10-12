@@ -116,6 +116,15 @@ Redis / MongoDB / ClickHouse / 时序库）、SQL 评审调优、事务与一致
 危险层拦系统命令，SQL 层的危险靠角色纪律 + 确认门，两层各管各的）。
 零内核改动：`list_souls()` 自动发现，花名册 analyst/dba/devops/pm。
 
+### v0.10 patch — 新增 souls/network.md 网络专家（2026-10-12）
+同一配方第二味：TCP/IP 协议栈逐层分析（握手/挥手/TIME_WAIT/拥塞
+控制/重传策略）、路由（OSPF/BGP/IS-IS）与交换（VLAN/STP）、承载网
+（MPLS/SR/VPN）、SDN 与 Overlay（VXLAN/Geneve/云网络 VPC）、DNS
+与 TLS。**排障方法论四步**：分层定位 → 双向视角 → 抓包终审
+（BPF 收敛范围 + 字段级证据）→ 变更一次只动一处。网络版危险纪律：
+防火墙/路由变更先给影响范围与回滚命令（防把自己踢下线）、生产设备
+不可达时输出命令清单带回分析。花名册 analyst/dba/devops/network/pm。
+
 ---
 
 ## v0.9 — Extensions 正式化 + 多层 SubAgent + 归档摘要接入 recall（2026-10-12）
