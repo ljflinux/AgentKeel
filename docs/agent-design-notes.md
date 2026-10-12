@@ -685,6 +685,9 @@ REPL 存活是底线。
 【状态更新 2026-10-10】v0.7 落地 L1 + L2（fit_context，v0.3 起）+ L4；
 v0.8 落地 L3——四级全部闭环，见上方实现注记。
 【写书钩子】预算设计的次序是"先让溢出不可能，再让失败体面，最后才追求聪明"。
+【续章候选】（2026-10-12，DeepAgents 对照输入）**offload 工具结果到磁盘**——
+大体积工具结果落盘、上下文只留句柄，比 L1 截断更激进的"第五级"；
+已列入对照研究 2 的差距表，留给 5.2 续章。
 
 ### 5.3 记忆系统【已实现 ✅ v0.7】
 
@@ -845,7 +848,7 @@ author 列让 recall 结果带来源——"analyst 记的"与"devops 记的"可�
 messages 天然隔离工作记忆，全部是已有设计在新维度的自然延伸。
 **好架构的标志：新需求到来时，答案早已在其中。**
 
-### 5.4 Subagent 专家架构【已实现 ✅ v0.6】
+### 5.4 Subagent 专家架构【已实现 ✅ v0.6；v0.9 多层化】
 
 **本节回答的问题：怎么从"一个 Agent"长成"专家团队"，而不失控？**
 
@@ -987,6 +990,16 @@ Single Runtime → Multi Role → Multi Expert → Selective Parallelism
 > execute_tool 硬校验双防线，不变量 I12）——需要"派活的专家（PM）"之日
 > 才重开多层决策（5.4.8 演进次序）。上面表格中"路由/递归深度"两行的
 > "未有/未设计"状态自 v0.6 起作废。
+
+> **【v0.9 实现注记】**（2026-10-12）"递归深度"open question 重开并收官：
+> 硬性 1 改写为深度公式——深度 d 的角色拥有 delegate ⟺ d <
+> MAX_SUBAGENT_DEPTH（默认 2，最小钳 1，I12 v0.9 版）。多层化的全部
+> 新增物：`souls/pm.md` 协调者（白名单含 delegate + 记忆读写，示范
+> "中层也是被投影的"）；派生链标签 `subagent:pm>analyst` 落进存档与
+> 记忆 author 列（溯源到完整路径）；花名册条件从"是 Lead"改为"有
+> delegate"（PM 也要选人）；防失控只靠深度上限兜底一切环——pm 派 pm
+> 也会在深度上限处停，不做环检测（有界状态机不需要额外机制）。
+> MAX=1 精确退回 v0.6 行为（回归测试钉死）。
 
 ### 5.5 范式路由：入口处判断走 ReAct 还是 Plan-and-Execute【已实现 ✅ v0.4】
 
@@ -1224,9 +1237,11 @@ token 估算校准、裁剪前落 Memory、stream/多模态——见 5.6 待解�
 
 ### 7.5 Subagent 专家架构 —— ✅ 已毕业 → 见 5.4 完整设计
 （2026-10-08 依据用户提供的 AI SRE Team 设计稿完成设计并迁入第 5 章。
-遗留 open question：递归深度限制——Soul 能否再派生 Soul。）
+遗留 open question：递归深度限制——Soul 能否再派生 Soul。
+→ 已回答（v0.9，2026-10-12）：深度公式 d < MAX_SUBAGENT_DEPTH，见 5.4
+v0.9 实现注记。）
 
-### 7.6 Extensions 能力扩展机制
+### 7.6 Extensions 能力扩展机制【已实现 ✅ v0.9】
 - **范围**：仿 Pi Agent（badlogic/pi-mono）的扩展系统设计 ExtensionAPI——
   事件钩子（监听并介入）+ 能力注册（register_tool / register_command），
   让"加工具 / 改行为"从改源码降为装扩展
@@ -1249,6 +1264,36 @@ token 估算校准、裁剪前落 Memory、stream/多模态——见 5.6 待解�
      DeepAgents 组件可覆写
   7. 扩展运行位置：进程内（Pi 式，全信任高表达力）还是进程外 shell 钩子
      （Claude Code 式，最小接口强隔离）——初步倾向进程内，理由见下
+
+#### 实现注记（2026-10-12，v0.9）—— 7 个待定项当日全部拍板
+
+| # | 待定项 | 拍板结果 |
+|---|--------|---------|
+| 1 | 事件语义分级 | 三级：回调返回 None = notify；返回新值 = transform（链式，前一个输出是后一个输入）；抛 ExtensionBlock(reason) = block 短路 |
+| 2 | 多扩展同事件顺序 | 注册顺序（= extensions/ 目录文件名序）链式执行；block 短路整条链，后续回调不再执行 |
+| 3 | 发现机制 | 目录扫描 + importlib（spec_from_file_location），跳过 `_` 前缀文件；目录缺失/为空 = 零扩展零开销（AC16） |
+| 4 | 沙箱取舍 | 不沙箱——进程内全信任（Pi 同款），诚实边界写进文档，不假装有隔离 |
+| 5 | 事件最小集 | 5 个：session_start / before_llm_request / tool_call / after_tool_result / session_end——每个钩子位都对应一个内置先例（启动注入 / 预算钩子位 / 确认门 / clamp 截断 / 退出归档） |
+| 6 | 图书叙事 | 三极哲学（Pi 钩子 / Claude Code 分工 / DeepAgents 组件可覆写），见对照研究 1/2 |
+| 7 | 运行位置 | 进程内（Pi 式）——代码量小、一条主线好讲；钩子只埋 react 内核，plan 内核与 compaction 摘要器不埋（基础设施不是推理，诚实边界） |
+
+三条新不变量（机制收获）：**I16 内核存活**——扩展 setup 崩 → 跳过该扩展
+照常启动；回调崩 → 降级 notify 告警一行。扩展是客人，不能把主人赶走。
+**I17 注册原子性**——register_tool 一次写三张表，permission 缺省
+"execute"（默认最严，安全侧失配）。**I18 block 必须反馈**——reason 必须
+送达该看见的一方：tool_call 拦截 → 作为工具结果回模型；before_llm_request
+拦截 → 作为本轮回答返回。F8"拦截必须给模型可消化的反馈"的制度化。
+
+最重要的重构叙事（图书 7.6 章主线索）：**subagent.register() 降格为
+"第一个扩展"**——v0.6 的 delegate 注册自己搬三张表，正是 Extensions 的
+原型位；v0.9 起内置功能与第三方扩展走同一个 register_tool 通道，delegate
+与 guard 在内核眼里没有区别。"内核不做决定，把决定权留给扩展"从口号
+变成代码结构。
+
+示例扩展 guard.py（~40 行）：bash 危险模式拦截（rm -rf / 等），演示
+block 语义的完整链路——模型发起危险命令 → guard 抛 ExtensionBlock →
+reason 作为工具结果回模型 → 模型改口。模式清单是示意性的（子串匹配
+可被绕过），重点是机制：**安全策略长在扩展里，不长在内核里**。
 
 #### 对照研究 1：Claude Code Hooks vs Pi Extension（2026-10-10 会话）
 

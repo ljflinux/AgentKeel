@@ -249,10 +249,14 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I7 | 【v0.4】两内核对任何输入的最终回答必须是非空字符串 | AC6 |
 | I8 | 【v0.5】沙箱逃逸不得发生：文件写/执行类操作的目标必须在工作区内（校验失败直接拒绝，不产生部分写入） | 单测（越界路径拒绝） |
 | I9 | 【v0.5】危险操作未经确认不得执行：execute 级恒需人工确认，AUTO_APPROVE 对其无效；拒绝路径不得执行、不得抛异常 | 单测（恒触发回调 + 拒绝后不落盘） |
-| I12 | 【v0.6】递归深度硬性 = 1：SubAgent 的工具表在任何白名单配置下都不含 delegate；白名单双防线（schema 裁剪 + execute_tool 硬校验）同时生效 | 单测（三种白名单配置均剔除 + 幻觉调用被拒） |
+| I12 | 【v0.6】递归深度硬性 = 1：SubAgent 的工具表在任何白名单配置下都不含 delegate。【v0.9 改写】深度公式：深度 d 的 Agent 拥有 delegate 当且仅当 d < MAX_SUBAGENT_DEPTH（默认 2，最小钳到 1）；超出深度的白名单声明同样裁掉；白名单双防线（schema 裁剪 + execute_tool 硬校验）同时生效 | 单测（深度矩阵：MAX=1/2 × 各深度；白名单写了也剔除；MAX=1 时与 v0.6 行为一致） |
 | I13 | 【v0.7】长期记忆全角色共享一张表，每条必带 author 溯源：Lead 记的 author='lead'，SubAgent 干活期间记的 author='subagent:<名字>'（delegate 挂载/还原） | 单测（author 跟踪切换） |
 | I14 | 【v0.7】存档 ≠ 回灌：messages 表全量落库（含 SubAgent 过程，agent 列标记），但 load_messages 只返回 lead 侧 QA 骨架；SubAgent 上下文不自动注入记忆（需要时自己 recall）。【v0.8 精确化 → 存档 ≠ 全量回灌】压缩投影也不回写：compaction 的 `[历史摘要]` 替换只在内存生效，不落库不改存档，下次 resume 从全量重来 | 单测（subagent 消息不出现在重放中 + include_memory 投影 + 压缩后 DB 行数不变） |
 | I15 | 【v0.8】压缩切分点必须落在非 tool 消息上：输出序列中每个 tool 结果都能在前方 assistant.tool_calls 找到凭证、每个调用都被应答（I1 在压缩路径的延伸） | 单测（四种 keep_tail 下 _pairing_ok 全过） |
+| I16 | 【v0.9】内核存活：扩展的 setup() 或任一事件回调抛出任何异常，内核不得崩溃——setup 失败跳过该扩展并告警；回调异常降级为 notify 并告警一行，原流程继续 | 单测（setup 崩 / callback 崩，工具照常执行、回答照常产出） |
+| I17 | 【v0.9】扩展注册原子性：register_tool 成功后 TOOL_SCHEMA / TOOL_FUNCTIONS / TOOL_PERMISSION 三表同见同名工具；permission 缺省 "execute"（默认最严，安全侧失配） | 单测（注册后三表同查同名 + 缺省权限断言） |
+| I18 | 【v0.9】block 必须有反馈：ExtensionBlock 的 reason 必须送达该看见的一方——tool_call 拦截 → reason 作为工具结果回模型；before_llm_request 拦截 → reason 作为本轮回答；不得静默吞掉（F8"拦截必须给模型可消化的反馈"的制度化） | 单测（两条 block 路径各自收到 reason 文案） |
+| I19 | 【v0.9】recall 结果必须带来源标签：【记忆】与【会话摘要】可分辨，摘要条目含 session_id 与日期——出处不明的检索结果不可采信 | 单测（双来源命中各带标签；无摘要会话不出现） |
 
 
 ## 13. Acceptance Criteria
@@ -276,6 +280,10 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC13 | 【v0.7】已有历史会话 | `python main.py --resume <id>`（存在 / 不存在的 id） | 存在：历史 QA 重放进 react/planner 上下文，本轮回答衔接前文；不存在：显式告知并开新会话（不静默假恢复） |
 | AC14 | 【v0.7】任意工具返回超长结果（>4000 字符） | execute_tool 收口 | 出口结果含"已截断"标记且长度有界（bash 本地 2000 更严）；10 轮循环体积上界可计算 |
 | AC15 | 【v0.8】小窗口 + 长历史（est 超过 threshold×budget）：继续对话 / --resume / 单轮内多次工具往返 / 压缩 LLM 断连 | 各触发点继续执行 | 中段替换为 `[历史摘要]` 占位且最近消息原样保留（tool 配对完整）；模型下次调用看到占位消息；失败轮降级不压缩照常回答；DB 存档行数不变（压缩不落库） |
+| AC16 | 【v0.9】extensions/ 目录不存在或为空 | 启动并完成一轮问答 | 启动正常，行为与 v0.8 完全一致（零扩展 = 零开销）；钩子注册表为空 |
+| AC17 | 【v0.9】示例扩展 guard.py 已加载 | bash 命令含禁止模式 / 正常命令 | 禁止：命令不执行，模型收到拦截 reason 文案（I18）；正常：照常执行 |
+| AC18 | 【v0.9】MAX_SUBAGENT_DEPTH=2 | Lead 派 pm、pm 派 analyst | 三层链路跑通；author 链 = subagent:pm>analyst；analyst（深度 2）工具表无 delegate；MAX=1 时行为与 v0.6 完全一致（回归） |
+| AC19 | 【v0.9】已归档会话的摘要含关键词 X | recall("X") | 结果含【会话摘要 session=… 日期】标签命中；无摘要会话不出现；记忆命中带【记忆】标签（I19） |
 
 
 ## 14. SLO
@@ -305,8 +313,12 @@ set 的那套）；③ 边界自查：本版新增的每个外部交互（网络
 
 ## 16. Deployment
 
-N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。唯一运维面
-= .env 四键（端点 / 模型 / 窗口 / 迭代上限）。
+N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。运维面
+= .env 分组键（示例全集见 .env.example）：接入四键 LLM_*（v0.3，含 v0.9
+LLM_TIMEOUT）；工具密钥 TAVILY_*/QWEATHER_*；循环 MAX_ITERATIONS；安全
+AGENT_AUTO_APPROVE / AGENT_WORKSPACE（v0.5）；记忆 AGENT_MEMORY_DB
+（v0.7）；压缩 COMPACTION_THRESHOLD（v0.8）；派生深度 MAX_SUBAGENT_DEPTH
+（v0.9）。全部键缺省可跑，显式配置是调优不是门槛。
 
 ## 17. Observability
 
@@ -331,9 +343,36 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 【v0.8】预算 L3 运行中压缩 ✅（5.2 L3："上下文满了怎么办"——共享摘要器
 三消费点：react 循环内 / main 派发前含 --resume / 退出归档；阈值 0.9 可配；
 失败降级 F19；压缩不落库 I14；记忆 forget 留待后续见 §2 不做清单）→
-【v0.9+】7.6 Extensions 正式化（register() + execute_tool 收口 + confirm
-回调注入已是其原型）、多层 SubAgent（Lead→PM→专家，重开"递归深度"决策）、
-归档摘要接入 recall 检索。
+【v0.9】Extensions 正式化 + 多层 SubAgent + 归档摘要接入 recall ✅
+（register() + execute_tool 收口 + confirm 回调注入已是其原型；
+"递归深度"重开并以深度公式收官；捎带 LLM_TIMEOUT——详见下方设计定稿，
+实现纪要见素材库 7.6；离线单测全仓 88 项全绿）。
+
+【v0.9 设计定稿】✅（2026-10-12 定稿并当日实现，对照研究 1/2 直接输入）：
+- **① Extensions 正式化**：进程内路线（对照研究 brainstorm 第 7 项拍板）。
+  形态 A 能力注册：`register_tool(schema, func, permission="execute")`
+  三表原子注册（I17）+ `register_command`，subagent.register() 重构为其
+  调用者（"内置降格为第一个扩展"的教学叙事）。形态 B 事件钩子最小集 5 个
+  （session_start / before_llm_request / tool_call / after_tool_result /
+  session_end，每个对应一个内置先例），语义三级 notify / transform /
+  block（ExtensionBlock，I18 = F8 制度化）；异常隔离 I16；发现机制 =
+  extensions/ 目录按文件名排序 importlib 加载 setup(api)，目录缺失 =
+  零扩展零开销（AC16）。诚实边界：钩子只埋 react 内核——plan 内核与
+  compaction 摘要器不埋（基础设施不是推理）。示例扩展 guard.py（bash
+  危险模式拦截，AC17）。
+- **② 多层 SubAgent**：重开"递归深度"——MAX_SUBAGENT_DEPTH 可配默认 2，
+  深度公式见 I12 改写；subagent 模块级 _current_depth/_current_chain
+  （与 _CURRENT_AUTHOR 同款模式，finally 恢复嵌套安全）；author 链式
+  命名 subagent:pm>analyst（I13 延伸）；花名册条件从"是 Lead"改为
+  "有 delegate"（PM 也要选人）；新增 souls/pm.md 协调者。防失控靠深度
+  上限兜底一切环（pm 派 pm 也会在深度上限停），不做额外环检测。
+- **③ 归档摘要接入 recall**：sessions.summary 零消费点消灭——
+  recall_memories 扩展 LIKE 扫 sessions.summary（多词 AND 同语义），
+  结果带来源标签（I19）。不上 FTS：external-content 表遇到 UPDATE
+  同步又是一套坑，会话量级下 LIKE 足够（规模诚实）。
+- **捎带 LLM_TIMEOUT**：create_client 传 timeout（env 秒，缺省走 SDK
+  默认 600s）——软断网 600×3≈30 分钟挂死变可配；APITimeoutError 已在
+  chat_completion 重试清单内，零新增故障路径。
 
 **保留扩展点**：双注册表（加工具不改循环）、provider（换厂商不改业务）、
 输入入口（Router/Extensions 钩子位）、execute_tool 收口（审批钩子位）。

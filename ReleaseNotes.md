@@ -9,6 +9,95 @@
 
 ---
 
+## v0.9 — Extensions 正式化 + 多层 SubAgent + 归档摘要接入 recall（2026-10-12）
+
+本版回答的问题："**怎么加能力而不改内核？一个专家能不能再派专家？
+退出后的会话记忆能不能被查回来？**" 三个问题一个版本收口。设计直接
+输入 = 素材库对照研究 1/2（Pi Extension / Claude Code Hooks /
+DeepAgents-Octop 三极哲学）；当日定稿、当日实现、当日全绿。
+
+### 变更
+- **extensions.py（新模块，~150 行）**——两种扩展形态 + 三级事件语义：
+  - 形态 A 能力注册：`register_tool(schema, func, permission="execute")`
+    三表原子注册（I17，缺省权限最严）+ `register_command`（挂进 REPL
+    命令注册表——扩展可加斜杠命令）
+  - 形态 B 事件钩子：最小集 5 个（session_start / before_llm_request /
+    tool_call / after_tool_result / session_end），每个钩子位都对应
+    一个内置先例；语义三级 notify（返回 None）/ transform（返回新值，
+    按注册顺序链式）/ block（抛 ExtensionBlock 短路）
+  - **I16 内核存活**：setup 崩 → 跳过该扩展照常启动；回调崩 → 降级
+    notify 告警一行——扩展是客人，不能把主人赶走
+  - **I18 block 必须反馈**：reason 送达该看见的一方——tool_call 拦截
+    → 工具结果回模型（I1 配对不破）；before_llm_request 拦截 → 本轮
+    回答（F8"拦截必须给模型可消化的反馈"的制度化）
+  - 发现机制：extensions/ 目录按文件名序 importlib 加载 setup(api)；
+    目录缺失 = 零扩展零开销（AC16）
+- **subagent.py 重构——"内置降格为第一个扩展"**：v0.6 的 register()
+  自己搬三张表（Extensions 原型位），v0.9 起改调
+  `extensions.builtin.register_tool`——delegate 与第三方 guard 在内核
+  眼里没有区别，"内核不做决定"从口号变成代码结构
+- **多层 SubAgent**：I12 从"硬性深度 1"改写为深度公式——深度 d 拥有
+  delegate ⟺ d < MAX_SUBAGENT_DEPTH（默认 2，最小钳 1，MAX=1 精确
+  退回 v0.6 行为并有回归测试）；模块级 _current_depth/_current_chain
+  （与 _CURRENT_AUTHOR 同款模式，finally 恢复嵌套安全）；author 链式
+  命名 `subagent:pm>analyst` 落进存档与记忆；花名册条件从"是 Lead"
+  改为"有 delegate"（PM 也要选人）；新增 souls/pm.md 协调者。防失控
+  只靠深度上限兜底一切环（pm 派 pm 也在深度上限停），不做环检测
+- **memory.py**：recall_memories 扩展 LIKE 扫 sessions.summary（多词
+  AND 同语义，复用 _escape_like；NULL/空摘要跳过），结果带来源标签
+  【记忆】/【会话摘要 session=xxx 日期】（I19）——sessions.summary
+  的零消费点消灭。不上 FTS：external-content 表的 UPDATE 同步又是一套
+  坑，会话量级下 LIKE 足够（规模诚实）
+- **provider.py 捎带 LLM_TIMEOUT**：ProviderConfig.timeout →
+  create_client 传给 SDK——软断网下 600s×3≈30 分钟挂死变可配；
+  APITimeoutError 本就在重试清单，零新增故障路径；非法值告警回退
+- **extensions/guard.py（示例扩展，~40 行）**：bash 危险模式拦截——
+  模型发起危险命令 → guard 抛 ExtensionBlock → reason 作为工具结果
+  回模型 → 模型改口。模式清单示意性的（子串匹配可绕过），重点是
+  机制：安全策略长在扩展里，不长在内核里
+
+### SPEC 同步
+§12 I12 改写 + I16-I19；§13 AC16-AC19；§16 运维面从"四键"扩为分组键
+全集；§18 演进顺序打勾 + 设计定稿标 ✅。
+
+### 测试
+- 新增 tests/test_v09_offline.py **20 项**：注册原子性/幂等/缺省权限
+  （I17）、命令注册与未挂载容忍、transform 链序与 block 短路、回调
+  异常降级（I16）、未知事件 setup 期拒绝（fail-fast）、目录缺失/空
+  （AC16）、setup 崩跳过坏扩展保好扩展（I16）、真实 guard 加载与
+  拦截/放行（AC17 单元面）、before_llm_request 拦截零 LLM 调用 +
+  tool_call 拦截 reason 回填模型（I18 双路径，后者 AC17 端到端，假
+  客户端记录 kwargs 断言模型实际看到什么）、深度 env 解析矩阵（缺省/
+  合法/非法/钳位）、三层链路端到端 + author 链落库（AC18）、嵌套后
+  深度/链/记录者三态精确还原、pm.md 白名单 × 深度裁剪、recall 命中
+  摘要带标签 + 多词 AND 双源一致 + 短词保护 + 空结果提示（AC19/I19）、
+  LLM_TIMEOUT 解析与 client.timeout 透传
+- 更新 test_v06_offline.py 2 项适配深度公式（MAX=1 分支保留 = v0.6
+  精确回归；MAX=2 分支钉深度矩阵）——测试随不变量改写而改写，但
+  v0.6 的行为承诺以"MAX=1"的形式永久保留
+- 全仓 7 套 **88 项离线单测全绿**（pytest 与裸脚本双可跑），无回归
+
+### 学习要点（素材库 5.4 / 7.6 / 5.3）
+- **"加能力"的三个层次**：改内核源码（v0.1-v0.5 的做法）→ 运行时注册
+  （v0.6 register 原型位）→ 统一扩展通道（v0.9，内置与第三方同权）。
+  演进次序不是设计出来的，是被需求逼出来的——原型位先于正式机制
+- **深度上限兜底一切环**：递归安全的充分条件不是"检测环"而是"有界"——
+  深度公式让任何派生图（含 pm 派 pm 的自环）都有限深度终止。简单
+  机制压倒聪明机制
+- **拦截的伦理**（I18）：拦得下不等于完事——reason 必须送达能据此
+  行动的一方（模型或用户）。静默拦截是比不拦截更糟的失败（模型以为
+  成功了）
+- **存档闭环**：M4 归档（v0.7）只解决了"摘要存下来"，v0.9 recall 接入
+  才解决"存下来的能查回来"——落库不是终点，可检索才是
+
+### v0.9 诚实边界
+钩子只埋 react 内核——plan 内核与 compaction 摘要器不埋（基础设施
+不是推理）；扩展不沙箱（进程内全信任，Pi 同款）；guard 模式清单可
+绕过（演示机制非安全产品）；不做扩展间依赖管理（装两个会打架的
+扩展是用户的责任）。
+
+---
+
 ## v0.8 — 预算 L3：运行中上下文压缩（2026-10-10）
 
 本版回答的问题："**上下文满了怎么办？**" v0.3 的滑动窗口（L2）只会
