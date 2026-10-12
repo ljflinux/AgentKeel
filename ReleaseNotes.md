@@ -107,6 +107,15 @@ L2/L3 触发即缓存重置（无显式 Context Caching API 对接）；进度�
 挡得住 rm -rf / 挡不住所有花样（演示防线非安全产品）；/approve
 覆盖不落盘（重启回 .env 默认——这是特性不是缺陷）。
 
+### v0.10 patch — 新增 souls/dba.md 数据库专家（2026-10-12）
+v0.6 的"配置即角色"再加一员：选型对比（Oracle / MySQL / PostgreSQL /
+Redis / MongoDB / ClickHouse / 时序库）、SQL 评审调优、事务与一致性
+诊断。白名单 [bash, write_file, read_file, list_dir, remember, recall]
+（叶专家，无 delegate）；system prompt 自带**数据库版危险命令纪律**
+——不带 WHERE 的 UPDATE/DELETE 不许跑、不可逆变更备份先行（内核
+危险层拦系统命令，SQL 层的危险靠角色纪律 + 确认门，两层各管各的）。
+零内核改动：`list_souls()` 自动发现，花名册 analyst/dba/devops/pm。
+
 ---
 
 ## v0.9 — Extensions 正式化 + 多层 SubAgent + 归档摘要接入 recall（2026-10-12）
