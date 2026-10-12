@@ -58,6 +58,7 @@ class ProviderConfig:
     base_url: str
     model: str
     context_window: int    # 该模型的上下文窗口（token）
+    timeout: float | None = None   # 【v0.9】单次调用超时秒数；None = SDK 默认 600s
 
 
 def _infer_provider(base_url: str) -> str:
@@ -103,18 +104,43 @@ def load_provider_config() -> ProviderConfig:
             "请在 .env 中设置 LLM_API_KEY（或旧键 ZHIPUAI_API_KEY），参考 .env.example"
         )
 
+    # LLM_TIMEOUT（v0.9 捎带）：软断网下的挂死出口。SDK 默认读超时 600s，
+    # 配合 chat_completion 的 3 次重试 = 30 分钟才报错——长任务生成慢是真
+    # 需要 600s，但网络已死时等满三次纯属浪费。APITimeoutError 已在重试
+    # 清单里，调小总时长即可，零新增故障路径。非法值显式告警后回退
+    # SDK 默认——静默回退会让人以为配置生效了
+    timeout = None
+    raw_timeout = os.getenv("LLM_TIMEOUT", "").strip()
+    if raw_timeout:
+        try:
+            timeout = float(raw_timeout)
+            if timeout <= 0:
+                raise ValueError
+        except ValueError:
+            print(f"[警告] LLM_TIMEOUT='{raw_timeout}' 不是正数，"
+                  f"用 SDK 默认 600s。")
+            timeout = None
+
     return ProviderConfig(
         provider=_infer_provider(base_url),
         api_key=api_key or "EMPTY",   # openai SDK 要求非空；本地端点用占位符
         base_url=base_url,
         model=model,
         context_window=context_window,
+        timeout=timeout,
     )
 
 
 def create_client(cfg: ProviderConfig) -> OpenAI:
-    """唯一的 SDK 触点：换厂商只动配置，不动这行代码。"""
-    return OpenAI(api_key=cfg.api_key, base_url=cfg.base_url)
+    """唯一的 SDK 触点：换厂商只动配置，不动这行代码。
+
+    cfg.timeout 有值时传给 SDK（openai 的 client.timeout 即单请求总超时）；
+    超时抛 APITimeoutError，走 chat_completion 的瞬态重试清单。
+    """
+    kwargs = {"api_key": cfg.api_key, "base_url": cfg.base_url}
+    if cfg.timeout:
+        kwargs["timeout"] = cfg.timeout
+    return OpenAI(**kwargs)
 
 
 # ────────────────────────────────────────────────────────────────────────

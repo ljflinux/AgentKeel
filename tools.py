@@ -504,7 +504,7 @@ TOOL_SCHEMA = [
         "type": "function",
         "function": {
             "name": "recall",
-            "description": "按关键词检索长期记忆（跨会话），返回最相关的几条，带记录者与日期。开始任务前如果怀疑有相关历史记忆（用户偏好、服务器环境、项目背景），先 recall 一下。",
+            "description": "按关键词检索长期记忆与历史会话摘要（跨会话），返回带来源标签的条目：【记忆】带记录者与日期，【会话摘要】带会话 id 与日期。开始任务前如果怀疑有相关历史记忆（用户偏好、服务器环境、项目背景、以前聊过的事），先 recall 一下。",
             "parameters": {
                 "type": "object",
                 "properties": {

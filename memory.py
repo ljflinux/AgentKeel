@@ -156,11 +156,18 @@ def save_memory(content: str, category: str = "fact",
 
 
 def recall_memories(query: str, top_k: int = 3) -> str:
-    """按关键词检索长期记忆，返回带来源与日期的条目列表（工具语义的字符串）。
+    """按关键词检索长期记忆 + 已归档的会话摘要（v0.9 起双来源）。
 
     查询语义：query 按空白拆成多个关键词，**取 AND**（各词都出现才算命中）
     ——与搜索引擎的直觉一致。FTS 是字面子串匹配（trigram 对中文不分词），
     关键词必须用记忆原文中真实出现的字串；这是"检索代替回放"的使用前提。
+
+    两个来源、两种检索路径（I19：结果必须带来源标签，出处不明不可采信）：
+    - memories 表：FTS trigram（快），失败/缺失降级 LIKE（慢但正确）
+    - sessions.summary：只走 LIKE——会话一行一条、量级小，LIKE 足够；
+      不上 FTS 是刻意的：external-content 表遇 UPDATE（重新归档覆盖摘要）
+      要手工同步索引，坑多收益小（v0.7 FTS 回填的坑见 init_db 注释）。
+      规模诚实：会话数上千后再考虑给摘要建索引。
 
     四道兜底，对应几类真实故障（边界四问的产物）：
     1. 拆词后无 ≥3 字符的词：trigram 天然匹配不到 → 显式提示，不给空结果误导
@@ -189,16 +196,33 @@ def recall_memories(query: str, top_k: int = 3) -> str:
                     rows = _like_search(conn, words, top_k)
             else:
                 rows = _like_search(conn, words, top_k)
+            # v0.9：归档摘要同查（多词 AND 同语义；NULL/空摘要跳过——
+            # 没归档过或归档失败的会话没有可检索的内容）
+            conds = " AND ".join("summary LIKE ? ESCAPE '\\'" for _ in words)
+            params = [f"%{_escape_like(w)}%" for w in words]
+            session_rows = conn.execute(
+                f"SELECT session_id, summary, created_at FROM sessions "
+                f"WHERE summary IS NOT NULL AND summary != '' AND {conds} "
+                f"ORDER BY rowid DESC LIMIT ?",
+                (*params, top_k)).fetchall()
     except Exception as e:
         return f"错误：记忆检索失败（{e}）"
 
-    if not rows:
-        return (f"未检索到与'{q}'相关的记忆。"
-                f"提示：关键词要用记忆原文中的字串（检索是字面匹配，不懂同义词）。")
-    lines = [f"检索到 {len(rows)} 条相关记忆："]
+    if not rows and not session_rows:
+        return (f"未检索到与'{q}'相关的记忆或会话摘要。"
+                f"提示：关键词要用原文中的字串（检索是字面匹配，不懂同义词）。")
+    lines = [f"检索到 {len(rows)} 条记忆、{len(session_rows)} 条会话摘要："]
     for r in rows:
-        lines.append(f"- {r['content']}（{r['category']}，"
+        lines.append(f"- 【记忆】{r['content']}（{r['category']}，"
                      f"记录者 {r['author']}，{r['created_at'][:10]}）")
+    for r in session_rows:
+        # 摘要是几百字级的 LLM 生成文本，截到 300 字——attention 经济：
+        # recall 的职责是"告诉你哪段历史相关"，全文细读交给 --resume
+        summary = r["summary"]
+        if len(summary) > 300:
+            summary = summary[:300] + "…[已截断]"
+        lines.append(f"- 【会话摘要 session={r['session_id']} "
+                     f"{r['created_at'][:10]}】{summary}")
     return "\n".join(lines)
 
 
@@ -209,12 +233,17 @@ def _has_fts(conn: sqlite3.Connection) -> bool:
     return row is not None
 
 
+def _escape_like(word: str) -> str:
+    """LIKE 通配符转义：% / _ 是模式字符，词内容里出现会扩大匹配；
+    反斜杠本身也要先翻倍（它是 ESCAPE 指定的转义符）。"""
+    return word.replace(chr(92), chr(92) * 2).replace("%", r"\%").replace("_", r"\_")
+
+
 def _like_search(conn: sqlite3.Connection, words: list[str], top_k: int) -> list:
     """LIKE 降级检索：慢但正确，FTS 不可用/查询报错时兜底。
     与 FTS 同语义：多词 AND；%/_ 通配符转义防词内容干扰模式。"""
     conds = " AND ".join("content LIKE ? ESCAPE '\\'" for _ in words)
-    params = [f"%{w.replace(chr(92), chr(92)*2).replace('%', r'\%').replace('_', r'\_')}%"
-              for w in words]
+    params = [f"%{_escape_like(w)}%" for w in words]
     return conn.execute(
         f"SELECT content, category, author, created_at FROM memories "
         f"WHERE {conds} ORDER BY id DESC LIMIT ?",
@@ -316,8 +345,8 @@ def session_message_count(session_id: str) -> int:
 
 
 def save_summary(session_id: str, summary: str) -> None:
-    """写入/覆盖会话摘要（M4）。之后 recall 体系可把它当作
-    category='summary' 的检索对象——v0.7 先落库，检索接入留给下版。"""
+    """写入/覆盖会话摘要（M4）。v0.7 先落库；v0.9 检索接入兑现——
+    recall_memories 会 LIKE 扫描本列（来源标签【会话摘要】，I19）。"""
     with _db() as conn:
         conn.execute(
             "INSERT INTO sessions (session_id, summary) VALUES (?, ?) "

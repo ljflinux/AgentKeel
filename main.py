@@ -41,7 +41,7 @@ from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
 import compaction                                # v0.8：预算 L3 上下文压缩
 import extensions                                # v0.9：扩展机制
 import memory                                    # v0.7：记忆层
-import subagent                                  # SubAgent 派生（v0.6）
+import subagent                                  # SubAgent 派生（v0.6/v0.9 多层）
 from provider import (ContextWindowExceededError, LLMUnavailableError,
                       context_budget, context_report, create_client,
                       estimate_messages_tokens, load_provider_config)
@@ -220,7 +220,8 @@ def main():
     extensions.load_all(commands=COMMANDS)
 
     print(f"[AgentKeel {VERSION} — Router] provider={cfg.provider} | model={cfg.model} "
-          f"| context_window={cfg.context_window} | session={session_id} "
+          f"| context_window={cfg.context_window} | timeout={cfg.timeout or 600}s "
+          f"| session={session_id} "
           f"| memdb={memory.db_path()}")
     if not os.getenv("AGENT_WORKSPACE"):
         # 沙箱缺失警告：write_file 将可写任意路径（tools.py 的
