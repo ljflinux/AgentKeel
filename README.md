@@ -68,7 +68,8 @@ compaction.py      上下文压缩层（v0.8）：预算 L3 阈值压缩——�
                    summarize_messages 三消费点（react 循环内 / main 派发前 / 退出归档）
 soul.py            Soul 加载与工具过滤（v0.6）：souls/*.md 配置即角色
 subagent.py        SubAgent 派生（v0.6）：delegate 工具 + register() 注册
-souls/             角色配置：analyst.md（只读研究）/ devops.md（运维专家）
+souls/             角色配置：analyst.md（只读研究）/ pm.md（协调）/
+                   sre.md（运维）/ dba.md（数据库）/ network.md（网络）
 agent.py           Plan-and-Execute 三阶段流程（Planner→Executor→Synthesizer）
 planner.py         规划器：目标 → 子任务 JSON 清单（三级降级解析）
 executor.py        执行器/综合器：逐个子任务执行 + 汇总

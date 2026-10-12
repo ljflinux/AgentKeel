@@ -355,7 +355,7 @@ def remember(content: str, category: str = "fact") -> str:
 
 def recall(query: str, top_k: int = 3) -> str:
     """按关键词检索长期记忆，返回带来源（author）与日期的条目——
-    来源让 Lead 能掂量"analyst 记的"与"devops 记的"可信度。"""
+    来源让 Lead 能掂量"analyst 记的"与"sre 记的"可信度。"""
     return memory.recall_memories(query, top_k=top_k)
 
 

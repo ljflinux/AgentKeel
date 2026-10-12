@@ -698,7 +698,7 @@ v0.8 落地 L3——四级全部闭环，见上方实现注记。
 > 消失）；M3 热记忆注入（preference 进 Lead system prompt，2000 字符预算，
 > SubAgent 不注入）；M4 退出归档（LLM 摘要存 sessions 表，失败不拦退出）。
 > 多角色协调（末节设计）同步落地：author 列由 delegate 挂载 soul 名、
-> analyst 只 recall / devops 读写都给。L1 源头截断同步收口（execute_tool
+> analyst 只 recall / sre 读写都给。L1 源头截断同步收口（execute_tool
 > 出口统一 clamp_result 4000，bash 本地 2000 更严）。实测教训：FTS trigram
 > 是字面匹配、多词取交集——查询语义在 schema 描述里直接告知模型；运行中
 > compaction 已于 v0.8 落地（见 5.2 L3 实现注记），记忆 forget 留待后续
@@ -815,7 +815,7 @@ remember/recall 两个工具，记忆的接口就**是工具接口**——而工
 | 会话记忆（M1/M4 落库） | 对话全量落库 | 也落库，打 agent 标签 | **存档 ≠ 回灌**：SubAgent 过程落库为调试/审计/将来蒸馏，永不自动回进 Lead 上下文 |
 | 长期记忆（M2/M3） | remember/recall + 启动注入 | 同一张表，recall 按需查 | **共享**：组织知识库，不是角色私有笔记 |
 
-长期记忆该共享的直观理由：devops 专家干活时发现"服务器是 Ubuntu 24.04"，
+长期记忆该共享的直观理由：sre 专家干活时发现"服务器是 Ubuntu 24.04"，
 若只有 Lead 能记，下次 analyst 干活还得 Lead 转告——知识被困在路由器手里。
 
 持久化 schema 增量（M1/M2 各加一列）：
@@ -825,11 +825,11 @@ ALTER TABLE messages ADD COLUMN agent TEXT DEFAULT 'lead';   -- 谁说的记谁
 ALTER TABLE memories ADD COLUMN author TEXT DEFAULT 'lead';  -- 谁写的记谁
 ```
 
-author 列让 recall 结果带来源——"analyst 记的"与"devops 记的"可信度
+author 列让 recall 结果带来源——"analyst 记的"与"sre 记的"可信度
 可以不同（5.4 证据模型在记忆上的延伸）。
 
 记忆维度的 ToolScope：analyst（只读研究员）只给 recall 不给 remember
-——能查组织知识，但不能单方面沉淀"事实"；devops 两个都给。
+——能查组织知识，但不能单方面沉淀"事实"；sre 两个都给。
 
 三个不做（防过度设计）：
 1. 不给 SubAgent 自动注入记忆（M3 只注入 Lead）——需要时自己 recall，
@@ -1197,7 +1197,7 @@ iter 行 `n/max + 进度条 + 已耗时`、工具行 ⏱ 前缀、完成行与�
 
 **④ 平台事实注入：专家不蠢，是瞎**
 
-实录：devops/analyst 专家在 Windows 上直接跑 sed 连败两次才想起
+实录：sre（时名 devops）/analyst 专家在 Windows 上直接跑 sed 连败两次才想起
 wsl；对着不存在的 K8s 集群反复巡检。专家不缺领域知识，缺"先确认
 环境再动手"的公共本能。v0.10 两刀：
 1. **环境块自述 OS/shell**——`platform.system()` 进程内一行代码

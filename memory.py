@@ -10,7 +10,7 @@ v0.6 之前 Agent 的全部状态在内存里的 messages，终端一关全部�
      这是素材库 5.3 记录的 Hermes 踩坑）。trigram 要求 token ≥ 3 字符，
      短查询在 recall 里单独兜底
    - **author 列**是多角色协调（5.3 末节）的落地点：谁写的记谁，
-     recall 结果带来源——"analyst 记的"和"devops 记的"可信度可以不同
+     recall 结果带来源——"analyst 记的"和"sre 记的"可信度可以不同
 
 2. 会话存档（M1/M4）：messages 逐条落库（agent 列标记 lead/subagent），
    会话摘要存 sessions 表。**存档 ≠ 回灌**：落库是为了 --resume 重放、

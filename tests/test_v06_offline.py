@@ -58,8 +58,8 @@ def test_soul_files_parse():
                                           "recall"}
     assert "资料分析专家" in analyst.system
 
-    devops = load_soul("devops")
-    assert "bash" in devops.allowed_tools
+    sre = load_soul("sre")
+    assert "bash" in sre.allowed_tools
 
 
 def test_load_soul_errors():
@@ -78,8 +78,8 @@ def test_load_soul_errors():
 
 
 def test_tools_for_soul_scope():
-    """工具白名单裁剪：devops 拿到写/执行 + 记忆读写（v0.7）；analyst 只读 + recall。"""
-    schema, functions = tools_for_soul(load_soul("devops"), depth=1)
+    """工具白名单裁剪：sre 拿到写/执行 + 记忆读写（v0.7）；analyst 只读 + recall。"""
+    schema, functions = tools_for_soul(load_soul("sre"), depth=1)
     names = {t["function"]["name"] for t in schema}
     assert names == {"bash", "write_file", "read_file", "list_dir",
                      "remember", "recall"}

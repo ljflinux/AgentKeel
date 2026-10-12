@@ -54,7 +54,8 @@ AGENT_BASE_PROMPT = """你是 AgentKeel，一个通过调用工具来完成用�
 # 不放进 AGENT_BASE_PROMPT 的原因：Soul 的 system 会**整体替换** base
 # prompt（见 build_system_prompt），写进 base 的纪律到专家那里就丢了。
 # 纪律属于"所有角色共同的身体本能"，归 runtime 注入——与环境块同一通道。
-# 背景（实测 2026-10）：devops 做 K8s 巡检建议时反复尝试连接不存在的
+# 背景（实测 2026-10）：sre（当时角色名 devops）做 K8s 巡检建议时反复
+# 尝试连接不存在的
 # 集群、在 Windows 上凭 Unix 直觉写 sed 连败两轮才换 wsl——专家不缺
 # 领域知识，缺的是"先确认环境再动手"的公共本能。
 _WORK_DISCIPLINE = """工作纪律（所有角色通用）：

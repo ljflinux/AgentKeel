@@ -125,6 +125,18 @@ Redis / MongoDB / ClickHouse / 时序库）、SQL 评审调优、事务与一致
 防火墙/路由变更先给影响范围与回滚命令（防把自己踢下线）、生产设备
 不可达时输出命令清单带回分析。花名册 analyst/dba/devops/network/pm。
 
+### v0.10 patch — devops → sre 更名与能力扩充（2026-10-12）
+`souls/devops.md` 经 `git mv` 更名 `souls/sre.md`（name=文件名，单一
+事实源），system prompt 从"K8s + Linux 运维"扩为完整 SRE：新增
+**SRE 方法论**（SLI/SLO/错误预算、四黄金指标、止血优先于根因的
+事故响应、无指责 postmortem、容量规划与渐进发布）与运维工具链
+（systemd/journalctl、进程内存磁盘网络四板斧、cgroups/namespaces、
+docker/containerd、nginx、grep/awk/sed/jq）；K8s 从"kubectl get"扩为
+调度与资源模型、探针三件套、Service/Ingress、HPA/NetworkPolicy、
+Helm/Kustomize 取舍。引用全量同步：tests v06/v07、代码注释
+（memory/tools/runtime）、README、素材库；ReleaseNotes 历史条目
+按改名先例保留原貌。花名册 analyst/dba/network/pm/sre。
+
 ---
 
 ## v0.9 — Extensions 正式化 + 多层 SubAgent + 归档摘要接入 recall（2026-10-12）

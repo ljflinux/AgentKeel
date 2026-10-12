@@ -135,7 +135,7 @@ def test_remember_author_tracks_delegate():
     _fresh_db()
     prev = tools._CURRENT_AUTHOR
     try:
-        tools._CURRENT_AUTHOR = "subagent:devops"
+        tools._CURRENT_AUTHOR = "subagent:sre"
         execute_tool("remember", {"content": "目标机器时区是 UTC+8"})
         tools._CURRENT_AUTHOR = "lead"
         execute_tool("remember", {"content": "用户偏好简体中文回复",
@@ -143,7 +143,7 @@ def test_remember_author_tracks_delegate():
     finally:
         tools._CURRENT_AUTHOR = prev
     out = execute_tool("recall", {"query": "机器时区"})
-    assert "subagent:devops" in out, out
+    assert "subagent:sre" in out, out
     out = execute_tool("recall", {"query": "简体中文回复"})
     assert "lead" in out, out
 
@@ -252,7 +252,7 @@ def test_delegate_end_to_end_logging_and_author():
     """delegate 真实路径端到端：SubAgent 消息带 agent 标签落库、remember
     的 author 经挂载机制成为 subagent:<名字>（I13 的真实路径，而非此前
     手改全局变量的短路版）、结束后还原、结论原样回传。
-    用 devops（白名单含 remember）——analyst 只有 recall 记不了。"""
+    用 sre（白名单含 remember）——analyst 只有 recall 记不了。"""
     import subagent
 
     _fresh_db()
@@ -269,7 +269,7 @@ def test_delegate_end_to_end_logging_and_author():
     subagent.set_context(_fake_client(script), CFG, 3, session_id="sessD")
     prev = tools._CURRENT_AUTHOR
     try:
-        out = subagent.delegate("devops", "调研机器时区")
+        out = subagent.delegate("sre", "调研机器时区")
     finally:
         subagent.set_context(None, CFG, 3, session_id=None)
         tools._CURRENT_AUTHOR = prev
@@ -277,14 +277,14 @@ def test_delegate_end_to_end_logging_and_author():
     assert tools._CURRENT_AUTHOR == prev, "author 应在 delegate 结束后还原"
     # author 挂载真实生效：SubAgent 期间 remember 落库的记录者带 soul 名
     out = execute_tool("recall", {"query": "Shanghai"})
-    assert "subagent:devops" in out, out
+    assert "subagent:sre" in out, out
     # SubAgent 过程带 agent 标签落库（存档 ≠ 回灌：不出现在 lead 重放中）
     with memory._connect() as conn:
         rows = conn.execute(
             "SELECT agent, role FROM messages WHERE session_id = 'sessD' "
             "ORDER BY id").fetchall()
     assert [(r["agent"], r["role"]) for r in rows] == [
-        ("subagent:devops", "user"), ("subagent:devops", "assistant")], rows
+        ("subagent:sre", "user"), ("subagent:sre", "assistant")], rows
     assert memory.load_messages("sessD") == []
 
 
