@@ -36,7 +36,7 @@ import tools
 # "一套环境，多种认知角色"（5.4），而不是每个专家各自连一套 API。
 _client = None
 _cfg = None
-_max_iterations = 10
+_max_iterations = 20   # v0.13.1 与入口默认对齐（实际由 set_context 覆盖）
 _session_id = None   # v0.7：SubAgent 消息落库时的会话归属
 
 # v0.9 多层化：当前派生深度与派生链。Lead 恒为 (0, [])；delegate 进入

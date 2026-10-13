@@ -216,8 +216,23 @@ def list_dir(path: str = ".") -> str:
 # ────────────────────────────────────────────────────────────────────────
 # 工具 4：读文件（只读，带行数上限）
 # ────────────────────────────────────────────────────────────────────────
-def read_file(path: str, max_lines: int = 100, start_line: int = 0) -> str:
-    """读取文本文件，默认最多 100 行（防误读大文件）。"""
+# v0.13.1 写前冲突检测：read_file 留下的文件状态快照（resolved path →
+# (mtime_ns, size)）。write_file 写前对账，命中"读后被外部改过"就拒绝，
+# 逼模型重新读取——观察反馈系统的自动纠错（对照 Claude Code 源码同款
+# 机制：记录工具调用前文件系统状态，仅对写操作生效）。用 mtime+size 而
+# 非内容哈希：零额外读取成本，教学项目够用。已知边界：bash 改文件追踪
+# 不到（快照不更新反而会让下一次 write_file 正确拒绝，安全侧失配）
+_READ_SNAPSHOT: dict[str, tuple[int, int]] = {}
+
+# v0.13.1 连续拒绝熔断（软熔断）：确认门拒绝 / 危险命令内核拦截连续计数，
+# 任何一次放行的执行即清零。到阈值后拒绝文案升级为"停止重试、向用户求助"
+# ——只加重话术不硬断循环：硬熔断要跳过确认门，改变交互语义，暂不做
+_CONSECUTIVE_DENIALS = 0
+_DENIAL_ESCALATE_AT = 3
+
+
+def read_file(path: str, max_lines: int = 400, start_line: int = 0) -> str:
+    """读取文本文件，默认最多 400 行（防误读大文件，技能说明书一屏读全）。"""
     if max_lines > 500:
         max_lines = 500
     if max_lines < 1:
@@ -248,6 +263,10 @@ def read_file(path: str, max_lines: int = 100, start_line: int = 0) -> str:
         start = min(start_line, total)
         end = min(start + max_lines, total)
         chunk = all_lines[start:end]
+
+        # v0.13.1 冲突检测：记录本次读取时刻的文件状态，write_file 写前对账
+        st = p.stat()
+        _READ_SNAPSHOT[str(p)] = (st.st_mtime_ns, st.st_size)
 
         header = f"{p}（第 {start+1}-{end} 行 / 共 {total} 行）\n"
         if end < total:
@@ -281,8 +300,26 @@ def write_file(path: str, content: str) -> str:
         if not p.parent.exists():
             return f"错误：父目录不存在 {p.parent}"
 
+        # v0.13.1 写前冲突检测：读过之后被外部改过/删过的文件不允许盲写
+        #（只在有读取快照时生效——从没读过的新文件直接写，不设门槛）。
+        # 拒绝文案给恢复路径（F5/F18 同款哲学：错误要教模型怎么继续）
+        key = str(p)
+        if key in _READ_SNAPSHOT:
+            try:
+                st = p.stat()
+                changed = (st.st_mtime_ns, st.st_size) != _READ_SNAPSHOT[key]
+            except OSError:
+                changed = True   # 文件没了也算"外部变动"——安全侧失配
+            if changed:
+                return (f"错误：{p} 在最近一次 read_file 之后已被外部修改或删除，"
+                        f"为避免覆盖他人改动，本次写入被拒绝。"
+                        f"请先重新 read_file 获取最新内容，合并你的修改后再写入。")
+
         with open(p, "w", encoding="utf-8") as f:
             f.write(content)
+        # 写入成功即刷新快照：紧接着的第二次写同一文件不该误报冲突
+        st = p.stat()
+        _READ_SNAPSHOT[str(p)] = (st.st_mtime_ns, st.st_size)
         return f"已写入 {p}（{len(content)} 字符）"
     except Exception as e:
         return f"写入文件失败：{e}"
@@ -351,6 +388,15 @@ def bash(command: str) -> str:
             parts.append(f"stderr:\n{stderr}")
         if proc.returncode != 0:
             parts.append("（命令非零退出——请检查命令本身或输出中的错误信息）")
+        elif not stdout.strip() and not stderr.strip():
+            # v0.13.1 观察反馈：成功但零输出。真实场景（live 冒烟 iter9）：
+            # Windows cmd 吞掉多行 python -c 与嵌套引号参数，模型只看到
+            # exit 0 + 空输出，无从判断哪错了。不替模型下结论（mkdir/cp
+            # 成功本来就静默），只给"若你期望有输出"时的可靠替代路径
+            # ——工具反馈要教恢复方式（F5 同款哲学）
+            parts.append("（提示：命令成功但没有任何输出。若你期望有输出："
+                         "Windows cmd 常会吞掉多行 python -c 与嵌套引号参数，"
+                         "改用 write_file 写脚本文件再执行更可靠。）")
         return "\n".join(parts)
     except subprocess.TimeoutExpired:
         return f"错误：命令超过 {BASH_TIMEOUT} 秒未完成，已终止：{command}"
@@ -461,7 +507,7 @@ TOOL_SCHEMA = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "读取文本文件的内容（只读，不能写）。默认最多返回 100 行，避免误读超大文件。可以指定 start_line 从某行开始读。",
+            "description": "读取文本文件的内容（只读，不能写）。默认最多返回 400 行，避免误读超大文件。可以指定 start_line 从某行开始读。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -471,7 +517,7 @@ TOOL_SCHEMA = [
                     },
                     "max_lines": {
                         "type": "integer",
-                        "description": "最多读取的行数，默认 100，最大 500。",
+                        "description": "最多读取的行数，默认 400，最大 500。",
                     },
                     "start_line": {
                         "type": "integer",
@@ -486,7 +532,7 @@ TOOL_SCHEMA = [
         "type": "function",
         "function": {
             "name": "write_file",
-            "description": "把文本内容写入指定文件（覆盖写）。只能写工作区内的文件；父目录必须已存在。编辑现有文件时请先用 read_file 读取，再整体写回。",
+            "description": "把文本内容写入指定文件（覆盖写）。只能写工作区内的文件；父目录必须已存在。编辑现有文件时请先用 read_file 读取，再整体写回；若文件在你上次读取后被外部修改，写入会被拒绝，需重新读取后再写。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -771,6 +817,25 @@ def set_interactive_confirm(fn) -> None:
     _interactive_confirm = fn
 
 
+def _register_denial() -> None:
+    """v0.13.1 熔断计数：确认门拒绝与危险命令内核拦截都算一次拒绝。"""
+    global _CONSECUTIVE_DENIALS
+    _CONSECUTIVE_DENIALS += 1
+
+
+def _denial_escalation() -> str:
+    """连续被拒达到阈值时的升级文案——软熔断（v0.13.1）。
+
+    为什么只加重话术不硬断：花叔《源码解析》第 5 章的熔断是为了"优雅
+    降级而不是卡死"，但硬熔断要跳过确认门、改变交互语义（被拒后连问
+    都不问），教学项目先守住"每次拒绝用户都在场"的 HITL 底线。升级
+    文案把"别再原样重试"说得更重，给模型一条明确的退出路径。"""
+    if _CONSECUTIVE_DENIALS < _DENIAL_ESCALATE_AT:
+        return ""
+    return (f"（熔断提示：已连续 {_CONSECUTIVE_DENIALS} 次操作被拒绝。"
+            f"请停止重试同类操作，直接向用户说明你的目的并询问如何继续。）")
+
+
 def parse_tool_arguments(raw) -> tuple[dict, str | None]:
     """解析模型给出的 arguments JSON 字符串 → (参数字典, None) 或 (None, 错误文案)。
 
@@ -815,8 +880,10 @@ def execute_tool(name: str, arguments: dict, confirm=None,
     if name == "bash":
         reason = check_dangerous(str(arguments.get("command", "")))
         if reason:
+            _register_denial()
             return (f"[安全拦截] 危险命令（{reason}）已被内核安全层拒绝，"
-                    f"任何确认级别都不可绕过：{arguments.get('command', '')}")
+                    f"任何确认级别都不可绕过：{arguments.get('command', '')}"
+                    + _denial_escalation())
 
     level = TOOL_PERMISSION.get(name, "execute")
     # 四态判定（v0.10）：会话级档位优先，None 才看 .env 白名单。
@@ -839,7 +906,14 @@ def execute_tool(name: str, arguments: dict, confirm=None,
         checker = confirm or _interactive_confirm or _default_confirm
         if not checker(f"{name}({args_preview})"):
             # 拒绝不抛异常、也要返回给模型：让它知道被拒并调整方案
-            return f"用户拒绝了本次 {name} 操作。请勿原样重试，请调整方案或直接向用户确认意图。"
+            _register_denial()
+            return (f"用户拒绝了本次 {name} 操作。请勿原样重试，"
+                    f"请调整方案或直接向用户确认意图。" + _denial_escalation())
+
+    # v0.13.1：任何一次放行的执行都清零拒绝计数——熔断只针对"连续被拒"
+    # 的死循环，中间穿插的正常操作说明模型已换方案，历史清账
+    global _CONSECUTIVE_DENIALS
+    _CONSECUTIVE_DENIALS = 0
 
     try:
         result = TOOL_FUNCTIONS[name](**arguments)

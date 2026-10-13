@@ -110,6 +110,7 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
     # v0.10 任务计时：本轮循环的起点。每层（Lead / 每个嵌套 SubAgent）
     # 独立计时——嵌套派生时子层有自己的 started，不与父层混算
     started = time.monotonic()
+    nudged = False   # v0.13.1 预算提示只注入一次
 
     for iteration in range(1, max_iterations + 1):
         # L3 压缩先行（v0.8）：估算用量超阈值时把中段历史摘要化——
@@ -122,6 +123,22 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
         # 过大 → fail-fast I3）。L3 管信息回收，L2 管硬性裁剪，次序
         # 不能反——先滑窗会先把本该进摘要的历史直接扔掉
         messages = fit_context(cfg, messages)
+
+        # v0.13.1 预算管理：剩 3 轮时注入一次收尾提示（user 角色，只注入
+        # 一次）。硬上限是"摔死"，预算提示是"提醒收尾"——live 冒烟教训：
+        # 学习型任务导航+读文档能吃掉 5 轮，真正干活的链在 cap 前一轮被
+        # 腰斩（写完脚本没来得及跑）。放在 fit_context 之后注入，保证
+        # 本轮不被裁掉。只对 >=6 的真实预算生效——单测惯用的 3/5 轮小
+        # cap 不注入，免得改写全部既有用例的 messages 形状
+        if (not nudged and max_iterations > 5
+                and max_iterations - iteration + 1 <= 3):
+            messages.append({
+                "role": "user",
+                "content": "〔预算提示〕迭代预算只剩 3 轮：请不要再开启新的"
+                           "探索或大动作，汇总已有信息，直接给出最终回答。",
+            })
+            nudged = True
+            print("  [budget] 迭代预算剩 3 轮，已注入收尾提示")
 
         # LLM 调用统一走 provider 收口（进度打印/重试/异常翻译都在那里）；
         # 本层不再直接触碰 SDK。断连多次失败会抛 LLMUnavailableError，

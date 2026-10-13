@@ -439,11 +439,14 @@ def main():
     cfg = load_provider_config()
     client = create_client(cfg)
     try:
-        max_iter = int(os.getenv("MAX_ITERATIONS", "10"))
+        # v0.13.1：默认 10→20——live 冒烟教训：学习型任务导航+读文档吃掉
+        # 5 轮后，真正干活的链在 cap 前被腰斩；配合 react 的剩 3 轮收尾
+        # 提示（预算管理），硬上限只兜底不再常规致命
+        max_iter = int(os.getenv("MAX_ITERATIONS", "20"))
     except ValueError:
         print(f"[警告] MAX_ITERATIONS='{os.getenv('MAX_ITERATIONS')}' "
-              f"不是数字，用默认 10。")
-        max_iter = 10
+              f"不是数字，用默认 20。")
+        max_iter = 20
 
     # v0.7：记忆库初始化（幂等建表）。失败只警告不阻断——记忆是增值
     # 功能，remember/recall 各自的 try/except 会把后续失败转为工具文案
