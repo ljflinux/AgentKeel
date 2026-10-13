@@ -59,7 +59,7 @@ from soul import list_souls, load_soul, max_subagent_depth   # v0.10：角色视
 
 # 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
 # 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
-VERSION = "v0.13.2"
+VERSION = "v0.13.3"
 
 # 当前 REPL 会话 id（v0.12）：/archive 处理器要拿它读骨架——命令处理器
 # 统一签名 (client, cfg, history, arg) 不含会话状态，模块级变量是
@@ -490,6 +490,45 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_startup(cfg, session_id: str, max_iter: int) -> None:
+    """启动横幅 + 开关状态面板（v0.13.3）。
+
+    面板七项全部是**变量开关**（运行中可能被改：/approve 换档、/quiet
+    切输出、/skill install 加技能…），所以每次启动现场从各自事实源
+    读值——面板是投影不是缓存，与 /sessions、/status 同一哲学。内核的
+    危险命令守卫是常量，刻意不进面板：常量放进状态面板只会制造
+    "它也可调"的错觉（可检查性被稀释）。
+
+    沙箱=未设! 与警告行并存：面板给你一眼可查的坏状态，警告行解释
+    后果与补救——前者是仪表盘，后者是说明书，职责不同不互替。
+
+    抽成函数的动机：横幅+面板是启动展示的完整单元，单测可以直接
+    调它断言七项渲染，不必伪造整个 main() 流程。
+    """
+    alias = memory.session_alias(session_id)
+    session_tag = f"{session_id}({alias})" if alias else session_id
+    print(f"[AgentKeel {VERSION} — Router] provider={cfg.provider} | model={cfg.model} "
+          f"| context_window={cfg.context_window} | timeout={cfg.timeout or 600}s "
+          f"| session={session_tag} "
+          f"| memdb={memory.db_path()}")
+
+    ws = tools.WORKSPACE_ROOT
+    approve, source = tools.approve_state()
+    print(f"[switches] 沙箱={ws or '未设!'}"
+          f" | 审批={approve}({source})"
+          f" | 输出={'详细' if console.is_verbose() else '安静'}"
+          f" | 迭代={max_iter}轮"
+          f" | 压缩={compaction.threshold():g}"
+          f" | 技能={len(skills.list_skills())}"
+          f" | 扩展={len(extensions.loaded_names())}")
+    if not ws:
+        # 沙箱缺失警告：write_file 将可写任意路径（tools.py 的
+        # _ensure_in_workspace 在 WORKSPACE_ROOT 为空时直接放行）
+        print("[警告] 未设置 AGENT_WORKSPACE：文件工具没有沙箱边界，"
+              "建议在 .env 中配置（示例见 .env.example）。")
+    print("[Agent] 输入任务开始；/help 查看命令，/q 退出。范式由 Router 自动选择。\n")
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -545,16 +584,7 @@ def main():
     # （REPL 命令注册表是扩展的合法落点）；I16 保证坏扩展只跳过不拦启动
     extensions.load_all(commands=COMMANDS)
 
-    print(f"[AgentKeel {VERSION} — Router] provider={cfg.provider} | model={cfg.model} "
-          f"| context_window={cfg.context_window} | timeout={cfg.timeout or 600}s "
-          f"| session={session_id} "
-          f"| memdb={memory.db_path()}")
-    if not os.getenv("AGENT_WORKSPACE"):
-        # 沙箱缺失警告：write_file 将可写任意路径（tools.py 的
-        # _ensure_in_workspace 在 WORKSPACE_ROOT 为空时直接放行）
-        print("[警告] 未设置 AGENT_WORKSPACE：文件工具没有沙箱边界，"
-              "建议在 .env 中配置（示例见 .env.example）。")
-    print("[Agent] 输入任务开始；/help 查看命令，/q 退出。范式由 Router 自动选择。\n")
+    _print_startup(cfg, session_id, max_iter)
 
     # M1 会话延续：--resume 时把历史 QA 重放进内核上下文。react 逐条
     # 重放；plan 作为 Planner 的参考上下文（见 agent.run_agent）

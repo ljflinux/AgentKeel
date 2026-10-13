@@ -69,10 +69,13 @@ SUMMARIZER_SYSTEM = (
 )
 
 
-def _threshold() -> float:
+def threshold() -> float:
     """解析 COMPACTION_THRESHOLD 环境变量，夹到 [0.1, 1.0]。
 
     每次调用现场读（不缓存）——单测改环境变量立即生效，无需重载模块。
+    v0.13.3 起转正为公开函数：启动开关面板（main._print_startup）也要
+    显示这个值——跨模块取值不该翻私有名（_前缀是模块内的"仅内部使用"
+    契约，破例一次就会破例第二次）。
     """
     raw = os.getenv("COMPACTION_THRESHOLD", "").strip()
     if not raw:
@@ -147,9 +150,14 @@ def summarize_messages(client, cfg, messages: list) -> str:
 
 
 def maybe_compact(client, cfg, messages: list,
-                  threshold: float | None = None,
+                  ratio: float | None = None,
                   keep_tail: int = COMPACT_KEEP_TAIL) -> list:
     """估算用量超阈值时压缩中段历史，否则原样返回（L3 唯一入口）。
+
+    ratio 是触发比例（None = 现场调 threshold() 解析 env）。参数名
+    不叫 threshold：v0.13.3 把阈值访问器转正为公开函数 threshold()
+    后，同名参数会把函数遮蔽在函数体内（None() 直接 TypeError），
+    而 ratio 在调用点的语义（占预算的比例）也更准确。
 
     返回**新列表**，绝不修改传入的 messages——react 的循环消息与
     main 的 history 是各自的生命周期，就地改坏引用是跨层事故。
@@ -167,11 +175,11 @@ def maybe_compact(client, cfg, messages: list,
     中段的旧占位会与新消息一起重摘要（旧占位在摘要源里标注为
     "此前摘要"）——上下文随会话增长持续收缩，靠的就是这个滚动。
     """
-    if threshold is None:
-        threshold = _threshold()
+    if ratio is None:
+        ratio = threshold()
     est = estimate_messages_tokens(messages)
     budget = context_budget(cfg)
-    if est <= budget * threshold:
+    if est <= budget * ratio:
         return messages
 
     # system 前缀（与 fit_context 的 I2 保护同一对象，永不进摘要）
@@ -198,7 +206,7 @@ def maybe_compact(client, cfg, messages: list,
         # fit_context 滑窗或 fail-fast
         return messages
 
-    print(f"  [compact] est {est}/{budget} 超阈值（{threshold:.0%}），"
+    print(f"  [compact] est {est}/{budget} 超阈值（{ratio:.0%}），"
           f"压缩中段 {len(middle)} 条消息…")
     try:
         summary = summarize_messages(client, cfg, middle)

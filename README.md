@@ -95,7 +95,9 @@ main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会�
                    每轮派发前过 L3 历史压缩（v0.8）；REPL 斜杠命令注册表制：
                    /help 列命令 / /context 上下文分类报表 / /q 退出；
                    CLI 单发 + run_turn 派发收口（v0.12）；
-                   /skill install + --install-skill 技能安装（v0.13）
+                   /skill install + --install-skill 技能安装（v0.13）；
+                   /sessions /rename 会话可读性（v0.13.2）+
+                   _print_startup 启动开关面板（v0.13.3）
 lineedit.py        终端输入工程（v0.12）：行编辑（↑↓历史/←→光标）+ 双击 ESC
                    中断监听 + suspended() 让路原语；无终端环境降级 input()
 react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化；
@@ -157,6 +159,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.13 | Skills 能力——开放标准 SKILL.md 兼容、load_skill 渐进式披露、三通道 installer |
 | v0.13.1 | 观察反馈补丁——迭代预算+收尾提示、读窗口 400、空输出反馈、写前冲突检测、拒绝软熔断 |
 | v0.13.2 | 会话可读性——/rename 别名、/sessions 列表、--resume 认 id 或别名 |
+| v0.13.3 | 启动开关面板——[switches] 七项变量开关（沙箱/审批/输出/迭代/压缩/技能/扩展）启动一次看清 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 

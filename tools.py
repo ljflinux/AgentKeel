@@ -786,6 +786,19 @@ def get_auto_approve() -> str:
     return ".env 默认（AGENT_AUTO_APPROVE=" + (
         ",".join(sorted(AUTO_APPROVE)) or "未设置") + "）"
 
+
+def approve_state() -> tuple[str, str]:
+    """启动开关面板（main._print_startup）用：(档位, 来源) 二元组。
+
+    与 get_auto_approve 的分工：那边给人读的长句，这边给面板的结构化
+    值——面板自己决定"档位(来源)"怎么拼。override 生效时来源是"会话"
+    （但启动时 override 必为 None——档位不落盘，重启即清），.env 有
+    白名单时列出级别，否则空档位 + ".env" 来源。
+    """
+    if _approve_override is not None:
+        return _approve_override, "会话"
+    return "+".join(sorted(AUTO_APPROVE)) or "off", ".env"
+
 # 工具来源表（v0.10 /status 的投影源）：工具名 → 注册者。
 # 内置八件套标 "core"；subagent.register() 经 extensions.builtin 注册标
 # "builtin"；扩展注册的标扩展名（extensions.register_tool 落笔）。

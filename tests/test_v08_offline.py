@@ -270,7 +270,7 @@ def test_threshold_env_parse_and_clamp():
         else:
             os.environ["COMPACTION_THRESHOLD"] = raw
         try:
-            assert compaction._threshold() == expected, (raw, expected)
+            assert compaction.threshold() == expected, (raw, expected)
         finally:
             os.environ.pop("COMPACTION_THRESHOLD", None)
 
