@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import commands as commands_mod
 import compaction
 import memory
 import react as react_mod
@@ -506,11 +507,11 @@ def test_context_probe_matches_trigger_view():
     报表版）。"""
     import main as entry
 
-    probe = entry.context_probe([{"role": "user", "content": "hi"}])
+    probe = commands_mod.context_probe([{"role": "user", "content": "hi"}])
     assert probe[0]["role"] == "system", probe[0]
     assert len(probe) == 2, probe
     # 空历史时探针也不是空的：system prompt 本身就是用量的大头
-    assert len(entry.context_probe([])) == 1
+    assert len(commands_mod.context_probe([])) == 1
 
 
 def test_slash_command_registry_and_help():
@@ -524,23 +525,23 @@ def test_slash_command_registry_and_help():
 
     # v0.13.2 加 /sessions /rename——注册表契约变更是显式事件，这里必须
     # 随版本改（本测试的存在意义就是逼你看见这次变更）
-    assert set(entry.COMMANDS) == {"/help", "/archive", "/context", "/status",
+    assert set(commands_mod.COMMANDS) == {"/help", "/archive", "/context", "/status",
                                    "/approve", "/quiet", "/skill", "/skills",
                                    "/sessions", "/rename",
-                                   "/q"}, entry.COMMANDS
-    assert entry.COMMANDS["/q"][1](None, CFG_BIG, []) == "quit"
+                                   "/q"}, commands_mod.COMMANDS
+    assert commands_mod.COMMANDS["/q"][1](None, CFG_BIG, []) == "quit"
 
     buf = io.StringIO()
     with redirect_stdout(buf):
-        entry.COMMANDS["/help"][1](None, CFG_BIG, [])
+        commands_mod.COMMANDS["/help"][1](None, CFG_BIG, [])
     printed = buf.getvalue()
-    for name in entry.COMMANDS:
+    for name in commands_mod.COMMANDS:
         assert name in printed, (name, printed)
     assert "上下文" in printed, printed          # 说明列不是空的
 
     buf = io.StringIO()
     with redirect_stdout(buf):
-        entry.COMMANDS["/context"][1](None, CFG_BIG,
+        commands_mod.COMMANDS["/context"][1](None, CFG_BIG,
                                       [{"role": "user", "content": "hi"}])
     assert "[context]" in buf.getvalue(), buf.getvalue()
 
@@ -587,15 +588,15 @@ def test_archive_cancels_gracefully_on_ctrl_c():
     _fresh_db()
     memory.log_message("sessCtrlC", "lead", "user", "在吗")
     memory.log_message("sessCtrlC", "lead", "assistant", "在")
-    saved = entry._current_session
-    entry._current_session = "sessCtrlC"
+    saved = commands_mod._current_session
+    commands_mod._current_session = "sessCtrlC"
     buf = io.StringIO()
     try:
         with redirect_stdout(buf):
             # 不得抛——Ctrl+C 取消归档动作，REPL 继续活着
-            entry.COMMANDS["/archive"][1](_CtrlCOnCall(), CFG_BIG, [], "")
+            commands_mod.COMMANDS["/archive"][1](_CtrlCOnCall(), CFG_BIG, [], "")
     finally:
-        entry._current_session = saved
+        commands_mod._current_session = saved
     assert "归档已取消" in buf.getvalue(), buf.getvalue()
     # 骨架纹丝不动：取消归档 ≠ 丢数据
     assert memory.session_message_count("sessCtrlC") == 2

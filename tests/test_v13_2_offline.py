@@ -31,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import main
+import commands as commands_mod
 import memory
 
 
@@ -229,28 +230,28 @@ def test_rename_handler_flow():
     with _memdb():
         sid = "sess0001"
         _new_session(sid)
-        saved = main._current_session
-        main._current_session = sid
+        saved = commands_mod._current_session
+        commands_mod._current_session = sid
         try:
             buf = io.StringIO()
             with redirect_stdout(buf):
-                main.COMMANDS["/rename"][1](None, None, [], "")
+                commands_mod.COMMANDS["/rename"][1](None, None, [], "")
             out = buf.getvalue()
             assert "未命名" in out and "/rename <别名>" in out, out
 
             buf = io.StringIO()
             with redirect_stdout(buf):
-                main.COMMANDS["/rename"][1](None, None, [], "我的项目")
+                commands_mod.COMMANDS["/rename"][1](None, None, [], "我的项目")
             out = buf.getvalue()
             assert "[rename] 已把会话" in out and "--resume 我的项目" in out, out
             assert memory.session_alias(sid) == "我的项目"
 
             buf = io.StringIO()
             with redirect_stdout(buf):
-                main.COMMANDS["/rename"][1](None, None, [], "")
+                commands_mod.COMMANDS["/rename"][1](None, None, [], "")
             assert "'我的项目'" in buf.getvalue(), buf.getvalue()
         finally:
-            main._current_session = saved
+            commands_mod._current_session = saved
 
 
 def test_sessions_handler_lists_marks_and_validates():
@@ -258,12 +259,12 @@ def test_sessions_handler_lists_marks_and_validates():
         _new_session("old00001")
         _new_session("new00001", "第二轮")
         assert "已把会话" in memory.set_alias("new00001", "书单查询")
-        saved = main._current_session
-        main._current_session = "new00001"
+        saved = commands_mod._current_session
+        commands_mod._current_session = "new00001"
         try:
             buf = io.StringIO()
             with redirect_stdout(buf):
-                main.COMMANDS["/sessions"][1](None, None, [], "")
+                commands_mod.COMMANDS["/sessions"][1](None, None, [], "")
             out = buf.getvalue()
             assert "old00001" in out and "new00001" in out
             assert "（未命名）" in out and "书单查询" in out
@@ -272,11 +273,11 @@ def test_sessions_handler_lists_marks_and_validates():
             cur_line = next(l for l in out.splitlines() if "new00001" in l)
             assert cur_line.lstrip().startswith("*"), "当前会话标 *"
         finally:
-            main._current_session = saved
+            commands_mod._current_session = saved
 
         buf = io.StringIO()
         with redirect_stdout(buf):
-            main.COMMANDS["/sessions"][1](None, None, [], "abc")
+            commands_mod.COMMANDS["/sessions"][1](None, None, [], "abc")
         assert "参数应是条数" in buf.getvalue()
 
 

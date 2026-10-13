@@ -482,7 +482,32 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 189 项全绿，pytest + standalone 双跑）→
 【v0.13.3】启动开关面板 ✅（2026-10-13 设计、10-14 落地——F33 七项变量开关启动
 一次看清 + threshold 转正 + approve_state；详见下方设计定稿；离线
-单测全仓 14 套 196 项全绿，pytest + standalone 双跑）。
+单测全仓 14 套 196 项全绿，pytest + standalone 双跑）→
+【v0.13.4】结构审计轮 ✅（2026-10-14——依赖方向断言测试 + 可变状态
+登记表（SPEC 附 C）+ main.py 拆出 commands.py；详见下方设计定稿；
+离线单测全仓 14 套 199 项全绿，pytest + standalone 双跑）。
+
+【v0.13.4 设计定稿】✅（2026-10-14）：回答"复杂度随迭代增长怎么办"
+的结构审计轮（提案 A 全做）。核心结论：**要治理的不是行数，是依赖
+方向与可变状态面**——tools.py 937 行里 ~290 行是纯数据，读得懂；
+真 bug（F24 潜伏 5 版 / 注册表泄漏 / 测试污染）全在组合路径：
+- **依赖方向断言**：分层 L0-L3 + 禁向规则 level(dst) ≤ level(src)，
+  ast 钉住全部 import 边（tests/test_structure_offline.py）。注册表
+  纪律两则：新文件必须显式选层（不登记 = 不许进项目——首轮就抓出
+  两个未登记的 scratch）；L3 只许 main。**先立断言再动文件**：拆分
+  在断言护航下进行
+- **可变状态登记表（SPEC 附 C）**：17 处模块级可变全局全量入册
+  （状态/模块/写者/读者/隔离姿势）——登记即审计，登不进表的状态
+  就是该收口的状态；v13.3 面板测试要 save/restore 6 处状态是这张表
+  的直接动因
+- **main.py 拆出 commands.py**：处理器群 + COMMANDS + archive_session
+  + _current_session 迁出（699→437 / 289 行）——机制与内容分家。
+  迁移纪律：注册表所有权跟着测试走（6 个测试套件的 entry.COMMANDS
+  全部改指 commands_mod），main 经 `import commands` 前缀引用，
+  单向依赖由分层断言永久钉住
+- **明确不做**：tools.py 不拆文件（纯数据不是复杂度，拆包破坏
+  "一行一文件一概念"的教学文件地图）；lineedit.py 不动（分节清晰）；
+  不引入 lint 框架（标准库 ast 手写，守住零依赖纪律）
 
 【v0.13.3 设计定稿】✅（2026-10-13 批准、10-14 实现）：用户反馈"启动时候显示开关
 状态"。核心取舍是**面板只收变量，常量不进面板**：
@@ -718,3 +743,55 @@ id 不好记，历史会话无处可查"。三件套一次交付：
 - 用户评审修订（2026-10-09）：时间从工具改环境注入（§4-9，点 1 入 v0.4）；
   bash/编辑工具 + 最小安全门排 v0.5；Soul 文件化 + SubAgent 排 v0.6——
   批次依据是依赖顺序（注入机制是 Soul 参数化的前置）
+
+## 附 C：分层结构与可变状态登记表（v0.13.4 结构审计轮）
+
+复杂度治理的两份常设事实，由 tests/test_structure_offline.py 用 ast
+自动钉住——**复杂度增长的教训（F24 潜伏 5 版 / v0.13 注册表泄漏 /
+v0.13.2 测试污染）全在组合路径，组合路径的厚度取决于依赖方向与
+可变全局的数量**。审计轮的结论：tools.py 的 937 行里 ~290 行是纯
+数据（TOOL_SCHEMA/危险清单），真正要治理的不是行数而是下面两样。
+
+### C.1 依赖分层（禁向规则：level(dst) ≤ level(src)，低层不认识高层）
+
+| 层 | 模块 | 语义 |
+|----|------|------|
+| L0 纯基础设施 | console / lineedit / memory / skills / router | 零本地依赖——终端、存储、技能目录、脚手架 |
+| L1 基础能力 | provider / compaction / tools / soul | LLM 触点、预算口径、工具双注册表、角色 |
+| L2 组装与编排 | runtime / extensions / commands / react / agent / planner / executor / subagent | 环境注入、扩展机制、REPL 命令、两范式循环 |
+| L3 入口 | main | 组装与启动，依赖所有人，不设禁向 |
+
+断言三则：每个现役 .py 必须显式登记层级（新文件忘登记当场红）；
+L3 只许 main 一个文件；任何低层→高层的 import 边即红。历史标本
+（agent-v0.1 / agent-v0.2 / demo）与未跟踪 scratch 不参与分层。
+同轮实施：main.py 699→437 行，处理器群 + COMMANDS 注册表 +
+archive_session + _current_session 拆出 commands.py（289 行）——
+机制（注册表派发）与内容（九个处理器）分家，main 回到
+"启动 + REPL + 派发收口"单一职责。
+
+### C.2 可变状态登记表（模块级可变全局的全量清单）
+
+登记即审计：**登不进表的状态就是该收口的状态**。统一隔离姿势是
+save/restore（tests/test_v13_3_offline.py 的 _capture_startup 是
+范例——测一个只读展示函数要摸 6 处状态，正是这张表存在的理由）。
+
+| # | 状态 | 模块 | 写者 | 读者 | 说明 |
+|---|------|------|------|------|------|
+| 1 | WORKSPACE_ROOT | tools | 无运行时写（env 于 import 时捕获） | 沙箱检查、启动面板 | 测试直改+还原 |
+| 2 | AUTO_APPROVE | tools | 无运行时写（.env 于 import 时解析） | approve_state | 同上 |
+| 3 | _approve_override | tools | set_auto_approve（/approve） | execute_tool 确认门 | 会话档位，不落盘 |
+| 4 | _interactive_confirm | tools | set_interactive_confirm（main 启动时） | 确认门 | 终端感知回调注入 |
+| 5 | _CONSECUTIVE_DENIALS | tools | execute_tool（拒绝++/放行清零） | 拒绝文案（软熔断 F31） | conftest 每用例重置 |
+| 6 | _READ_SNAPSHOT | tools | read_file/write_file | write_file 冲突检测（F30） | 同上 |
+| 7 | _TOOL_ORIGIN | tools | 注册时落笔（core/builtin/扩展名） | /status | 幂等不覆盖 |
+| 8 | TOOL_FUNCTIONS/SCHEMA/PERMISSION | tools | extensions.register_tool | 喂 LLM/执行器/权限门 | v0.13 审计轮注册表泄漏即在此类 |
+| 9 | _verbose | console | set_verbose（/quiet、env 初始化） | is_verbose 全部打印点 | 测试直改+还原 |
+| 10 | _hooks | extensions | register_hook/load_all | emit/transform 分发 | I16：坏扩展只跳过 |
+| 11 | _loaded | extensions | load_all | loaded_names（/status/面板） | 测试原地还原（保 list 身份） |
+| 12 | _client/_cfg/_max_iterations/_session_id | subagent | set_context（main 启动一次） | delegate | 共享运行时注入 |
+| 13 | _current_depth/_current_chain | subagent | delegate 进出 | 深度公式守卫（v0.9） | 派生链追踪 |
+| 14 | _warned | skills | list_skills（坏文件警告去重） | 同进程内 | 防重复刷屏 |
+| 15 | _load_counts | skills | load_skill_body | /skills 投影 | 装载留痕（v0.13） |
+| 16 | _env/_memory/_skills_snapshot | runtime | build_system_prompt / refresh | system prompt 组装 | 快照缓存（I20 刷新语义） |
+| 17 | _current_session | commands | main（REPL/单发启动各一写点） | /archive /sessions /rename | v0.13.4 随注册表迁入 |
+

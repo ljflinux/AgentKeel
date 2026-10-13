@@ -29,6 +29,8 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import commands as commands_mod
+
 import memory
 import runtime
 import skills
@@ -742,7 +744,7 @@ def test_main_cli_contract():
     args = entry.build_parser().parse_args(["--install-skill", "x", "--force"])
     assert args.force is True
     for cmd in ("/skill", "/skills"):
-        assert cmd in entry.COMMANDS, f"{cmd} 应在斜杠命令注册表"
+        assert cmd in commands_mod.COMMANDS, f"{cmd} 应在斜杠命令注册表"
     ghost = str(Path(tempfile.gettempdir()) / "agentkeel_v13_no_such_src")
     report, ok = skills.install_skill(ghost)
     assert not ok and report.startswith("[skill] 安装失败")
@@ -751,7 +753,7 @@ def test_main_cli_contract():
 def test_parse_skill_install_arg():
     """审计轮：/skill install 参数解析契约——--force 按整词识别（修复
     str.replace 子串误伤），空源/坏用法给可读错误。"""
-    P = entry._parse_skill_install_arg
+    P = commands_mod._parse_skill_install_arg
     assert P("install ./x") == ("./x", False, "")
     assert P("install ./x --force") == ("./x", True, "")
     assert P("install --force ./x") == ("./x", True, ""), "--force 位置无关"

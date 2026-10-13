@@ -18,6 +18,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import commands as commands_mod
+
 import main as entry            # 归档编排函数住在这里（archive_session）
 import memory
 import runtime
@@ -205,7 +207,7 @@ def test_archive_session_happy_path():
     memory.log_message(sid, "lead", "user", "查服务器系统")
     memory.log_message(sid, "lead", "assistant", "Ubuntu 24.04")
     script = [_final("用户查询了服务器系统，确认为 Ubuntu 24.04。")]
-    entry.archive_session(_fake_client(script), CFG, sid)
+    commands_mod.archive_session(_fake_client(script), CFG, sid)
     assert script == [], "应恰好调用一次摘要 LLM"
     with memory._connect() as conn:
         row = conn.execute("SELECT summary FROM sessions WHERE session_id = ?",
@@ -222,13 +224,13 @@ def test_archive_empty_and_failure_tolerant():
     # 空会话：load_messages 走 lead 过滤为空才跳过——直接构造无 lead 消息的会话
     _fresh_db()
     script = []   # 若被调用即失败
-    entry.archive_session(_fake_client(script), CFG, "no-such-session")
+    commands_mod.archive_session(_fake_client(script), CFG, "no-such-session")
     assert script == [], "空会话不应触发摘要 LLM"
     # LLM 断连：archive_session 吞掉异常（打印警告），调用方安全继续
     from provider import LLMUnavailableError
     memory.log_message("sessF", "lead", "user", "q")
     memory.log_message("sessF", "lead", "assistant", "a")
-    entry.archive_session(
+    commands_mod.archive_session(
         _boom_client(LLMUnavailableError("网络断了")), CFG, "sessF")
 
 

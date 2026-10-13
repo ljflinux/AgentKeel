@@ -21,6 +21,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import commands as commands_mod
+
 import console
 import extensions
 import memory
@@ -223,19 +225,19 @@ def test_quiet_command_show_toggle_and_reject():
         set_verbose(True)
         buf = io.StringIO()
         with redirect_stdout(buf):
-            entry.COMMANDS["/quiet"][1](None, CFG, [], "")
+            commands_mod.COMMANDS["/quiet"][1](None, CFG, [], "")
         assert "详细模式" in buf.getvalue()
 
         buf = io.StringIO()
         with redirect_stdout(buf):
-            entry.COMMANDS["/quiet"][1](None, CFG, [], "on")
+            commands_mod.COMMANDS["/quiet"][1](None, CFG, [], "on")
         assert is_verbose() is False
         assert "安静模式" in buf.getvalue()
 
-        entry.COMMANDS["/quiet"][1](None, CFG, [], "bogus")
+        commands_mod.COMMANDS["/quiet"][1](None, CFG, [], "bogus")
         assert is_verbose() is False, "未知参数不得改变状态"
 
-        entry.COMMANDS["/quiet"][1](None, CFG, [], "off")
+        commands_mod.COMMANDS["/quiet"][1](None, CFG, [], "off")
         assert is_verbose() is True
     finally:
         set_verbose(saved)

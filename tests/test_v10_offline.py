@@ -19,6 +19,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import commands as commands_mod
+
 import extensions
 import memory
 import runtime
@@ -215,7 +217,7 @@ def test_status_projection():
         extensions.load_all({})   # 真实 guard → 扩展与钩子视图有内容
         buf = io.StringIO()
         with redirect_stdout(buf):
-            entry.COMMANDS["/status"][1](None, CFG, [], "")
+            commands_mod.COMMANDS["/status"][1](None, CFG, [], "")
         out = buf.getvalue()
         assert "guard" in out, out                    # 已加载扩展
         assert "tool_call" in out, out                # 钩子归属分组
@@ -238,10 +240,10 @@ def test_parse_slash_with_args():
     """带参命令解析（v0.10）：首词小写化为键、剩余为参数、别名归一。"""
     import main as entry
 
-    assert entry.parse_slash("/approve all") == ("/approve", "all")
-    assert entry.parse_slash("/approve") == ("/approve", "")
-    assert entry.parse_slash("/QUIT") == ("/q", "")
-    assert entry.parse_slash("/context  ") == ("/context", "")
+    assert commands_mod.parse_slash("/approve all") == ("/approve", "all")
+    assert commands_mod.parse_slash("/approve") == ("/approve", "")
+    assert commands_mod.parse_slash("/QUIT") == ("/q", "")
+    assert commands_mod.parse_slash("/context  ") == ("/context", "")
 
 
 # ══ ③ 耗时与进度显示 ═════════════════════════════════════════════════════
@@ -430,12 +432,12 @@ def test_approve_command_show_and_warning():
         tools._approve_override = None
         buf = io.StringIO()
         with redirect_stdout(buf):
-            entry.COMMANDS["/approve"][1](None, CFG, [], "")
+            commands_mod.COMMANDS["/approve"][1](None, CFG, [], "")
         assert "当前档位" in buf.getvalue()
 
         buf = io.StringIO()
         with redirect_stdout(buf):
-            entry.COMMANDS["/approve"][1](None, CFG, [], "all")
+            commands_mod.COMMANDS["/approve"][1](None, CFG, [], "all")
         printed = buf.getvalue()
         assert tools._approve_override == "all"
         assert "仅本会话" in printed, printed
@@ -444,7 +446,7 @@ def test_approve_command_show_and_warning():
         tools._approve_override = None
         buf = io.StringIO()
         with redirect_stdout(buf):
-            entry.COMMANDS["/approve"][1](None, CFG, [], "everything")
+            commands_mod.COMMANDS["/approve"][1](None, CFG, [], "everything")
         assert tools._approve_override is None, "未知档位不得改变状态"
         assert "未知档位" in buf.getvalue()
     finally:

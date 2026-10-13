@@ -24,6 +24,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import commands as commands_mod
+
 import extensions
 import lineedit
 import memory
@@ -84,29 +86,29 @@ def _db_summary(sid):
 def test_registry_adds_archive_and_quit_stays_quit():
     """命令表：/archive 入册；/q 仍归一化自 /quit /exit 且返回 quit 信号
     ——语义文案换成"快速退出"，但退出信号机制不变。"""
-    assert "/archive" in entry.COMMANDS, entry.COMMANDS.keys()
-    assert entry.COMMANDS["/q"][1](None, CFG, []) == "quit"
-    assert entry.parse_slash("/quit") == ("/q", "")
-    assert entry.parse_slash("/exit") == ("/q", "")
+    assert "/archive" in commands_mod.COMMANDS, commands_mod.COMMANDS.keys()
+    assert commands_mod.COMMANDS["/q"][1](None, CFG, []) == "quit"
+    assert commands_mod.parse_slash("/quit") == ("/q", "")
+    assert commands_mod.parse_slash("/exit") == ("/q", "")
 
 
 def test_archive_command_empty_session_skips_llm():
     """空会话 /archive：不值得一次 LLM 调用（archive_session 的判空）
     ——零调用、零输出、无异常。"""
     _fresh_db()
-    saved = entry._current_session
-    entry._current_session = "emptySess"
+    saved = commands_mod._current_session
+    commands_mod._current_session = "emptySess"
     try:
         calls = []
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
             create=lambda **k: calls.append(k))))
         buf = io.StringIO()
         with redirect_stdout(buf):
-            entry.COMMANDS["/archive"][1](client, CFG, [], "")
+            commands_mod.COMMANDS["/archive"][1](client, CFG, [], "")
         assert calls == [], "空会话不该产生 LLM 调用"
         assert buf.getvalue() == "", buf.getvalue()
     finally:
-        entry._current_session = saved
+        commands_mod._current_session = saved
 
 
 def test_archive_command_happy_path_saves_summary():
@@ -114,18 +116,18 @@ def test_archive_command_happy_path_saves_summary():
     + 打印"已归档"。归档对象 = 骨架（重放对象），不是内存 history。"""
     _fresh_db()
     _log_qa("archSess")
-    saved = entry._current_session
-    entry._current_session = "archSess"
+    saved = commands_mod._current_session
+    commands_mod._current_session = "archSess"
     try:
         buf = io.StringIO()
         with redirect_stdout(buf):
-            entry.COMMANDS["/archive"][1](_summary_client("这是一份摘要"),
+            commands_mod.COMMANDS["/archive"][1](_summary_client("这是一份摘要"),
                                           CFG, [], "")
         out = buf.getvalue()
         assert "已归档" in out, out
         assert _db_summary("archSess") == "这是一份摘要", "摘要应落 sessions 表"
     finally:
-        entry._current_session = saved
+        commands_mod._current_session = saved
 
 
 # ══ ② run_turn：对话/单发共用的派发收口 ══════════════════════════════════

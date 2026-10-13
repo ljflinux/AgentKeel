@@ -40,6 +40,7 @@ from console import setup_utf8_console
 setup_utf8_console()
 
 from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
+import commands                                  # v0.13.4：REPL 命令注册表（从本文件拆出）
 import compaction                                # v0.8：预算 L3 上下文压缩
 import console                                   # v0.11：Spinner 与安静模式
 import extensions                                # v0.9：扩展机制
@@ -50,22 +51,15 @@ import skills                                    # v0.13：Skills 能力层（�
 import subagent                                  # SubAgent 派生（v0.6/v0.9 多层）
 import tools                                     # v0.10：/status 的工具视图
 from provider import (ContextWindowExceededError, LLMUnavailableError,
-                      context_budget, context_report, create_client,
+                      context_budget, create_client,
                       estimate_messages_tokens, load_provider_config)
 from react import fmt_elapsed, run_react         # ReAct 推理-行动循环
 from router import route
 from runtime import build_system_prompt
-from soul import list_souls, load_soul, max_subagent_depth   # v0.10：角色视图
 
 # 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
 # 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
-VERSION = "v0.13.3"
-
-# 当前 REPL 会话 id（v0.12）：/archive 处理器要拿它读骨架——命令处理器
-# 统一签名 (client, cfg, history, arg) 不含会话状态，模块级变量是
-# tools._approve_override 同款传递方式（REPL 单会话进程，"当前会话"
-# 只有一个事实源，不值得一根参数线穿到每个处理器）
-_current_session: str | None = None
+VERSION = "v0.13.4"
 
 
 def compact_history(client, cfg, history: list) -> list:
@@ -85,237 +79,6 @@ def compact_history(client, cfg, history: list) -> list:
     probe = [{"role": "system", "content": build_system_prompt()}] + history
     compacted = compaction.maybe_compact(client, cfg, probe)
     return history if compacted is probe else compacted[1:]
-
-
-def context_probe(history: list) -> list:
-    """/context 报表的探针（v0.8 观测性）：system + history。
-
-    与 compact_history 的触发口径同一视角——不带 system 的报表数字
-    会比触发线"凭空"低一个 system prompt 的宽度（环境块+花名册+热
-    记忆，千级 token），报表看着很宽裕、下一轮却触发压缩。Important-1
-    口径差教训在报表上的翻版：投影也要和触发点看同一个世界。
-    """
-    return [{"role": "system", "content": build_system_prompt()}] + history
-
-
-def _print_help(commands) -> None:
-    """/help 处理器：遍历注册表打印全部命令——帮助文本即注册表，
-    新增命令自动出现在列表里，不需要记得改第二处（prompt 漂移
-    教训的 REPL 版：同一件事只写一份）。"""
-    print("[Agent] 可用命令（元操作：不进历史、不派发内核）：")
-    for name, (desc, _) in commands.items():
-        print(f"  {name:<12}{desc}")
-
-
-def _print_status() -> None:
-    """/status 处理器（v0.10）：内核装载状态的纯投影——扩展、工具、角色
-    三个视图全部从事实源现算（_hooks / 三张表 / souls 目录），不维护
-    第二份状态（与 /context 报表同一哲学：报表是投影，不是缓存）。"""
-    loaded = extensions.loaded_names()
-    print(f"[status] extensions（{len(loaded)}）：{', '.join(loaded) or '（无）'}")
-    hooks = extensions.hook_owners()
-    for ev in sorted(hooks):
-        print(f"  hooks.{ev}: {', '.join(hooks[ev])}")
-    print(f"[status] tools（{len(tools.TOOL_FUNCTIONS)} 个）—— 名字 ← 来源 · 权限：")
-    for name in tools.TOOL_FUNCTIONS:
-        print(f"  {name:<14}← {tools._TOOL_ORIGIN.get(name, '?'):<8}"
-              f"{tools.TOOL_PERMISSION.get(name, 'execute')}")
-    depth = max_subagent_depth()
-    print(f"[status] souls（MAX_SUBAGENT_DEPTH={depth}，深度 <{depth} 可再派生）：")
-    for n in list_souls():
-        print(f"  {n:<10}{load_soul(n).description}")
-
-
-def parse_slash(user_input: str) -> tuple[str, str]:
-    """/命令行解析（v0.10）：首词（小写化）为命令名，剩余为参数——
-    /approve all 这类带参元命令的入口。别名归一（/quit、/exit → /q）
-    也在这里，派发循环只认归一后的键。"""
-    parts = user_input.split(None, 1)
-    key = parts[0].lower() if parts else ""
-    if key in {"/quit", "/exit"}:
-        key = "/q"                       # 退出命令的别名
-    return key, (parts[1].strip() if len(parts) > 1 else "")
-
-
-def _print_approve(client, cfg, history, arg: str = "") -> None:
-    """/approve 处理器（v0.10）：无参显示当前档位；带 off/write/all 设置
-    会话级免确认档位。all 档的醒目警告 + 仅本会话有效是 I9"显式豁免"
-    要件的承载点（.env 白名单永远豁免不了 execute——静默豁免不存在）。"""
-    arg = arg.strip().lower()
-    if not arg:
-        print(f"[approve] 当前档位：{tools.get_auto_approve()}")
-        print("         档位说明：off=全部确认 | write=写文件免确认 | "
-              "all=含 bash 在内全免（仅本会话）")
-        return
-    if arg not in tools._APPROVE_LEVELS:
-        print(f"[approve] 未知档位 '{arg}'，可用：off | write | all")
-        return
-    tools.set_auto_approve(arg)
-    print(f"[approve] 已切换到档位：{arg}（仅本会话有效，重启回到 .env 默认）")
-    if arg == "all":
-        print("[approve] ⚠ bash 等执行级工具将不再弹出确认——请确认你清楚"
-              "当前环境里正在发生什么。危险命令清单（如 rm -rf /）仍在"
-              "确认之前拦截，但那是最后一道闸。")
-
-
-def _print_quiet(client, cfg, history, arg: str = "") -> None:
-    """/quiet 处理器（v0.11）：无参显示当前模式；on/off 切换安静模式。
-
-    安静模式折叠的是"屏幕投影"——工具结果正文、iter 行、LLM 调用行；
-    [done] 耗时、确认门、错误与重试行永不折叠（对账与 HITL 不安静）。
-    与 /approve 同款：会话级，重启回到 .env 的 AGENT_QUIET 默认。"""
-    arg = arg.strip().lower()
-    if arg in {"on", "1", "true"}:
-        console.set_verbose(False)
-    elif arg in {"off", "0", "false"}:
-        console.set_verbose(True)
-    elif arg:
-        print("[quiet] 未知参数，可用：on | off")
-        return
-    if console.is_verbose():
-        print("[quiet] 当前：详细模式（/quiet on 进入安静模式——"
-              "执行中只见 spinner 动画与每工具一行的摘要）")
-    else:
-        print("[quiet] 当前：安静模式（/quiet off 切回详细；仅本会话有效，"
-              ".env 用 AGENT_QUIET=1 改默认）")
-
-
-def _run_archive(client, cfg, history, arg: str = "") -> None:
-    """/archive 处理器（v0.12）：显式把当前会话摘要归档。
-
-    v0.12 起 /q 退出不再自动归档（惰性计算：摘要的收益只在将来真的
-    recall 命中时兑现，为可能永远不被检索的会话在退出时预付 20-60s
-    的 LLM 调用不划算）——摘要改由本命令按需生成。任何时刻可做：
-    对话中、退出前、乃至 --resume 旧会话后补。归档是增值功能：失败
-    只警告，不影响会话（骨架已实时落库）。"""
-    if not _current_session:
-        print("[archive] 没有活动会话。")
-        return
-    try:
-        archive_session(client, cfg, _current_session)
-    except KeyboardInterrupt:
-        print("\n[archive] 归档已取消（Ctrl+C / 双击 ESC），骨架不受影响。")
-
-
-def _parse_skill_install_arg(arg: str) -> tuple[str, bool, str]:
-    """解析 /skill install 的参数（审计轮抽出的纯函数，可单测）。
-
-    返回 (source, force, error)。error 非空表示用法错误（source/force 无效）。
-    --force 按**整词 token** 识别——此前用 str.replace("--force", "") 做剔除，
-    路径里恰好含该子串（如 D:\\tmp\\--forced\\）会被静默篡改。"""
-    parts = arg.split(None, 1)
-    if len(parts) < 2 or parts[0].lower() != "install":
-        return "", False, "用法：/skill install <本地目录|zip|git URL> [--force]"
-    tokens = parts[1].split()
-    force = "--force" in tokens
-    source = " ".join(t for t in tokens if t != "--force")
-    if not source:
-        return "", force, "安装源为空——请在 install 后给出目录、zip 或 git URL。"
-    return source, force, ""
-
-
-def _run_skill(client, cfg, history, arg: str = "") -> None:
-    """/skill 处理器（v0.13）：安装技能（REPL 内等价于 --install-skill）。
-    用法：/skill install <本地目录|zip|git URL> [--force]。装完刷新
-    技能元数据快照——下一轮对话立刻可用（"装进 AgentKeel 立刻能用"）；
-    快照刷新只影响技能段，环境/热记忆前缀不动（I20 不回归）。"""
-    source, force, error = _parse_skill_install_arg(arg)
-    if error:
-        print(f"[skill] {error}")
-        return
-    report, ok = skills.install_skill(source, force=force)
-    print(report)
-    if ok:
-        runtime.refresh_skills_snapshot()
-        print("[skill] 已刷新技能目录——下一轮对话即可使用。")
-
-
-def _print_skills(client, cfg, history, arg: str = "") -> None:
-    """/skills 处理器（v0.13）：已装技能清单 + 本会话装载次数。
-    报表是投影不是缓存——清单每次现扫 skills/ 目录（I21：列表永远
-    反映磁盘事实），装载次数来自 load_skill 的调用计数（"装载知识
-    值得留痕"的最小可观测形态，Claude Code /skill-doctor 的极简版）。"""
-    items = skills.list_skills()
-    if not items:
-        print("[skills] 未安装任何技能（skills/ 目录为空）。"
-              "用 /skill install <目录|zip|git URL> 安装。")
-        return
-    print(f"[skills] 已安装 {len(items)} 个：")
-    for s in items:
-        hits = skills.load_count(s.name)
-        tail = f"  [本会话已装载 {hits} 次]" if hits else ""
-        print(f"  {s.name:<20}{s.description[:60]}{'…' if len(s.description) > 60 else ''}{tail}")
-
-
-def _print_sessions(client, cfg, history, arg: str = "") -> None:
-    """/sessions 处理器（v0.13.2）：历史会话列表——id 之外还有别名、
-    建档时间、消息数与摘要状态，解决"8 位随机 id 无处可查"的问题。
-    报表是投影：每次现查 sessions 表，不维护第二份状态。arg 可指定
-    条数（默认 20）；当前会话标 *。"""
-    try:
-        limit = int(arg) if arg.strip() else 20
-    except ValueError:
-        print("[sessions] 参数应是条数（如 /sessions 50）。")
-        return
-    rows = memory.list_sessions(limit=max(1, limit))
-    if not rows:
-        print("[sessions] 记忆库里还没有会话。")
-        return
-    print(f"[sessions] 最近 {len(rows)} 个会话（新→旧；* = 当前会话）：")
-    for r in rows:
-        mark = "*" if r["session_id"] == _current_session else " "
-        name = r["alias"] or "（未命名）"
-        state = "已归档" if r["summary"] else "未归档"
-        print(f" {mark} {r['session_id']}  {name}  "
-              f"{r['created_at'][:16]}  {r['n_messages']} 条消息  {state}")
-    print("  恢复：python main.py --resume <id或别名>")
-
-
-def _run_rename(client, cfg, history, arg: str = "") -> None:
-    """/rename 处理器（v0.13.2）：给当前会话起/改别名。无参显示当前
-    别名与用法；带参走 memory.set_alias（校验与重名检查在存储层，
-    错误文案直接打印——诚实失败不打折）。"""
-    if not _current_session:
-        print("[rename] 没有活动会话。")
-        return
-    alias = arg.strip()
-    if not alias:
-        current = memory.session_alias(_current_session)
-        named = f"'{current}'" if current else "未命名"
-        print(f"[rename] 当前会话 {_current_session}：{named}。"
-              f"用法：/rename <别名>")
-        return
-    print("[rename] " + memory.set_alias(_current_session, alias))
-
-
-# REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
-# 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
-# 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
-# /help 遍历本表生成帮助文本——加命令只需在这里加一行。
-COMMANDS = {
-    "/help": ("显示所有可用命令",
-              lambda c, g, h, a="": _print_help(COMMANDS)),
-    "/archive": ("把当前会话摘要归档（recall 跨会话召回的原料）",
-                 _run_archive),
-    "/context": ("查看当前上下文分类用量报表",
-                 lambda c, g, h, a="": print(context_report(context_probe(h), g))),
-    "/status": ("查看扩展/工具/角色的装载状态",
-                lambda c, g, h, a="": _print_status()),
-    "/approve": ("查看/设置免确认档位：/approve off|write|all",
-                 _print_approve),
-    "/quiet": ("切换安静模式：/quiet on|off（安静=spinner+每工具一行摘要）",
-               _print_quiet),
-    "/skill": ("安装技能：/skill install <目录|zip|git URL>（--force 覆盖）",
-               _run_skill),
-    "/skills": ("查看已装技能清单与本会话装载次数",
-                _print_skills),
-    "/sessions": ("查看历史会话列表（id/别名/时间，可带条数）",
-                  _print_sessions),
-    "/rename": ("给当前会话起别名：/rename <别名>（--resume 认别名）",
-                _run_rename),
-    "/q": ("快速退出（骨架已存档；要摘要先 /archive）",
-           lambda c, g, h, a="": "quit"),
-}
 
 
 def input_overflow(user_input: str, cfg) -> str | None:
@@ -344,30 +107,6 @@ def input_overflow(user_input: str, cfg) -> str | None:
             f"（约 {system_est} tok）超过输入预算 {budget} tok"
             f"（窗口 {cfg.context_window}）——本轮不派发。"
             f"请缩短或分段粘贴，或在 .env 调大 LLM_CONTEXT_WINDOW。")
-
-
-def archive_session(client, cfg, session_id: str) -> None:
-    """把本会话的问答压缩成摘要存库（M4 会话归档）。
-
-    v0.8 起摘要器收敛到 compaction.summarize_messages——归档与运行中
-    压缩共用同一份提示词、同一个输入上限（保尾弃头），提示词漂移的
-    老教训不再有第三个温床。归档是增值功能：任何失败（LLM 断连、
-    DB 写坏）只打印警告，绝不影响退出流程。
-    """
-    try:
-        # 归档对象 = 重放对象（lead 侧 QA 骨架）：按 load_messages 的结果
-        # 判断空不空，而不是按消息总数——极端场景下会话可能只有 SubAgent
-        # 过程（lead 轮次中途崩掉没落库），按总数判断会拿空原文调摘要 LLM
-        history = memory.load_messages(session_id)
-        if not history:
-            return   # 空会话（启动就退出 / 无 lead 侧内容）不值得一次 LLM 调用
-        n = len(history)
-        summary = compaction.summarize_messages(client, cfg, history)
-        if summary:
-            memory.save_summary(session_id, summary)
-            print(f"[Agent] 会话 {session_id} 已归档（{n} 条问答 → 摘要存库）。")
-    except Exception as e:
-        print(f"[Agent] 会话归档失败（不影响退出）：{e}")
 
 
 def _repl_confirm(description: str) -> bool:
@@ -582,7 +321,7 @@ def main():
 
     # v0.9：扩展发现与加载。COMMANDS 传入供 register_command 挂载
     # （REPL 命令注册表是扩展的合法落点）；I16 保证坏扩展只跳过不拦启动
-    extensions.load_all(commands=COMMANDS)
+    extensions.load_all(commands=commands.COMMANDS)
 
     _print_startup(cfg, session_id, max_iter)
 
@@ -610,15 +349,14 @@ def main():
             print("[Agent] 管道输入为空，未执行任何任务。")
             return
     if args.question is not None:
-        global _current_session
-        _current_session = session_id
+        commands._current_session = session_id
         try:
             # v0.9：session_start 钩子（与 REPL 同语义：启动完成后 emit）
             extensions.emit("session_start")
             answer, _ = run_turn(args.question, client, cfg, session_id,
                                  history, max_iter)
             if answer is not None and args.archive:
-                archive_session(client, cfg, session_id)
+                commands.archive_session(client, cfg, session_id)
         finally:
             # 出口钩子的取消信号只取消动作（F20 同款纪律）
             try:
@@ -633,7 +371,7 @@ def main():
     editor = lineedit.LineEditor(
         history=[m.get("content", "") for m in history
                  if m.get("role") == "user"])
-    _current_session = session_id
+    commands._current_session = session_id
 
     # v0.9：session_start 钩子——启动注入全部完成后、REPL 开始前。
     # 扩展在此做一次性准备（建目录/读配置/打招呼），notify 语义
@@ -655,10 +393,10 @@ def main():
 
         # ── REPL 斜杠命令：查注册表派发——元操作，不进历史、不派发
         # 内核（报表是投影：按需从 messages 现算，零额外状态）；
-        # v0.10 起支持带参命令，解析收口在 parse_slash ──
-        key, arg = parse_slash(user_input)
-        if key in COMMANDS:
-            if COMMANDS[key][1](client, cfg, history, arg) == "quit":
+        # v0.10 起支持带参命令，解析收口在 commands.parse_slash ──
+        key, arg = commands.parse_slash(user_input)
+        if key in commands.COMMANDS:
+            if commands.COMMANDS[key][1](client, cfg, history, arg) == "quit":
                 break                        # EOF / Ctrl+C 外的显式出口
             continue
         if key.startswith("/"):
