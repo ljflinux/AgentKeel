@@ -45,6 +45,8 @@ import console                                   # v0.11：Spinner 与安静模�
 import extensions                                # v0.9：扩展机制
 import lineedit                                  # v0.12：行编辑 + 双击 ESC
 import memory                                    # v0.7：记忆层
+import runtime                                   # v0.13：技能快照刷新（install 后立刻可用）
+import skills                                    # v0.13：Skills 能力层（发现/装载/安装器）
 import subagent                                  # SubAgent 派生（v0.6/v0.9 多层）
 import tools                                     # v0.10：/status 的工具视图
 from provider import (ContextWindowExceededError, LLMUnavailableError,
@@ -57,7 +59,7 @@ from soul import list_souls, load_soul, max_subagent_depth   # v0.10：角色视
 
 # 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
 # 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
-VERSION = "v0.12"
+VERSION = "v0.13"
 
 # 当前 REPL 会话 id（v0.12）：/archive 处理器要拿它读骨架——命令处理器
 # 统一签名 (client, cfg, history, arg) 不含会话状态，模块级变量是
@@ -195,6 +197,42 @@ def _run_archive(client, cfg, history, arg: str = "") -> None:
         print("\n[archive] 归档已取消（Ctrl+C / 双击 ESC），骨架不受影响。")
 
 
+def _run_skill(client, cfg, history, arg: str = "") -> None:
+    """/skill 处理器（v0.13）：安装技能（REPL 内等价于 --install-skill）。
+    用法：/skill install <本地目录|zip|git URL> [--force]。装完刷新
+    技能元数据快照——下一轮对话立刻可用（"装进 AgentKeel 立刻能用"）；
+    快照刷新只影响技能段，环境/热记忆前缀不动（I20 不回归）。"""
+    parts = arg.split(None, 1)
+    if len(parts) < 2 or parts[0].lower() != "install":
+        print("[skill] 用法：/skill install <本地目录|zip|git URL> [--force]")
+        return
+    rest = parts[1].strip()
+    force = "--force" in rest.split()
+    source = rest.replace("--force", "").strip()
+    report, ok = skills.install_skill(source, force=force)
+    print(report)
+    if ok:
+        runtime.refresh_skills_snapshot()
+        print("[skill] 已刷新技能目录——下一轮对话即可使用。")
+
+
+def _print_skills(client, cfg, history, arg: str = "") -> None:
+    """/skills 处理器（v0.13）：已装技能清单 + 本会话装载次数。
+    报表是投影不是缓存——清单每次现扫 skills/ 目录（I21：列表永远
+    反映磁盘事实），装载次数来自 load_skill 的调用计数（"装载知识
+    值得留痕"的最小可观测形态，Claude Code /skill-doctor 的极简版）。"""
+    items = skills.list_skills()
+    if not items:
+        print("[skills] 未安装任何技能（skills/ 目录为空）。"
+              "用 /skill install <目录|zip|git URL> 安装。")
+        return
+    print(f"[skills] 已安装 {len(items)} 个：")
+    for s in items:
+        hits = skills.load_count(s.name)
+        tail = f"  [本会话已装载 {hits} 次]" if hits else ""
+        print(f"  {s.name:<20}{s.description[:60]}{'…' if len(s.description) > 60 else ''}{tail}")
+
+
 # REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
 # 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
 # 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
@@ -212,6 +250,10 @@ COMMANDS = {
                  _print_approve),
     "/quiet": ("切换安静模式：/quiet on|off（安静=spinner+每工具一行摘要）",
                _print_quiet),
+    "/skill": ("安装技能：/skill install <目录|zip|git URL>（--force 覆盖）",
+               _run_skill),
+    "/skills": ("查看已装技能清单与本会话装载次数",
+                _print_skills),
     "/q": ("快速退出（骨架已存档；要摘要先 /archive）",
            lambda c, g, h, a="": "quit"),
 }
@@ -360,12 +402,25 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--archive", action="store_true",
                         help="单发结束前生成会话摘要归档（默认省略——"
                              "骨架总是落库，摘要可 --resume 后 /archive 补）")
+    parser.add_argument("--install-skill", metavar="SOURCE", default=None,
+                        help="安装技能后退出（管理动作，不启动 Agent）。"
+                             "SOURCE 支持本地目录 / 本地 .zip / git URL；"
+                             "同名已装时加 --force 覆盖")
+    parser.add_argument("--force", action="store_true",
+                        help="配合 --install-skill：覆盖同名已装技能")
     return parser
 
 
 def main():
     parser = build_parser()
     args = parser.parse_args()
+
+    # v0.13：--install-skill 管理动作短路——搬运工 + 扫描器，不建
+    # client 不进会话（装完即退，像 pip install 一样是一次性命令）
+    if args.install_skill:
+        report, ok = skills.install_skill(args.install_skill, force=args.force)
+        print(report)
+        sys.exit(0 if ok else 1)
 
     cfg = load_provider_config()
     client = create_client(cfg)

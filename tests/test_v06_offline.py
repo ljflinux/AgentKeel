@@ -53,9 +53,10 @@ def test_soul_files_parse():
     analyst = load_soul("analyst")
     assert analyst.name == "analyst"
     assert "只读" in analyst.description
-    # v0.7：analyst 加 recall（能查记忆不能写）——多角色记忆协调的白名单落点
+    # v0.7：analyst 加 recall（能查记忆不能写）；v0.13：加 load_skill
+    #（技能元数据统一注入，白名单必须放行装载，否则模型看得见够不着）
     assert set(analyst.allowed_tools) == {"tavily_search", "read_file", "list_dir",
-                                          "recall"}
+                                          "recall", "load_skill"}
     assert "资料分析专家" in analyst.system
 
     sre = load_soul("sre")
@@ -82,7 +83,7 @@ def test_tools_for_soul_scope():
     schema, functions = tools_for_soul(load_soul("sre"), depth=1)
     names = {t["function"]["name"] for t in schema}
     assert names == {"bash", "write_file", "read_file", "list_dir",
-                     "remember", "recall"}
+                     "remember", "recall", "load_skill"}
     assert set(functions) == names
 
 
@@ -95,10 +96,12 @@ def test_depth1_no_delegate():
     白名单显式写了也裁掉。"""
     # MAX=2 分支断言 delegate "在"表里——前提是 delegate 已注册（v0.9 起注册
     # 走 extensions.builtin.register_tool；此用例按字母序先于注册用例执行，
-    # 必须自己注册并还原，否则"在"的断言建立在一个未注册的工具上）
-    subagent.register()
+    # 必须自己注册并还原，否则"在"的断言建立在一个未注册的工具上）。
+    # 快照必须先于 register()：注册本身就是要还原的变更（v0.13 教训——
+    # 先注册后快照会把 delegate 漏进同进程的后续用例）
     saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
                     dict(tools.TOOL_PERMISSION))
+    subagent.register()
     saved = os.environ.get("MAX_SUBAGENT_DEPTH")
     try:
         os.environ["MAX_SUBAGENT_DEPTH"] = "1"
@@ -158,10 +161,11 @@ def test_register_delegate_atomic_and_idempotent():
 def test_delegate_end_to_end():
     """AC10：Lead 调 delegate → SubAgent（analyst）独立执行 → 结论回传 →
     Lead 汇总出最终回答。全程一个假客户端（Shared Runtime 的直观体现）。"""
-    # 注册 delegate + 保存三张表（测试完恢复，不污染同进程其他用例）
-    subagent.register()
+    # 保存三张表（先于注册！）+ 注册 delegate——测试完恢复，不污染同进程
+    # 其他用例（v0.13 教训：先注册后快照 = delegate 永久留下）
     saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
                     dict(tools.TOOL_PERMISSION))
+    subagent.register()
     saved = (subagent._client, subagent._cfg, subagent._max_iterations)
     script = [
         _tool_call_msg("delegate", '{"soul": "analyst", "task": "调研X"}'),

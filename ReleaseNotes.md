@@ -9,6 +9,112 @@
 
 ---
 
+## v0.13 — Skills 能力：开放标准兼容的知识胶囊（2026-10-13）
+
+本版回答的问题："`souls/` 是启动即定型的'你是谁'，那**可变的'这类事
+怎么做'（SOP）放哪？**生态里已发布的 Skills（官方市场 / skills.sh 等）
+怎么一条命令接入 AgentKeel？"设计输入 = 三家实现调研 + Anthropic 开放
+标准（agentskills.io，2025-10-16 推出、2025-12-18 开放规范）：Claude
+Code 用专用 Skill 工具 + 元数据列表 1% 上下文预算（溢出 LRU 逐出）；
+DeepAgents 用 SkillsMiddleware 钩子 + 裸 read_file 载正文；Pi 经扩展
+机制接入。定位一句话：**不自建市场——市场只是发现与分发渠道，生态
+流通的"标准货币"是一个含 SKILL.md 的文件夹，接住文件夹即兼容所有
+渠道**（官方市场 / skills.sh / 手动拷贝的产物殊途同归）。
+
+### 变更
+- **① skills.py 新模块（知识胶囊层）**：宽容解析——只认开放标准 6
+  字段（name/description/license/compatibility/metadata/allowed-tools），
+  未知字段（含 Claude Code 私有字段 argument-hint 等）静默忽略；
+  name 缺省 = 目录名、description 缺省 = 正文首行（截 100 字）；单个
+  坏文件（非 UTF-8）跳过 + 警告一次，不拖垮启动。与 soul.py 相反的
+  容错哲学：**Soul 是自己人 fail-fast，Skill 是外人宽容收**——社区
+  skill 的格式参差是常态不是异常
+- **② 渐进式披露三级**：元数据（name+description 几十字）常驻 system
+  prompt → `load_skill` 按需载正文（几千字）→ 捆绑资源按需 read_file /
+  bash。与 5.2 预算管理同一哲学：上下文是最贵的资源。注入位在
+  runtime（`injection_block()`），Lead 与 SubAgent 统一全量（元数据
+  几十字/个，全量注入即预算管理，不做按 soul 过滤）
+- **③ load_skill 专用工具（B 路线，工具 9 上架）**：不裸 read_file 的
+  三个工程理由——skills/ 在工作区外，专用工具自定位免开沙箱洞；
+  注册进三张表则 extensions 钩子天然覆盖；调用天然可观测（装载计数
+  → /skills 报表）。名字走与 soul.load_soul 同款字符白名单（I24：
+  `../`、盘符、绝对路径在进门处就拒）；查找基于扫描结果而非拼路径
+  （frontmatter name 与目录名不一致时以 frontmatter 为准）。教学金句：
+  **"读知识不用确认，但装载知识值得留痕"**。权限归 read（I25：
+  安装放行知识，不放行执行——捆绑脚本仍走 bash 确认门与危险命令层）
+- **④ installer = 搬运工 + 扫描器**：双入口同实现——CLI
+  `--install-skill SOURCE [--force]` 与 REPL `/skill install`；输入
+  自动识别三通道（本地目录 / 本地 zip / git URL 浅克隆，clone 失败
+  提示 gitee 镜像兜底）；递归扫 SKILL.md（一个仓库拖 N 个技能全装），
+  摊平到 `skills/<name>/` 一层；一切先进临时 staging，扫描确认有货、
+  逐个拷贝成功才碰 skills/，任何失败清理现场无半成品（F22）；同名
+  冲突拒绝，`--force` 是唯一覆盖通道且旧内容在新内容就绪后才删（I26）
+- **⑤ 安装态 = 文件系统（I21）**：`skills/<name>/SKILL.md` 存在即安装，
+  删文件夹即卸载，无注册表无隐藏状态；/skills 报表每次现扫（"报表是
+  投影不是缓存"）；卸载不做命令——文件系统已经是卸载命令
+- **⑥ I20 与"立刻能用"的和解**：runtime 新增独立 `_skills_snapshot`
+  （与 `_memory_snapshot` 同款模块级快照），**管理动作显式刷新**
+  （install 成功后 `refresh_skills_snapshot()`，下一轮对话即生效），
+  无人干预的磁盘变化（clock/remember 同理）不自动换前缀——缓存
+  友好与新鲜度的责任分界：例外只能由管理动作触发
+- **⑦ skills/ = 可信只读路径（I27）**：`_ensure_in_workspace` 加
+  `allow_skills` 参数，仅 read 级（read_file/list_dir）放行 skills/
+  前缀——安装即信任声明，捆绑的 reference 模型要能读；write_file
+  不传该参数，写 skills/ 照拒。例外只此一条前缀，不构成第二个工作区
+- **⑧ 两个随库示例**：release-notes（纯指导型——SOP 正文就是全部）；
+  loc-report（带捆绑脚本 scripts/loc.py——行数统计这类确定性活交给
+  代码执行，不把源码读进上下文烧 token，Anthropic Skills 工程论点
+  的最小演示）
+
+### SPEC 同步
+§2 做/不做、§3 Skill 领域对象与 4 条规则、§4 机制 16/17、§7 工具 9 +
+Skill 文件契约 + CLI 参数、§11 F22/F23、§12 I21-I27、§13 AC27-AC32、
+§18 演进顺序 + 【v0.13 设计定稿】（调研输入与 ①-⑤ 决策）。
+
+### 测试
+- 新增 tests/test_v13_offline.py **20 项**：解析矩阵（标准 frontmatter /
+  无 frontmatter 缺省 / 未知字段忽略 / 未闭合容忍 / 非 UTF-8 硬失败）、
+  坏文件跳过 + 警告一次 + 好邻居照常、空目录与目录不存在优雅空清单、
+  装载正文 + 计数留痕、技能名注入攻击矩阵、可用清单自纠文案、正文
+  片段不进元数据段（I23）、Lead+SubAgent 统一注入（AC27）、快照两次
+  逐字相同 + refresh 后可见（I20）、本地目录安装 / git 本地仓库浅克隆
+  全链路 / 同名冲突拒绝 + --force 覆盖不残留（I26）/ 无 SKILL.md 与
+  坏 zip 失败无残留（F22）、沙箱 read 放行 + write 拒绝 + 区外照拒
+  （I27）、三表契约同步（TOOL_SCHEMA 9 / 权限 read / PLANNER_SYSTEM /
+  5 个 soul 白名单）、CLI 参数与 /skill /skills 注册
+- **顺手修了 5 处测试卫生债（本版意外收获）**：v06/v09/v10/v12 多处
+  "先 `register()` 后快照"的套路把 delegate / v12_probe 永久漏进三张
+  全局注册表——各套件单跑全绿、合跑才被工具数契约断言掀出。统一
+  改为**快照先于注册**；v09 的 pm 白名单用例更是潜伏依赖：此前靠 v06
+  泄漏的 delegate 才通过（tools_for_soul 会裁掉不在 TOOL_SCHEMA 里的
+  白名单项），修正为自注册 + 还原
+- 全仓 10 套 **146 项离线单测全绿**（pytest 与裸脚本双可跑），无回归
+
+### 学习要点（素材库 5.8 / 7.3）
+- **"接住文件夹"是最小生态兼容面**：协议、市场、CLI 都是分发渠道，
+  终局产物一致——设计安装器时先问"生态的标准货币是什么"，接住货币
+  即接入生态，不必复刻渠道
+- **宽容度按亲疏分级**：Soul fail-fast（自己人，坏了要当场吵），
+  Skill 宽容收（外人，参差是常态）——同一项目两种容错哲学并存是
+  有意设计，不是不一致
+- **前缀稳定的例外只能由管理动作显式触发**：prompt cache 友好（I20）
+  与"装完立刻能用"的和解 = 独立快照 + 显式 refresh；无人干预的
+  文件系统变化不自动进 prompt
+- **全局注册表是测试卫生的坟场**："先快照后注册"顺序反了，泄漏就
+  变成隐形依赖（pm 用例靠 v06 的泄漏才绿）——单跑全绿 ≠ 合跑全绿，
+  契约断言（数量/集合）是掀出这类泄漏的探针
+
+### v0.13 诚实边界
+frontmatter 解析是手写的 `key: value` 单行提取（教学复杂度），不支持
+多行数组与嵌套 metadata；zip 解压依赖 stdlib zipfile 自带路径净化，
+不加第二道；git clone 超时 300s 一次性、无断点续传；无 /skill
+uninstall（删文件夹即卸载）；技能元数据无 1% 预算 / LRU 逐出（技能
+数量大的部署应照 Claude Code 方案裁剪，生产做法注释留档在
+skills.py）；installer 不校验来源签名——信任模型是"安装即信任声明"，
+审计提醒写在安装报告里。
+
+---
+
 ## v0.12 — 交互工程：退出解耦 / 行编辑 / 双击 ESC / CLI 单发（2026-10-13）
 
 本版回答的问题："**/q 为什么不能马上退？输入为什么不能像 shell 一样

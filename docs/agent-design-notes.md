@@ -941,6 +941,12 @@ Agent Team = Shared Runtime + Shared World Model + Shared State + Multiple Agent
 Soul_i = Role + MentalModel + Skills + Knowledge + ContextProjector + ToolScope + Policy
 ```
 
+【落地注记（v0.13）】公式里的 Skills 项当日兑现：SOP 类知识不再塞进
+Role 的 system prompt，而是落 `skills/<name>/SKILL.md`（元数据常驻、
+正文按需装载）；ToolScope 的对应变化 = 白名单显式加 `load_skill`——
+元数据对模型可见的工具，白名单必须放行装载，否则"看得见够不着"
+（完整设计见 5.8）。
+
 【写书钩子】不是造五个机器人，而是在一个统一的数字工作环境里，
 建立五种专业认知角色。
 
@@ -1307,6 +1313,66 @@ wsl；对着不存在的 K8s 集群反复巡检。专家不缺领域知识，缺
 
 ---
 
+### 5.8 Skills 能力：开放标准兼容的知识胶囊【已实现 ✅ v0.13】
+
+**本节回答的问题：`souls/` 是启动即定型的"你是谁"，可变的"这类事
+怎么做"（SOP）放哪？生态里已发布的 Skills 怎么一条命令接入？**
+
+> 素材来源：2026-10-13 三家实现调研 + Anthropic 开放标准
+> （agentskills.io，2025-10-16 推出、2025-12-18 开放规范）。
+> 7.3 stub #4（"Skill 的文件格式与触发机制"）的毕业设计。
+
+**5.8.1 三家对照（设计输入）**
+
+| 实现 | 装载机制 | 安装/分发 | 可借鉴点 |
+|------|----------|-----------|----------|
+| Claude Code | **专用 Skill 工具** + 元数据列表 1% 上下文预算（溢出 LRU 逐出）+ Skill(name) 权限规则 | 官方 plugin 市场 / 文件夹拷贝 | 渐进式披露三级；预算管理；`/skill-doctor` 命中观测 |
+| DeepAgents | SkillsMiddleware 钩子（before_agent/wrap_model_call）+ **裸 read_file** 载正文 | pip 包内置 | 钩子注入位的干净 |
+| Pi | 宿主扩展代码接入 | 扩展机制 | "Extension 是动词，Skill 是菜谱"的分工观 |
+
+> 【写书钩子·核实纪律的又一例】2025-10 的工程博客说 Claude Code 用
+> "Bash 裸读正文"，现行官方文档已推翻（专用 Skill 工具）——引用第
+> 三方机制不核实真的会翻车（与 5.6 的 API 核实教训同源）。
+
+**5.8.2 核心设计（与 SPEC §18 定稿一一对应）**
+
+- **范围与格式**：只做 Skills（MCP 留 v0.14）；格式完全跟开放标准，
+  不发明私有格式——设计目标是"直接装社区发布的 skill"
+- **B 路线（专用 load_skill 工具）**：DeepAgents 的裸 read_file 看似
+  更少代码，但 skills/ 在工作区外——裸读要么开沙箱洞，要么让模型
+  拼绝对路径；专用工具自定位、注册进三张表（extensions 钩子天然
+  覆盖）、调用天然可观测。教学金句：**"读知识不用确认，但装载知识
+  值得留痕"**
+- **installer = 搬运工 + 扫描器**：生态流通的标准货币是"一个含
+  SKILL.md 的文件夹"——市场（官方 plugin 市场 / skills.sh）只是发现
+  与分发渠道，接住文件夹即兼容全部渠道。本地目录 / zip / git URL
+  三通道自动识别，递归扫 SKILL.md 摊平安装，staging 先行无半成品
+- **宽容度按亲疏分级**：Soul（自己人）fail-fast；Skill（外人）宽容收
+  ——只认标准 6 字段、未知静默忽略、name 缺省 = 目录名、坏文件跳过
+  + 警告一次。社区产物的格式参差是常态不是异常
+- **I20 与"立刻能用"的和解**：独立 `_skills_snapshot` + 管理动作显式
+  `refresh_skills_snapshot()`——装完下一轮生效，但无人干预的磁盘
+  变化不自动换前缀（prompt cache 友好）。前缀稳定的例外只能由
+  管理动作触发
+- **可信只读路径**：skills/ 对 read 级（read_file/list_dir）放行、
+  write 照拒、捆绑脚本照走 bash 确认门（I25/I27）——**安装放行
+  知识，不放行执行**；信任模型 = 安装即信任声明，审计提醒落在
+  安装报告里
+
+**5.8.3 实现纪要（2026-10-13，146 单测全绿）**
+
+skills.py（知识胶囊层：解析/扫描/装载/注入块/installer，~290 行）；
+tools.py（`_ensure_in_workspace` 加 allow_skills + 工具 9 上架）；
+runtime.py（`_skills_snapshot` + refresh）；main.py（--install-skill /
+/skill install / /skills 报表）；souls/*.md（白名单 + load_skill）；
+skills/release-notes（纯指导型示例）与 skills/loc-report（带捆绑脚本
+示例——确定性统计活交给代码执行，不烧 token）。测试侧顺手清了
+5 处"先注册后快照"的全局表泄漏（见 ReleaseNotes v0.13 学习要点）。
+
+**诚实边界**：手写单行 frontmatter 解析（不撑多行数组/嵌套）；
+元数据无 1% 预算/LRU（技能多的部署照 Claude Code 方案裁剪，注释
+留档）；无卸载命令（删文件夹即卸载，文件系统即安装态）。
+
 ## 6. 设计原则提炼（写书的观点矿）
 
 每条 = 原则 + 项目例证 + 反例。
@@ -1372,20 +1438,25 @@ check_dangerous 在确认门之前、任何档位都拦，guard 扩展降级为�
   6. 审计日志要不要独立于会话存档
   7. 图书叙事：用"给 Agent 加 sudo"作比喻吗
 
-### 7.3 MCP 与 Skills 能力设计
+### 7.3 MCP 与 Skills 能力设计 —— Skills 半毕业 ✅（v0.13）→ 见 5.8 完整实现记录
 - **范围**：从本地双注册表演进到 MCP 协议接入外部工具服务器；Skills 作为
   程序性知识的载体
 - **接口点**：tools.py 双注册表是"硬编码注册表 → 协议化接入"的活教材
   （4.2 的"三步注册"对比 MCP 的动态发现）
 - **素材连接点**：Hermes "facts vs procedures"（记忆存事实、技能存步骤）；
   Claude Code 的 Skill/MCP 生态实例
-- **待 brainstorm**：
+- **✅ 已回答（v0.13，2026-10-13）**：#4 Skill 的文件格式与触发机制——
+  格式 = Anthropic 开放标准 SKILL.md（frontmatter 元数据 + Markdown SOP
+  正文 + 可选捆绑资源），触发 = 元数据常驻 + load_skill 按需装载，
+  完整设计与实现纪要见 5.8
+- **待 brainstorm（MCP，v0.14）**：
   1. MCP client 最小实现要哪些方法（initialize / tools/list / tools/call）
   2. 远程工具的 schema 与本地 TOOL_SCHEMA 怎么合并
   3. 远程工具失败/超时的容错与本地工具有什么不同
-  4. Skill 的文件格式（SKILL.md?）与触发机制
-  5. 安全：接入第三方 MCP server 的信任边界（衔接 7.2）
-  6. 图书叙事："从 5 个工具到无限工具"的扩张故事线
+  4. 安全：接入第三方 MCP server 的信任边界（衔接 7.2；skills 的
+     "安装即信任声明"是现成参照系）
+  5. 图书叙事："从 5 个工具到无限工具"的扩张故事线（skills 讲知识
+     无限，MCP 讲工具无限——两章对仗）
 
 ### 7.4 Prompt 资产化（从代码中独立）
 - **范围**：把硬编码在 .py 里的 prompt 字符串常量抽到独立文件（如 `prompts/*.md`），
@@ -1605,6 +1676,7 @@ harness-memory 的分层召回是业界通行做法。
 | 5.6 Provider 层 | provider.py ~200 行；GLM 官方模型概览窗口数字；429/1113 端点对照实测；GLM-5.3-Flash 路由（用户确认+实测） | 2026-10-08 实现并冒烟 |
 | 5.7 成本工程 | runtime.py 快照（_env_snapshot/_memory_snapshot）；provider.py cached_tokens 对账行；main.py /status 投影 + 耗时；react.py 进度条；tools.py _TOOL_ORIGIN/_approve_override/check_dangerous | 2026-10-12 实现（v0.10，105 单测全绿） |
 | 7.2 安全与 HITL（部分毕业） | tools.py 三级权限/确认门/AUTO_APPROVE（v0.5）；/approve 三档 + check_dangerous 内核层（v0.10） | 2026-10-12 |
+| 5.8 Skills 能力 | 三家实现调研（Claude Code 官方文档 / DeepAgents / Pi）+ agentskills.io 开放标准 + 知乎 skills.sh 实战文；skills.py（解析/装载/installer）+ tools.py allow_skills + runtime _skills_snapshot + 2 个示例 skill | 2026-10-13 实现（v0.13，146 单测全绿） |
 
 ### 8.2 中英术语表
 

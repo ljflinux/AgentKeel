@@ -32,7 +32,12 @@ SQLite 存储层（长期记忆/会话存档/会话摘要三组表，FTS5 trigra
 【v0.8】上下文预算 L3 运行中压缩（5.2）：共享摘要器 summarize_messages +
 阈值触发的 maybe_compact（默认 0.9，COMPACTION_THRESHOLD 可配）——三个
 消费点收敛到一个模块：react 循环内（单轮工具往返撑爆场景）、main 层每轮
-派发前（跨轮复用压缩结果，--resume 长历史同路径覆盖）、退出归档。
+派发前（跨轮复用压缩结果，--resume 长历史同路径覆盖）、退出归档；
+【v0.13】Skills 能力（Anthropic 开放标准兼容，2025-10-16 提出、2025-12-18
+开放）：skills/ 目录 + SKILL.md 宽容解析 + load_skill 专用工具（渐进式
+披露）+ 环境注入"可用技能"段 + installer（--install-skill / /skill
+install：本地目录 / zip / git URL，定位"搬运工+扫描器"）+ /skills 报表
++ skills/ 可信只读路径。
 
 **不做**（每项挂演进锚点）：记忆的 forget/编辑（v0.7 只增不改，审计靠
 author 列 + 直接查 DB）；压缩的分级摘要（摘要有摘要的金字塔）与 L2
@@ -40,7 +45,13 @@ author 列 + 直接查 DB）；压缩的分级摘要（摘要有摘要的金字�
 （sessions.summary 只落库，recall 只查 memories 表 →后续）；并发/多用户
 （N/A 教学项目）；流式输出（→5.6 待解决）；多模态（→5.6 待解决）；prompt 注入
 防御与细粒度权限审批（→7.2）；评测体系（→7.7）；写前备份/文件版本管理
-（覆盖写是刻意取舍——教学项目最小实现，【审计轮】显式登记）。
+（覆盖写是刻意取舍——教学项目最小实现，【审计轮】显式登记）；
+【v0.13】Skills 的 marketplace 清单/搜索/版本管理/自动更新（生态分工：
+发现与分发是官方市场与 skills.sh 的事，AgentKeel 只接住"标准货币"——
+含 SKILL.md 的文件夹，接住即兼容所有渠道产物）；Agent 自主安装（官方
+立场"人装、人审计"，不越线）；按 soul 过滤技能与 skill 预算逐出
+（元数据几十字/个，全量注入即预算管理；生产做法 = 1% 上下文预算 + LRU
+逐出描述，注释留档）。
 
 ## 3. Domain
 
@@ -52,7 +63,10 @@ write_file / bash /【v0.6】delegate /【v0.7】remember、recall；get_current
 【v0.6】Soul（name/description/system/allowed_tools，从 souls/*.md 加载）、
 SubAgent（Soul 实例化的 run_react 调用，上下文隔离，只回传最终结论）、
 【v0.7】Memory（长期记忆条目：content/category/author/created_at）、
-Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
+Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）、
+【v0.13】Skill（name/description 元数据 + 正文 SOP 指令 + 可选捆绑资源，
+从 skills/<name>/SKILL.md 加载；目录名 = name 单一事实源；安装态 =
+文件夹存在，删文件夹即卸载）。
 
 **领域规则**：
 - assistant 消息的每个 tool_call 必须以 tool 消息按 tool_call_id 一一配对回填
@@ -80,6 +94,18 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
 - 【v0.8】压缩切分点必须落在非 tool 消息上：tool 结果与其携带
   tool_call_id 的 assistant(tool_calls) 同生共死（I1），切在 tool 消息上
   = 一侧留下孤儿（I15）
+- 【v0.13】安装态 = 文件系统：skills/ 下出现 <name>/SKILL.md 即已安装，
+  删文件夹即卸载——无注册表、无隐藏状态（I21）
+- 【v0.13】宽容解析（Claude Code 同款行为）：frontmatter 未知字段静默
+  忽略；name 缺省 = 目录名、description 缺省 = 正文首行；单个坏文件
+  跳过 + 警告，不拖垮启动与其余 skill（I22）——"能装尽装，坏字段
+  不致命"，社区 skill 的格式参差是常态不是异常
+- 【v0.13】渐进式披露三级：元数据（几十字/个）常驻 system prompt →
+  load_skill 载正文（几千字按需）→ 捆绑资源按需读/跑——与 5.2 预算
+  管理同一哲学：上下文是最贵的资源
+- 【v0.13】skills/ 是可信只读路径：安装即信任声明（read 级工具放行）；
+  执行层信任分级不放松——捆绑脚本照走确认门与危险命令清单（I25），
+  "安装放行知识，不放行执行"
 
 ## 4. Mechanism
 
@@ -132,6 +158,28 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
    （I2 保护）与本轮输入（最新一条），条件成立时 fit_context 必然
    fail-fast；提前拒绝省掉一次 M1 判别 API 往返。拒绝线是
    system+input 而非总量：总量超但输入小时压缩/滑窗能腾位，不拒
+16. 【v0.13】Skills 渐进式披露（Anthropic 开放标准）："知识胶囊"三级
+   加载——元数据（name+description）经 runtime 环境注入常驻 system
+   prompt（Lead + SubAgent 统一全量，DeepAgents 的 SkillsMiddleware
+   注入位同款）；模型判断任务相关 → load_skill 工具读 SKILL.md 正文；
+   正文指引按需读捆绑 reference / 跑捆绑脚本（脚本执行过确认门）。
+   专用 load_skill 工具而非裸 read_file 的三个工程理由：① skills/
+   在工作区外，工具内部自定位免开沙箱洞 ② 注册进 extensions 三表，
+   钩子天然覆盖（"禁用某 skill"将来就是一条 block 规则）③ 命中可
+   观测（/skills 报表从工具调用历史统计）。教学金句："读知识不用
+   确认，但装载知识值得留痕"。路线对照：Claude Code 从裸读（2025-10
+   工程博客）演进到专用 Skill 工具（现行文档），DeepAgents 仍用裸
+   read_file——两条路线都有大厂实证，我们取 B
+17. 【v0.13】installer = 搬运工 + 扫描器：生态流通的"标准货币"是含
+   SKILL.md 的文件夹，市场（官方 plugin 市场 / skills.sh）只是发现
+   与分发渠道，三条安装路径殊途同归到"文件夹落盘"——AgentKeel 接住
+   所有渠道产物即兼容整个生态，不自建市场。--install-skill 与 /skill
+   install 双入口同一实现：输入自动识别（本地目录 / zip / git URL
+   浅克隆）→ 递归扫 SKILL.md → 拷进 skills/ → 打印 name+description
+   清单 + 审计提醒 → 重扫元数据下一轮立刻生效（"装进 AgentKeel
+   立刻能用"）。半成品防护：先装到临时 staging 再落位，失败清理
+   不留残骸（F22）；clone 失败提示换镜像/本地 zip 兜底（国内网络
+   现实）
 
 ## 5. Architecture（SDD 六问 · 单进程版）
 
@@ -157,13 +205,16 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
   - `messages`（session_id/agent/role/content）——全量存档含 SubAgent 过程，
     重放只取 agent='lead'（存档 ≠ 回灌）
   - `sessions`（session_id/summary）——M4 归档摘要
+- **技能资产**【v0.13】= skills/<name>/（SKILL.md + 可选 reference/scripts）：
+  文件系统即安装态，无 DB 表；仓库预置示例 skill 与用户安装的 skill 共存
+  一目录（示例进 git，用户安装的默认 untracked 由用户自行决定）
 - 秘密只在 .env，.gitignore 覆盖 `.env` 与 `*API*Key*.txt`；记忆库 data/ 已 ignore
 
 ## 7. Contract
 
 **外部契约（人审，变更需走 SPEC 修订）**：
-- TOOL_SCHEMA：8 个工具【v0.5 +v0.7 remember/recall】的名称/参数/描述
-  （模型可见的"能力说明书"）；
+- TOOL_SCHEMA：9 个工具【v0.5 +v0.7 remember/recall；v0.13 +load_skill】
+  的名称/参数/描述（模型可见的"能力说明书"）；
   PLANNER_SYSTEM 中的文字转述工具清单必须与之同步（3.3 手动同步契约）
 - 权限分级与确认门【v0.5】：TOOL_PERMISSION（read/write/execute）+
   execute_tool 唯一收口处的确认回调；execute 恒需确认，write 可经
@@ -174,9 +225,17 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）。
 - 【v0.6】Soul 文件契约：souls/<name>.md——YAML 子集 frontmatter
   （description 必填；tools 可选白名单）+ 正文（角色 system prompt）；
   name = 文件名（单一事实源）。 Lead 的环境块注入花名册（name+description）
+- 【v0.13】Skill 文件契约：skills/<name>/SKILL.md——YAML frontmatter
+  （开放标准 6 字段 name/description/license/compatibility/metadata/
+  allowed-tools；name 缺省 = 目录名、description 缺省 = 正文首行；
+  未知字段静默忽略，Claude Code 私有字段如 argument-hint 不解析不报错）
+  + Markdown 正文（SOP 指令）+ 可选捆绑资源（reference/scripts）。
+  与 Soul 解析相反的容错哲学：Soul 是自己人 fail-fast，Skill 是外人
+  宽容收
 - 【v0.7】CLI 协议：stdin 逐行输入，q/quit/exit 退出；`--resume <session_id>`
   重放历史（react 逐条重放；plan 作为 Planner 参考上下文）；退出时自动归档
-  （空会话跳过；归档失败只警告）
+  （空会话跳过；归档失败只警告）；【v0.13】`--install-skill <目标>` 管理
+  动作不调 LLM（装完打印清单 + 审计提醒；REPL 内等价命令 /skill install）
 - 端点假设：OpenAI 兼容协议（/chat/completions + tools 参数）
 
 **内部接口（AI 权限，可重构）**：`(client, cfg, ...)` 签名族、fit_context、
@@ -234,6 +293,8 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F19 | 【v0.8】压缩/恢复/归档三处的摘要 LLM 调用失败（断连/限流/超时重试耗尽）或返回空摘要 | 压缩处降级为"本轮不压缩"（滑窗兜底，压缩是优化不能升级成故障）；空摘要同待遇（拿占位符替换全部历史=销毁历史）；归档处维持 F14 纪律警告退出 | 稳定（单测覆盖断连与空摘要两路） |
 | F20 | 【v0.8 patch】退出归档重试等待期的 Ctrl+C——KeyboardInterrupt 属 BaseException，archive_session 的 except Exception 接不住，穿透后裸 traceback 崩出（数据无损：骨架已实时落库） | main 出口 exit_archive 收掉取消信号：打印提示安静退出；F14"归档失败不拦退出"纪律不变 | 稳定（单测：假客户端抛 KeyboardInterrupt，取消提示 + 骨架无损） |
 | F21 | 【v0.10 patch】退出归档摘要无输出上限——推理模型（glm-5.3-flash）的思考 token 计入 completion，"200 字以内"软约束压不住：实测归档 completion=3094 tok、耗时 57s，用户感知"/q 又慢又贵"；同时违反 L3 余量数学"输出数百 token"的设计假设 | chat_completion 增加 max_tokens 协议透传（None = 端点默认）；共享摘要器 SUMMARY_MAX_TOKENS=1500 封顶（摘要目标 ~300 tok 的数倍给思考留余量）——一个修复点三个消费点受益；截断/空摘要走既有 F19 降级 | 稳定（单测：透传断言 ×2——摘要调用带 SUMMARY_MAX_TOKENS；chat_completion 传了就到 create、不传就不出现该键） |
+| F22 | 【v0.13】install 源不可达/损坏（git clone 断连、zip 损坏、目录里没有 SKILL.md） | staging 先行：下载/解压到临时目录，扫描确认有货后才落位 skills/；失败清理 staging + 显式报错（clone 失败附"可换镜像或用本地 zip 兜底"提示），不留半成品 | 稳定（单测：本地路径 clone 成功路 + 空目录/坏 zip 失败路——git clone 本地路径离线可测） |
+| F23 | 【v0.13】skills/ 内单个 SKILL.md 损坏（frontmatter 坏 / 空 / 非 UTF-8） | list_skills 跳过该条 + 警告一行，其余 skill 与启动主流程不受影响（宽容解析 I22）；load_skill 对损坏文件返回错误文案给模型（F5 同哲学） | 稳定（单测：坏文件矩阵——坏 YAML/空文件/非 UTF-8 各一路 + 好邻居不受牵连） |
 
 ## 12. Invariants
 
@@ -259,6 +320,13 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I18 | 【v0.9】block 必须有反馈：ExtensionBlock 的 reason 必须送达该看见的一方——tool_call 拦截 → reason 作为工具结果回模型；before_llm_request 拦截 → reason 作为本轮回答；不得静默吞掉（F8"拦截必须给模型可消化的反馈"的制度化） | 单测（两条 block 路径各自收到 reason 文案） |
 | I19 | 【v0.9】recall 结果必须带来源标签：【记忆】与【会话摘要】可分辨，摘要条目含 session_id 与日期——出处不明的检索结果不可采信 | 单测（双来源命中各带标签；无摘要会话不出现） |
 | I20 | 【v0.10】会话内 system prompt 前缀稳定：环境块与热记忆快照只采一次（首条请求时刻），此后构建结果逐字相同——中途 remember、跨分钟边界都不得改变前缀（provider 前缀缓存命中的前提）；SubAgent 的 include_memory=False 不读也不写记忆快照（先启动不得把空前缀固化） | 单测（两次构建全等 + reset 后重采到新偏好 + SubAgent 不固化记忆快照） |
+| I21 | 【v0.13】skills/ 是唯一安装态：安装清单与目录扫描一一对应，无注册表、无配置残留——删文件夹即卸载，/skills 列表永远反映磁盘事实 | 单测（install 后 list_skills 可见；手删目录后 list_skills 消失，无残留） |
+| I22 | 【v0.13】宽容解析不崩：单个 SKILL.md frontmatter 损坏只影响自己（跳过 + 警告），其余 skill 与启动流程照常；未知字段静默忽略；name 缺省 = 目录名、description 缺省 = 正文首行 | 单测（坏文件矩阵 + 好邻居不受牵连 + 缺字段缺省值断言） |
+| I23 | 【v0.13】渐进式披露底线：注入 system prompt 的技能段只含 name+description 元数据；SKILL.md 正文必须经 load_skill 显式装载后才进上下文 | 单测（技能段不含任何 skill 正文片段 + load_skill 返回正文） |
+| I24 | 【v0.13】load_skill 只出 skills/：name 参数校验（对齐 soul.py 路径注入防护），拒绝空名/`..`/绝对路径/路径分隔符；只返回 skills/<name>/SKILL.md 内容 | 单测（注入攻击矩阵：../、绝对路径、嵌套路径各一路拒绝） |
+| I25 | 【v0.13】捆绑脚本无特权：skills/ 内脚本执行必经 bash 确认门与危险命令清单，安装不授予任何执行豁免——"安装放行知识，不放行执行" | 单测（skills/ 路径不出现在任何豁免清单 + 确认回调照触达） |
+| I26 | 【v0.13】install 只增不覆盖：目标目录已存在 → 拒绝并提示 --force；--force 是唯一覆盖通道，覆盖前不删除旧内容直至新内容就绪 | 单测（冲突拒绝文案 + --force 覆盖成功） |
+| I27 | 【v0.13】skills/ 前缀例外仅限 read 级：_ensure_in_workspace 的放行只作用于 read 级工具；write/execute 类目标路径校验不豁免 | 单测（read_file 读 skills/ 放行 + write_file 写 skills/ 拒绝 + 权限表核对） |
 
 
 ## 13. Acceptance Criteria
@@ -293,6 +361,12 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC24 | 【v0.12】有内容的会话 | 执行 /q 计时观察退出 | 瞬时退出（无 LLM 调用），打印"骨架已存档，摘要未生成"提示，sessions 表该会话 summary 为 NULL；随后 --resume 同会话执行 /archive → 摘要落库、recall 可召回 |
 | AC25 | 【v0.12】`python main.py "任务"`（及 `echo 任务 \| python main.py`） | 观察执行与退出 | 跑一轮即退不进 REPL；QA 骨架落库；默认无摘要 LLM 调用；--archive 时退出前归档；--resume 与 question 可组合 |
 | AC26 | 【v0.12】终端对话模式 | ↑/↓ 翻历史、←→ 编辑回车提交；任务执行中双击 ESC | 历史可回取可编辑（含 --resume 恢复的历史输入）；双击 ESC 触发"本轮任务已取消"，REPL 存活与 Ctrl+C 行为一致；非 TTY 环境自动降级 input() 不崩 |
+| AC27 | 【v0.13】skills/ 有示例 skill | 启动构建 Lead 与 SubAgent 的 system prompt | 两者都含"可用技能"段（仅 name+description，无正文片段——I23）；skills/ 为空/不存在时优雅为空不报错 |
+| AC28 | 【v0.13】任务匹配某 skill | 模型调 load_skill(name) | 正文进上下文，后续行动有据可依；/skills 报表命中计数 +1；load_skill 调用可被 extensions 钩子观测（走标准三表注册） |
+| AC29 | 【v0.13】`--install-skill <本地目录/zip/git URL>`（离线测试用本地路径 clone） | 安装并观察 | skills/<name>/ 落盘；打印 name+description 清单 + "先审计再用"提醒；同一 REPL 会话内下一轮 /skills 即可见（装完重扫元数据）；同名拒绝提示 --force，--force 覆盖成功 |
+| AC30 | 【v0.13】skills/ 混入坏文件（坏 YAML/空/非 UTF-8） | 启动 + load_skill 该条 | 启动警告一行，其余 skill 照常注入与加载（I22/F23）；load_skill 对损坏条目返回错误文案不抛异常 |
+| AC31 | 【v0.13】模型经 read_file 读 skills/ 下 reference / write_file 写 skills/ / bash 跑 skills/ 内脚本 | 观察三条路径 | read 放行（可信只读路径 I27）；write 直接拒绝（沙箱边界不经确认）；bash 照弹确认门，拒绝即不执行（I25——脚本无特权） |
+| AC32 | 【v0.13】load_skill 收到 `../xxx` / 绝对路径 / 空名 / 跨 skill 目录路径 | 调用 | 全部拒绝并返回可消化文案（I24 注入矩阵）；不泄露文件系统结构 |
 
 
 ## 14. SLO
@@ -382,7 +456,43 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 【v0.11】输出工程：Spinner + 安静模式 ✅（等待动画 + /quiet 折叠刷屏
 ——详见下方设计定稿；离线单测全仓 112 项全绿）→
 【v0.12】交互工程：退出解耦 + 行编辑 + 双击 ESC + CLI 单发 ✅
-（详见下方设计定稿；离线单测全仓 126 项全绿）。
+（详见下方设计定稿；离线单测全仓 126 项全绿）→
+【v0.13】Skills 能力：开放标准兼容 + load_skill 专用工具 + installer
+搬运工 ✅（2026-10-13 定稿并当日实现——详见下方设计定稿；离线单测
+全仓 10 套 146 项全绿）。
+
+【v0.13 设计定稿】✅（2026-10-13 定稿并当日实现）：
+- **调研输入**（规格核实纪律全程执行）：三家对照——Claude Code（专用
+  Skill 工具 + Skill(name) 权限规则 + 列表 1% 上下文预算 LRU 逐出 +
+  /skill-doctor 命中观测）、DeepAgents（SkillsMiddleware 钩子注入 +
+  裸 read_file 载正文 + Shell 工具建议 HITL）、Pi（扩展机制接入）。
+  安装侧知乎实战文互证：手动拷 / npx skills（skills.sh）/ 官方 plugin
+  市场三条路径殊途同归——"skills 目录出现 技能名/SKILL.md 即生效"。
+  关键修正：2025-10 工程博客说的"Bash 裸读正文"已被现行 Claude Code
+  文档推翻（专用 Skill 工具）——引用第三方机制不核实真的会翻车
+- **① 范围**：只做 Skills，MCP 留 v0.14。格式完全跟 Anthropic 开放
+  标准，不发明私有格式——设计目标是"直接装社区发布的 skill"
+- **② 加载 = 专用 load_skill 工具（B 路线，用户拍板）**：元数据进
+  system prompt（runtime 注入位，Lead+SubAgent 统一全量），正文经
+  load_skill 装载。不裸 read_file 的三个工程理由：沙箱免开洞 /
+  extensions 钩子覆盖 / 命中可观测。教学金句："读知识不用确认，但
+  装载知识值得留痕"。Claude Code 的权限规则/预算逐出/压缩后重挂载
+  全部 YAGNI，生产做法注释留档
+- **③ installer = 搬运工 + 扫描器**：不自建市场——生态标准货币是
+  文件夹，接住所有渠道产物（官方市场 / skills.sh / 手动拷贝）即兼容
+  整个生态。双入口同实现，输入自动识别（本地目录 / zip / git URL
+  浅克隆），递归扫 SKILL.md，同名拒绝 --force，staging 原子落位
+  （F22），clone 失败提示镜像，装完重扫元数据下一轮生效
+- **④ 目录与可见性**：skills/ 与 souls/ 对称（souls=你是谁，skills=
+  这类事怎么做）；仓库预置示例 skill ×2（纯指导型 + 带捆绑脚本，
+  演示三级渐进式披露）；Lead+SubAgent 统一全量注入不过滤；skills/
+  列为可信只读路径（read 放行 / write 照拒 / 脚本照走确认门）
+- **⑤ 解析宽容度**：只认开放标准 6 字段（name/description/license/
+  compatibility/metadata/allowed-tools），未知字段静默忽略（Claude
+  Code 私有字段如 argument-hint 不解析不报错）；name 缺省 = 目录名、
+  description 缺省 = 正文首行（Claude Code 同款）；坏文件跳过 +
+  警告不崩。与 Soul 解析相反的容错哲学：Soul 是自己人 fail-fast，
+  Skill 是外人宽容收
 
 【v0.12 设计定稿】✅（2026-10-13 定稿并当日实现）：
 - **① 退出与归档解耦（/q 快退 + /archive 显式）**：/q 的退出路径上

@@ -24,12 +24,21 @@ provider 前缀缓存的最长前缀，前缀里任何一部分会话内变化�
 环境块同时自述操作系统与 shell（模型写命令前看得到平台差异），并新增
 对所有角色统一追加的公共工作纪律——Soul 的 system 会整体替换
 AGENT_BASE_PROMPT，纪律放 base 里到专家就丢了，必须由 runtime 注入。
+
+v0.13 已落地：【可用技能】段（渐进式披露第一级）——skills/ 目录的
+name+description 元数据注入所有角色（Lead 与 SubAgent 统一全量，不过
+滤：元数据几十字/个，注入即预算管理）。快照策略与环境/热记忆不同：
+install 是显式管理动作，装完调 refresh_skills_snapshot() 重采——下一
+轮立刻可见（"装进 AgentKeel 立刻能用"），代价是那一次前缀缓存重建，
+这是管理动作应得的成本；时钟/remember 等无人为触发的变化仍不碰前缀
+（I20 不回归）。
 """
 import os
 import platform
 from datetime import datetime
 
 import memory
+import skills
 from soul import list_souls, load_soul
 
 # %A 在 Windows 上输出英文星期名，自己映射成中文
@@ -74,14 +83,24 @@ _WORK_DISCIPLINE = """工作纪律（所有角色通用）：
 # 代码层面成立（此前每次 build_system_prompt 都重新采集）。
 _env_snapshot: str | None = None
 _memory_snapshot: str | None = None
+_skills_snapshot: str | None = None   # v0.13：技能元数据段（install 后显式刷新）
 
 
 def reset_prompt_cache() -> None:
     """清空会话级快照（单测隔离用：换库/换环境后强制重采；生产 REPL
     一进程一会话，不需要调用）。"""
-    global _env_snapshot, _memory_snapshot
+    global _env_snapshot, _memory_snapshot, _skills_snapshot
     _env_snapshot = None
     _memory_snapshot = None
+    _skills_snapshot = None
+
+
+def refresh_skills_snapshot() -> None:
+    """技能元数据段重采（v0.13）：/skill install 装完即调——下一轮
+    build_system_prompt 就能看到新技能（"立刻能用"）。只刷新技能段：
+    管理动作只换自己引入的那截前缀，环境/热记忆快照不动（I20）。"""
+    global _skills_snapshot
+    _skills_snapshot = None
 
 
 def _collect_env() -> str:
@@ -157,7 +176,7 @@ def build_system_prompt(base: str | None = None,
     # _memory_snapshot）。include_memory=False 的调用（SubAgent）不读
     # 也不写记忆快照——否则 SubAgent 先启动会把"空记忆"固化成全会话前缀，
     # Lead 后面的热记忆就永远进不了 system prompt
-    global _env_snapshot, _memory_snapshot
+    global _env_snapshot, _memory_snapshot, _skills_snapshot
     if _env_snapshot is None:
         _env_snapshot = _collect_env()
     env = _env_snapshot
@@ -170,5 +189,12 @@ def build_system_prompt(base: str | None = None,
             _memory_snapshot = memory.injection_block()
         if _memory_snapshot:
             env += "\n" + _memory_snapshot
+    # v0.13 技能段：所有角色统一注入（含 SubAgent——干专项活的专家最可
+    # 能用到 SOP），不受 include_memory 开关管辖；快照只在 install 后
+    # 经 refresh_skills_snapshot() 重采（管理动作才换前缀，I20 不回归）
+    if _skills_snapshot is None:
+        _skills_snapshot = skills.injection_block()
+    if _skills_snapshot:
+        env += "\n" + _skills_snapshot
     # 公共工作纪律对所有角色统一追加（SubAgent 的 base 被整体替换也带得上）
     return f"{base or AGENT_BASE_PROMPT}\n\n{_WORK_DISCIPLINE}\n\n{env}"

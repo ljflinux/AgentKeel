@@ -243,6 +243,9 @@ def test_interactive_confirm_hook_priority():
     实现 > _default_confirm——单测假回调不被钩子顶掉（I9 路径不变）。
     用注册的假 write 级工具（read 级不走确认门，测不了优先级）。"""
     seen = []
+    saved = tools._interactive_confirm
+    saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
+                    dict(tools.TOOL_PERMISSION))   # 快照先于注册！
     schema = {"type": "function", "function": {
         "name": "v12_probe", "description": "测试工具",
         "parameters": {"type": "object", "properties": {}}}}
@@ -254,7 +257,6 @@ def test_interactive_confirm_hook_priority():
         seen.append(desc)
         return True
 
-    saved = tools._interactive_confirm
     try:
         tools.set_interactive_confirm(lambda d: seen.append("hook") or True)
         tools.execute_tool("v12_probe", {}, confirm=_probe)
@@ -264,6 +266,13 @@ def test_interactive_confirm_hook_priority():
         assert seen == ["hook"], seen                # 无显式参数走钩子
     finally:
         tools.set_interactive_confirm(saved)
+        # 注册进三表的探针工具也要还原（v0.13 教训：全局表泄漏会毒化
+        # 同进程后续用例的工具数契约断言）
+        tools.TOOL_SCHEMA[:] = saved_tables[0]
+        tools.TOOL_FUNCTIONS.clear()
+        tools.TOOL_FUNCTIONS.update(saved_tables[1])
+        tools.TOOL_PERMISSION.clear()
+        tools.TOOL_PERMISSION.update(saved_tables[2])
 
 
 # ══ ④ lineedit：语义层 / 双击判定 / 宽度 ═════════════════════════════════

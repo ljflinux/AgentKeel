@@ -523,7 +523,8 @@ def test_slash_command_registry_and_help():
     import main as entry
 
     assert set(entry.COMMANDS) == {"/help", "/archive", "/context", "/status",
-                                   "/approve", "/quiet", "/q"}, entry.COMMANDS
+                                   "/approve", "/quiet", "/skill", "/skills",
+                                   "/q"}, entry.COMMANDS
     assert entry.COMMANDS["/q"][1](None, CFG_BIG, []) == "quit"
 
     buf = io.StringIO()

@@ -21,6 +21,13 @@ v0.7 起记忆一句话：
 > 工作记忆（messages）按角色隔离；长期记忆（remember/recall）全角色
 > 一张表——关掉终端，Agent 还记得你。
 
+v0.13 起技能一句话：
+
+> **Extension 是动词，Skill 是菜谱**
+> `souls/` 回答"你是谁"（启动即全量注入），`skills/` 回答"这类事
+> 怎么做"（元数据常驻、正文按需装载）——Anthropic 开放标准的
+> SKILL.md 文件夹，一条命令接入即用。
+
 ## 快速开始
 
 ```bash
@@ -55,6 +62,19 @@ python main.py --archive "总结这个项目的技术栈"      # 单发后顺手
 单发退出时只存对话骨架（瞬时退出）；事后想补摘要，
 `python main.py --resume <session_id>` 进对话模式输 `/archive` 即可。
 
+**安装技能**（v0.13）：从任何渠道拿到"含 SKILL.md 的文件夹"都能装——
+
+```bash
+python main.py --install-skill https://github.com/xxx/yyy   # git 仓库（浅克隆，仓库里几个技能装几个）
+python main.py --install-skill ./某个技能文件夹              # 本地目录
+python main.py --install-skill 打包好的.zip                  # 本地 zip
+python main.py --install-skill ./某技能 --force              # 同名冲突时覆盖
+```
+
+装完下一轮对话即生效（`/skills` 看清单与装载计数；对话里也可以
+`/skill install <来源>`）。技能是指令+代码，首次使用前建议先读一遍
+`skills/<名字>/` 的内容确认来源可信。
+
 ## 运行入口
 
 | 入口 | 形态 | 用途 |
@@ -84,6 +104,16 @@ soul.py            Soul 加载与工具过滤（v0.6）：souls/*.md 配置即�
 subagent.py        SubAgent 派生（v0.6）：delegate 工具 + register() 注册
 souls/             角色配置：analyst.md（只读研究）/ pm.md（协调）/
                    sre.md（运维）/ dba.md（数据库）/ network.md（网络）
+extensions.py      能力扩展机制（v0.9）：扩展包注册工具/钩子，三表原子注册 +
+                   钩子管线（内核存活 I16）；guard 示例扩展拦危险 bash
+console.py         输出工程（v0.11）：Spinner 等待动画（帧集随 stdout 编码
+                   选，非 TTY 退化静态行）+ /quiet 安静模式
+skills.py          Skills 能力层（v0.13）：SKILL.md 宽容解析 + 渐进式披露
+                   （元数据常驻/load_skill 载正文）+ installer（目录/zip/
+                   git URL 三通道，staging 原子落位）
+skills/            技能库：release-notes（纯指导型 SOP）/
+                   loc-report（带捆绑脚本，确定性统计活交给代码）
+data/              记忆库 agentkeel.db（运行时生成，已 gitignore）
 agent.py           Plan-and-Execute 三阶段流程（Planner→Executor→Synthesizer）
 planner.py         规划器：目标 → 子任务 JSON 清单（三级降级解析）
 executor.py        执行器/综合器：逐个子任务执行 + 汇总
@@ -95,7 +125,6 @@ tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供
                    另含权限分级表与确认门（v0.5）、L1 结果截断收口（v0.7）、
                    确认回调可注入（v0.12，终端感知确认）
 demo.py            messages 演化逐步演示
-data/              记忆库 agentkeel.db（运行时生成，已 gitignore）
 tests/             离线单测
 docs/
   agent-design-notes.md   图书素材库（机制解析 + 演进设计，8 章）
@@ -115,6 +144,11 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.6 | Soul 文件化 + SubAgent——一份 markdown 一个专家，delegate 派活 |
 | v0.7 | 记忆系统 + 预算收口——remember/recall 跨会话，--resume 延续，退出归档 |
 | v0.8 | 预算 L3 上下文压缩——超阈值把中段历史压成摘要，`[历史摘要]` 占位续聊 |
+| v0.9 | Extensions 能力扩展——扩展包注册工具/钩子，多层 SubAgent（深度公式），LLM 超时 |
+| v0.10 | 成本/观测/环境认知/审批四件套——cache 快照、/status、耗时进度、/approve 三档 |
+| v0.11 | 输出工程——Spinner 等待动画 + /quiet 安静模式 |
+| v0.12 | 交互工程——/q 快退 + /archive 显式归档、行编辑、双击 ESC 中断、CLI 单发 |
+| v0.13 | Skills 能力——开放标准 SKILL.md 兼容、load_skill 渐进式披露、三通道 installer |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 

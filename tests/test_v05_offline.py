@@ -41,21 +41,21 @@ def _spy_confirm(_description: str) -> bool:
 
 
 def test_tool_schema_contract():
-    """工具表 8 个（v0.7 起含记忆工具），且写/执行工具的 schema 描述里告知需要确认。"""
+    """工具表 9 个（v0.13 起含 load_skill），且写/执行工具的 schema 描述里告知需要确认。"""
     names = [t["function"]["name"] for t in TOOL_SCHEMA]
     assert set(names) == {"tavily_search", "qweather_now", "list_dir",
                           "read_file", "write_file", "bash",
-                          "remember", "recall"}, names
+                          "remember", "recall", "load_skill"}, names
     bash_schema = next(t for t in TOOL_SCHEMA if t["function"]["name"] == "bash")
     assert "确认" in bash_schema["function"]["description"], "模型应被预先告知 bash 要确认"
 
 
 def test_permission_levels():
-    """权限分级表：只读 6 个（v0.7：记忆工具写库但归 read，见 TOOL_PERMISSION 注释）
+    """权限分级表：只读 7 个（v0.13：load_skill 只读知识库也归 read）
     / write 1 个 / execute 1 个。"""
     reads = {n for n, lv in TOOL_PERMISSION.items() if lv == "read"}
     assert reads == {"tavily_search", "qweather_now", "list_dir", "read_file",
-                     "remember", "recall"}
+                     "remember", "recall", "load_skill"}
     assert TOOL_PERMISSION["write_file"] == "write"
     assert TOOL_PERMISSION["bash"] == "execute"
 

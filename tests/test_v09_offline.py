@@ -331,8 +331,8 @@ def test_nested_delegation_chain_and_author():
     全程一个假客户端剧本按序消费（Shared Runtime）。"""
     _fresh_db()
     extensions._reset()
+    saved_tables = _save_tables()   # 快照先于注册（注册本身也是要还原的变更）
     subagent.register()
-    saved_tables = _save_tables()
     saved_ctx = (subagent._client, subagent._cfg, subagent._max_iterations)
     script = [
         _tool_call_msg("delegate", '{"soul": "pm", "task": "协调调研X"}'),
@@ -367,8 +367,8 @@ def test_depth_context_restored_after_nested():
     多层派生不污染后续轮次（finally 恢复的正确性）。"""
     _fresh_db()
     extensions._reset()
+    saved_tables = _save_tables()   # 快照先于注册（注册本身也是要还原的变更）
     subagent.register()
-    saved_tables = _save_tables()
     saved_ctx = (subagent._client, subagent._cfg, subagent._max_iterations)
     script = [
         _tool_call_msg("delegate", '{"soul": "pm", "task": "协调"}'),
@@ -391,13 +391,27 @@ def test_depth_context_restored_after_nested():
 
 def test_pm_soul_whitelist():
     """随库发布的 pm 角色：白名单含 delegate + 记忆读写，深度 1 下
-    delegate 保留（MAX=2）、深度 2 下被裁（I12）。"""
+    delegate 保留（MAX=2）、深度 2 下被裁（I12）。
+
+    delegate 必须自己注册并还原（v0.13 教训）：tools_for_soul 会把
+    不在 TOOL_SCHEMA 里的白名单项裁掉——本用例不能依赖前面用例泄漏
+    的注册残留，那是在测运气不是测行为。"""
     from soul import load_soul, tools_for_soul
-    pm = load_soul("pm")
-    assert "delegate" in pm.allowed_tools
-    _, f1 = tools_for_soul(pm, depth=1)
-    _, f2 = tools_for_soul(pm, depth=2)
-    assert "delegate" in f1 and "delegate" not in f2
+    saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
+                    dict(tools.TOOL_PERMISSION))
+    try:
+        subagent.register()
+        pm = load_soul("pm")
+        assert "delegate" in pm.allowed_tools
+        _, f1 = tools_for_soul(pm, depth=1)
+        _, f2 = tools_for_soul(pm, depth=2)
+        assert "delegate" in f1 and "delegate" not in f2
+    finally:
+        tools.TOOL_SCHEMA[:] = saved_tables[0]
+        tools.TOOL_FUNCTIONS.clear()
+        tools.TOOL_FUNCTIONS.update(saved_tables[1])
+        tools.TOOL_PERMISSION.clear()
+        tools.TOOL_PERMISSION.update(saved_tables[2])
 
 
 # ── ③ recall 接入归档摘要（I19 / AC19）──────────────────────────────────

@@ -21,6 +21,7 @@ import httpx
 from dotenv import load_dotenv
 
 import memory   # v0.7：remember/recall 的存储层（纯 sqlite3，无环）
+import skills   # v0.13：load_skill 工具本体与 SKILLS_DIR（无环：skills 不反向依赖）
 
 load_dotenv()
 
@@ -146,17 +147,29 @@ def _resolve_path(path: str) -> Path:
     return p
 
 
-def _ensure_in_workspace(p: Path) -> str | None:
+def _ensure_in_workspace(p: Path, allow_skills: bool = False) -> str | None:
     """沙箱校验：p 不在工作区内则返回错误文案，否则返回 None。
 
     v0.5 从 list_dir/read_file 中提取——write_file 加入后三个文件工具
     共用同一道边界检查，避免三份手抄校验各自漂移（prompt 漂移的教训）。
+
+    v0.13 可信只读路径（I27）：skills/ 目录对 **read 级调用方**（传
+    allow_skills=True 的 list_dir/read_file）放行——安装即信任声明，
+    捆绑的 reference/资源模型要能读；write_file 不传该参数，写 skills/
+    照样拒绝（"安装放行知识，不放行修改"）。例外只此一条前缀，不构成
+    第二个工作区。
     """
     if not WORKSPACE_ROOT:
         return None
     try:
         p.relative_to(Path(WORKSPACE_ROOT).resolve())
     except ValueError:
+        if allow_skills:
+            try:
+                p.relative_to(skills.SKILLS_DIR.resolve())
+                return None
+            except ValueError:
+                pass
         return f"错误：路径 {p} 不在工作区 {WORKSPACE_ROOT} 内"
     return None
 
@@ -169,7 +182,7 @@ def list_dir(path: str = ".") -> str:
             return f"错误：路径不存在 {p}"
         if not p.is_dir():
             return f"错误：不是目录 {p}"
-        if err := _ensure_in_workspace(p):
+        if err := _ensure_in_workspace(p, allow_skills=True):
             return err
 
         entries = sorted(p.iterdir(), key=lambda x: (x.is_file(), x.name.lower()))
@@ -209,7 +222,7 @@ def read_file(path: str, max_lines: int = 100, start_line: int = 0) -> str:
             return f"错误：文件不存在 {p}"
         if not p.is_file():
             return f"错误：不是文件 {p}"
-        if err := _ensure_in_workspace(p):
+        if err := _ensure_in_workspace(p, allow_skills=True):
             return err
 
         # 二进制文件直接拒绝
@@ -357,6 +370,22 @@ def recall(query: str, top_k: int = 3) -> str:
     """按关键词检索长期记忆，返回带来源（author）与日期的条目——
     来源让 Lead 能掂量"analyst 记的"与"sre 记的"可信度。"""
     return memory.recall_memories(query, top_k=top_k)
+
+
+# ────────────────────────────────────────────────────────────────────────
+# 工具 9：装载技能说明书 load_skill（v0.13 新增——渐进式披露第二级）
+# ────────────────────────────────────────────────────────────────────────
+def load_skill(name: str) -> str:
+    """装载一个技能的完整说明书（SKILL.md 正文）。
+
+    为什么是专用工具而不是让模型用 read_file 裸读（v0.13 设计定稿②，
+    三家调研后拍板 B 路线）：① skills/ 在工作区外，工具内部自定位免开
+    沙箱洞 ② 走三表注册，extensions 钩子天然覆盖 ③ 调用天然留痕
+    （skills._load_counts 计数，/skills 报表可见）——"读知识不用确认，
+    但装载知识值得留痕"。权限归 read：装载知识不改动世界状态。
+    返回正文超长时由 execute_tool 出口的 clamp_result 统一封顶（L1）。
+    """
+    return skills.load_skill_body(name)
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -527,6 +556,23 @@ TOOL_SCHEMA = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "load_skill",
+            "description": "装载一个技能的完整说明书（SKILL.md 正文）。【可用技能】目录里的技能，确认与当前任务相关时先调本工具读取说明书再动手——说明书就是该任务的 SOP，按其中步骤执行；其中提到的捆绑文件用 read_file 读取、捆绑脚本用 bash 运行。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "技能名（【可用技能】目录中列出的名字）",
+                    },
+                },
+                "required": ["name"],
+            },
+        },
+    },
 ]
 
 
@@ -539,6 +585,7 @@ TOOL_FUNCTIONS = {
     "bash": bash,
     "remember": remember,
     "recall": recall,
+    "load_skill": load_skill,
 }
 
 # ────────────────────────────────────────────────────────────────────────
@@ -565,6 +612,10 @@ TOOL_PERMISSION = {
     "bash": "execute",
     "remember": "read",
     "recall": "read",
+    # v0.13 load_skill 归 read：装载知识不改动世界状态；正文返回超长
+    # 由 clamp_result 统一封顶。捆绑脚本的执行走 bash，照受 execute 级
+    # 确认门与危险命令清单约束——安装不授予任何执行豁免（I25）
+    "load_skill": "read",
 }
 
 # 免确认白名单：AGENT_AUTO_APPROVE=write（逗号分隔多个级别）
