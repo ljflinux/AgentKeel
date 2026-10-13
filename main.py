@@ -197,18 +197,32 @@ def _run_archive(client, cfg, history, arg: str = "") -> None:
         print("\n[archive] 归档已取消（Ctrl+C / 双击 ESC），骨架不受影响。")
 
 
+def _parse_skill_install_arg(arg: str) -> tuple[str, bool, str]:
+    """解析 /skill install 的参数（审计轮抽出的纯函数，可单测）。
+
+    返回 (source, force, error)。error 非空表示用法错误（source/force 无效）。
+    --force 按**整词 token** 识别——此前用 str.replace("--force", "") 做剔除，
+    路径里恰好含该子串（如 D:\\tmp\\--forced\\）会被静默篡改。"""
+    parts = arg.split(None, 1)
+    if len(parts) < 2 or parts[0].lower() != "install":
+        return "", False, "用法：/skill install <本地目录|zip|git URL> [--force]"
+    tokens = parts[1].split()
+    force = "--force" in tokens
+    source = " ".join(t for t in tokens if t != "--force")
+    if not source:
+        return "", force, "安装源为空——请在 install 后给出目录、zip 或 git URL。"
+    return source, force, ""
+
+
 def _run_skill(client, cfg, history, arg: str = "") -> None:
     """/skill 处理器（v0.13）：安装技能（REPL 内等价于 --install-skill）。
     用法：/skill install <本地目录|zip|git URL> [--force]。装完刷新
     技能元数据快照——下一轮对话立刻可用（"装进 AgentKeel 立刻能用"）；
     快照刷新只影响技能段，环境/热记忆前缀不动（I20 不回归）。"""
-    parts = arg.split(None, 1)
-    if len(parts) < 2 or parts[0].lower() != "install":
-        print("[skill] 用法：/skill install <本地目录|zip|git URL> [--force]")
+    source, force, error = _parse_skill_install_arg(arg)
+    if error:
+        print(f"[skill] {error}")
         return
-    rest = parts[1].strip()
-    force = "--force" in rest.split()
-    source = rest.replace("--force", "").strip()
     report, ok = skills.install_skill(source, force=force)
     print(report)
     if ok:

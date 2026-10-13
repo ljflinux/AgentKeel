@@ -65,8 +65,10 @@ def _fake_client(script, calls: list | None = None):
 
 
 def _save_tables():
+    # _TOOL_ORIGIN 也进快照（审计轮）：它同属注册会改写的全局表，
+    # 漏掉就会把扩展工具的出身标记泄漏进后续用例/套件
     return (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
-            dict(tools.TOOL_PERMISSION))
+            dict(tools.TOOL_PERMISSION), dict(tools._TOOL_ORIGIN))
 
 
 def _restore_tables(saved):
@@ -75,6 +77,8 @@ def _restore_tables(saved):
     tools.TOOL_FUNCTIONS.update(saved[1])
     tools.TOOL_PERMISSION.clear()
     tools.TOOL_PERMISSION.update(saved[2])
+    tools._TOOL_ORIGIN.clear()
+    tools._TOOL_ORIGIN.update(saved[3])
 
 
 # ── 形态 A：能力注册（I17）──────────────────────────────────────────────
@@ -398,7 +402,7 @@ def test_pm_soul_whitelist():
     的注册残留，那是在测运气不是测行为。"""
     from soul import load_soul, tools_for_soul
     saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
-                    dict(tools.TOOL_PERMISSION))
+                    dict(tools.TOOL_PERMISSION), dict(tools._TOOL_ORIGIN))
     try:
         subagent.register()
         pm = load_soul("pm")
@@ -412,6 +416,8 @@ def test_pm_soul_whitelist():
         tools.TOOL_FUNCTIONS.update(saved_tables[1])
         tools.TOOL_PERMISSION.clear()
         tools.TOOL_PERMISSION.update(saved_tables[2])
+        tools._TOOL_ORIGIN.clear()
+        tools._TOOL_ORIGIN.update(saved_tables[3])
 
 
 # ── ③ recall 接入归档摘要（I19 / AC19）──────────────────────────────────

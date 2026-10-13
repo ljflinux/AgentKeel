@@ -90,13 +90,15 @@ python main.py --install-skill ./某技能 --force              # 同名冲突�
 main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会话延续 + 退出归档（v0.7）；
                    每轮派发前过 L3 历史压缩（v0.8）；REPL 斜杠命令注册表制：
                    /help 列命令 / /context 上下文分类报表 / /q 退出；
-                   CLI 单发 + run_turn 派发收口（v0.12）
+                   CLI 单发 + run_turn 派发收口（v0.12）；
+                   /skill install + --install-skill 技能安装（v0.13）
 lineedit.py        终端输入工程（v0.12）：行编辑（↑↓历史/←→光标）+ 双击 ESC
                    中断监听 + suspended() 让路原语；无终端环境降级 input()
 react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化；
                    v0.8 起循环内先压缩后滑窗）
 router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react
-runtime.py         环境注入：启动快照（日期/工作目录/可用专家/热记忆）写入 system prompt
+runtime.py         环境注入：启动快照（日期/工作目录/可用专家/热记忆）写入 system prompt；
+                   可用技能元数据段 + refresh_skills_snapshot（v0.13）
 memory.py          记忆层（v0.7）：长期记忆 + 会话存档 + 退出归档（纯 sqlite3）
 compaction.py      上下文压缩层（v0.8）：预算 L3 阈值压缩——共享摘要器
                    summarize_messages 三消费点（react 循环内 / main 派发前 / 退出归档）

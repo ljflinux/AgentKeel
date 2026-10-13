@@ -245,7 +245,8 @@ def test_interactive_confirm_hook_priority():
     seen = []
     saved = tools._interactive_confirm
     saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
-                    dict(tools.TOOL_PERMISSION))   # 快照先于注册！
+                    dict(tools.TOOL_PERMISSION),
+                    dict(tools._TOOL_ORIGIN))   # 快照先于注册！
     schema = {"type": "function", "function": {
         "name": "v12_probe", "description": "测试工具",
         "parameters": {"type": "object", "properties": {}}}}
@@ -273,6 +274,8 @@ def test_interactive_confirm_hook_priority():
         tools.TOOL_FUNCTIONS.update(saved_tables[1])
         tools.TOOL_PERMISSION.clear()
         tools.TOOL_PERMISSION.update(saved_tables[2])
+        tools._TOOL_ORIGIN.clear()
+        tools._TOOL_ORIGIN.update(saved_tables[3])
 
 
 # ══ ④ lineedit：语义层 / 双击判定 / 宽度 ═════════════════════════════════

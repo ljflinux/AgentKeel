@@ -139,12 +139,19 @@ def qweather_now(location: str) -> str:
 # 工具 3：Windows 列目录（跨平台实现）
 # ────────────────────────────────────────────────────────────────────────
 def _resolve_path(path: str) -> Path:
-    """解析路径：相对路径基于 WORKSPACE_ROOT（若设置），否则基于 cwd。"""
+    """解析路径：相对路径基于 WORKSPACE_ROOT（若设置），否则基于 cwd。
+
+    审计轮（v0.13 patch）修复 F24：绝对路径也必须 .resolve()。Path 构造
+    不折叠 `..`，而下游的沙箱校验（relative_to 前缀匹配）是纯词法的——
+    `D:\\ws\\deep\\..\\..\\secret` 能骗过校验，OS 层 open 时才真正解析
+    `..`，形成读写越界。resolve() 对不存在的路径同样安全（非严格模式，
+    纯词法折叠 + 符号链接展开）。
+    """
     p = Path(path).expanduser()
     if not p.is_absolute():
         base = Path(WORKSPACE_ROOT) if WORKSPACE_ROOT else Path.cwd()
-        p = (base / p).resolve()
-    return p
+        p = base / p
+    return p.resolve()
 
 
 def _ensure_in_workspace(p: Path, allow_skills: bool = False) -> str | None:
@@ -178,12 +185,14 @@ def list_dir(path: str = ".") -> str:
     """列出 path 下的文件和子目录（不递归）。"""
     try:
         p = _resolve_path(path)
+        # 沙箱校验先于存在性检查（F24 审计轮）：顺序反了会让模型按
+        # "不存在 vs 越界"两种报错差异枚举区外文件布局
+        if err := _ensure_in_workspace(p, allow_skills=True):
+            return err
         if not p.exists():
             return f"错误：路径不存在 {p}"
         if not p.is_dir():
             return f"错误：不是目录 {p}"
-        if err := _ensure_in_workspace(p, allow_skills=True):
-            return err
 
         entries = sorted(p.iterdir(), key=lambda x: (x.is_file(), x.name.lower()))
         if not entries:
@@ -218,12 +227,13 @@ def read_file(path: str, max_lines: int = 100, start_line: int = 0) -> str:
 
     try:
         p = _resolve_path(path)
+        # 沙箱校验先于存在性检查（F24 审计轮，理由同 list_dir）
+        if err := _ensure_in_workspace(p, allow_skills=True):
+            return err
         if not p.exists():
             return f"错误：文件不存在 {p}"
         if not p.is_file():
             return f"错误：不是文件 {p}"
-        if err := _ensure_in_workspace(p, allow_skills=True):
-            return err
 
         # 二进制文件直接拒绝
         with open(p, "rb") as f:

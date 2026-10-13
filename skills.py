@@ -33,11 +33,11 @@ from pathlib import Path
 
 SKILLS_DIR = Path(__file__).parent / "skills"
 
-# 开放标准（agentskills.io）认可的全部 frontmatter 字段。Claude Code 的
-# 私有扩展字段（argument-hint/disable-model-invocation 等）不在此列——
-# 我们读到的处理方式是"不解析不报错"（未知字段一律忽略，I22）
-STANDARD_FIELDS = {"name", "description", "license", "compatibility",
-                   "metadata", "allowed-tools"}
+# 开放标准（agentskills.io）认可的字段为 name/description/license/
+# compatibility/metadata/allowed-tools；Claude Code 的私有扩展字段
+# （argument-hint/disable-model-invocation 等）不在其列。审计轮移除了
+# 无人引用的 STANDARD_FIELDS 常量——"未知字段一律忽略"（I22）不需要
+# 白名单，留注释留档即可。
 
 # 安装名/装载名的合法字符（对齐 soul.load_soul 的路径注入防护）：
 # 只允许字母数字、连字符、下划线——杜绝 ../、绝对路径、盘符等一切越狱
@@ -65,10 +65,16 @@ def _parse_skill_md(md_path: Path) -> Skill:
     - 首行是 --- 且有闭合 --- → 提取 key: value 单行字段；未知字段忽略
     - frontmatter 未闭合 / 行内缺冒号等坏格式 → 整个文件当正文、字段全缺省
       （技能照样可用，只是触发描述弱——"能装尽装，坏字段不致命"）
-    - 非 UTF-8 → SkillParseError（唯一硬失败：字节流都读不出内容）
+    - 非 UTF-8 / IO 层不可读（权限、SKILL.md 是同名目录等）→ SkillParseError
+      （唯一硬失败类；审计轮 F25：此前只接 UnicodeDecodeError，一个名为
+      SKILL.md 的目录就够让 list_skills 带崩启动）
     """
     try:
-        text = md_path.read_bytes().decode("utf-8")
+        # utf-8-sig：剥掉 Windows 记事本默认写入的 BOM——否则首行是
+        # "﻿---"，frontmatter 检测直接失手（审计轮）
+        text = md_path.read_bytes().decode("utf-8-sig")
+    except OSError as e:
+        raise SkillParseError(f"文件不可读：{e}")
     except UnicodeDecodeError as e:
         raise SkillParseError(f"非 UTF-8 编码：{e}")
 
@@ -92,8 +98,10 @@ def _parse_skill_md(md_path: Path) -> Skill:
     name = meta.get("name", "").strip()
     if not _NAME_RE.match(name):
         name = md_path.parent.name
-    # description：frontmatter 优先、正文首个非空行兜底（截 100 字）
-    description = meta.get("description", "").strip()
+    # description：frontmatter 优先、正文首个非空行兜底（截 100 字）。
+    # frontmatter 侧也设上限（1024，对齐官方建议）：description 是唯一
+    # 常驻 system prompt 的内容，超长就是吃预算（审计轮补的防线）
+    description = meta.get("description", "").strip()[:1024]
     if not description:
         for ln in body.splitlines():
             if ln.strip():
@@ -123,11 +131,22 @@ def list_skills() -> list[Skill]:
     out: list[Skill] = []
     for md in sorted(SKILLS_DIR.glob("*/SKILL.md")):
         try:
-            out.append(_parse_skill_md(md))
+            s = _parse_skill_md(md)
         except SkillParseError as e:
             if md not in _warned:
                 _warned.add(md)
                 print(f"[skills] 警告：跳过损坏的技能文件 {md}（{e}）")
+            continue
+        # 可用清单 = 可装载清单（审计轮）：手工拷进来的目录名可能含非法
+        # 字符或超长（开放标准上限 64）。装不上的就不进元数据清单，免得
+        # 模型按清单 load_skill 却被字符白名单拒之门外
+        if not _NAME_RE.match(s.name) or len(s.name) > 64:
+            if md not in _warned:
+                _warned.add(md)
+                print(f"[skills] 警告：跳过技能名非法或超 64 字符的目录 "
+                      f"{md.parent.name!r}")
+            continue
+        out.append(s)
     return sorted(out, key=lambda s: s.name)
 
 
@@ -204,6 +223,8 @@ def _fetch(source: str, staging: Path) -> str:
     镜像，对国内网络友好）；clone 失败的提示里写明这两条兜底路。
     """
     s = source.strip()
+    if not s:
+        raise InstallError("安装源为空——用法：/skill install <目录 | .zip | git URL>")
     if s.lower().endswith(".zip"):
         p = Path(s).expanduser()
         if not p.is_file():
@@ -215,11 +236,21 @@ def _fetch(source: str, staging: Path) -> str:
             # 恶意 zip 的逃逸风险由标准库兜住——教学项目不再加第二道
         except zipfile.BadZipFile as e:
             raise InstallError(f"zip 文件损坏：{e}")
+        except OSError as e:            # 磁盘满/只读/路径过长等 IO 层失败（F26）
+            raise InstallError(f"zip 解压失败：{e}")
         return f"zip:{p}"
-    if re.match(r"^(https?://|file://|git@)", s) or s.endswith(".git"):
+    # ssh://（git@host:path 形式之外的标准写法）与 git:// 协议也归 git 通道
+    if re.match(r"^(https?://|file://|ssh://|git://|git@)", s) or s.endswith(".git"):
         repo = staging / "repo"
-        r = subprocess.run(["git", "clone", "--depth", "1", s, str(repo)],
-                           capture_output=True, text=True, timeout=300)
+        try:
+            # errors="replace"：clone 的 stderr 混着进度符与任意编码字节，
+            # 替换解码保证错误提示永远拼得出来（F5：错误是信息不是异常）
+            r = subprocess.run(["git", "clone", "--depth", "1", s, str(repo)],
+                               capture_output=True, text=True, errors="replace",
+                               timeout=300)
+        except FileNotFoundError:
+            raise InstallError("找不到 git 命令——请先安装 git 并加入 PATH，"
+                               "或改用本地目录 / zip 安装。")
         if r.returncode != 0:
             raise InstallError(
                 "git clone 失败：" + (r.stderr.strip().splitlines() or [""])[-1][:300]
@@ -228,7 +259,14 @@ def _fetch(source: str, staging: Path) -> str:
         return f"git:{s}"
     p = Path(s).expanduser()
     if p.is_dir():
-        shutil.copytree(p, staging / "src")
+        try:
+            # 保留源目录名落进 staging（审计轮修）：无 frontmatter 的技能
+            # 名兜底取"SKILL.md 所在目录名"，若摊平成 staging/src，直接
+            # 指着技能文件夹装就会全部变成叫 "src"
+            shutil.copytree(p, staging / "src" / p.name,
+                            ignore=shutil.ignore_patterns(".git"))
+        except OSError as e:
+            raise InstallError(f"复制源目录失败：{e}")
         return f"dir:{p}"
     if p.exists():
         raise InstallError(f"{p} 不是目录也不是 .zip（git 源请给完整 URL）")
@@ -266,8 +304,11 @@ def install_skill(source: str, force: bool = False) -> tuple[str, bool]:
                 lines.append(f"  ✗ 跳过 {md.parent.name}：{e}")
                 ok = False
                 continue
-            if not _NAME_RE.match(s.name):
-                lines.append(f"  ✗ 跳过 {md.parent.name}：技能名 {s.name!r} 含非法字符")
+            if not _NAME_RE.match(s.name) or len(s.name) > 64:
+                # 与 list_skills 的可用清单门同一标准（审计轮）：装得上的
+                # 必须也是将来装得出来的，超长名装了也进不了清单（I21）
+                lines.append(f"  ✗ 跳过 {md.parent.name}："
+                             f"技能名 {s.name!r} 非法或超 64 字符")
                 ok = False
                 continue
             target = SKILLS_DIR / s.name
@@ -275,10 +316,29 @@ def install_skill(source: str, force: bool = False) -> tuple[str, bool]:
                 lines.append(f"  ✗ {s.name} 已安装（同名冲突；加 --force 覆盖）")
                 ok = False
                 continue
-            SKILLS_DIR.mkdir(exist_ok=True)
-            if target.exists():          # --force：staging 已就绪才删旧内容（I26）
-                shutil.rmtree(target)
-            shutil.copytree(md.parent, target)
+            try:
+                SKILLS_DIR.mkdir(exist_ok=True)
+                # 两步落位（F26 审计轮）：新内容先完整拷进 staging 的 .part
+                # （ignore 剥掉 .git——"仓库根目录即技能"的 clone 会把整个
+                # 版本库一起带进来），就绪后才动 skills/ 里的旧内容。".part
+                # 放在 staging 而非 skills/ 旁"是刻意的：任何失败 skills/
+                # 都保持原状，残骸由 finally 统一清扫。
+                part = staging / (s.name + ".part")
+                shutil.copytree(md.parent, part,
+                                ignore=shutil.ignore_patterns(".git"))
+                trash = staging / (s.name + ".old")
+                if target.exists():      # --force：旧内容挪进 staging（此刻
+                    shutil.move(str(target), str(trash))   # 新内容已就绪）
+                try:
+                    shutil.move(str(part), str(target))
+                except Exception:
+                    if trash.exists():   # 归位失败→旧内容搬回（I26：覆盖
+                        shutil.move(str(trash), str(target))  # 通道不丢旧）
+                    raise
+            except Exception as e:       # 兜底：落位任何意外只记 ✗ 不带崩安装
+                lines.append(f"  ✗ 拷贝 {s.name} 失败：{e}")
+                ok = False
+                continue
             lines.append(f"  ✓ {s.name} — {s.description}")
         lines.append("[skill] ⚠ 技能是指令+代码：首次使用前建议先读一遍 "
                      "skills/<名字>/ 的内容（尤其 scripts/），确认来源可信。")

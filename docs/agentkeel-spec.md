@@ -65,8 +65,9 @@ SubAgent（Soul 实例化的 run_react 调用，上下文隔离，只回传最�
 【v0.7】Memory（长期记忆条目：content/category/author/created_at）、
 Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）、
 【v0.13】Skill（name/description 元数据 + 正文 SOP 指令 + 可选捆绑资源，
-从 skills/<name>/SKILL.md 加载；目录名 = name 单一事实源；安装态 =
-文件夹存在，删文件夹即卸载）。
+从 skills/<name>/SKILL.md 加载；name 以 frontmatter 为准、目录名兜底
+——审计轮明确：清单与装载都按 frontmatter 名对齐，目录只是落盘位置；
+安装态 = 文件夹存在，删文件夹即卸载）。
 
 **领域规则**：
 - assistant 消息的每个 tool_call 必须以 tool 消息按 tool_call_id 一一配对回填
@@ -166,7 +167,8 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）、
    专用 load_skill 工具而非裸 read_file 的三个工程理由：① skills/
    在工作区外，工具内部自定位免开沙箱洞 ② 注册进 extensions 三表，
    钩子天然覆盖（"禁用某 skill"将来就是一条 block 规则）③ 命中可
-   观测（/skills 报表从工具调用历史统计）。教学金句："读知识不用
+   观测（/skills 报表读进程内装载计数，skills._load_counts——专用
+   工具的调用天然可观测，不需要翻工具调用历史）。教学金句："读知识不用
    确认，但装载知识值得留痕"。路线对照：Claude Code 从裸读（2025-10
    工程博客）演进到专用 Skill 工具（现行文档），DeepAgents 仍用裸
    read_file——两条路线都有大厂实证，我们取 B
@@ -295,6 +297,9 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F21 | 【v0.10 patch】退出归档摘要无输出上限——推理模型（glm-5.3-flash）的思考 token 计入 completion，"200 字以内"软约束压不住：实测归档 completion=3094 tok、耗时 57s，用户感知"/q 又慢又贵"；同时违反 L3 余量数学"输出数百 token"的设计假设 | chat_completion 增加 max_tokens 协议透传（None = 端点默认）；共享摘要器 SUMMARY_MAX_TOKENS=1500 封顶（摘要目标 ~300 tok 的数倍给思考留余量）——一个修复点三个消费点受益；截断/空摘要走既有 F19 降级 | 稳定（单测：透传断言 ×2——摘要调用带 SUMMARY_MAX_TOKENS；chat_completion 传了就到 create、不传就不出现该键） |
 | F22 | 【v0.13】install 源不可达/损坏（git clone 断连、zip 损坏、目录里没有 SKILL.md） | staging 先行：下载/解压到临时目录，扫描确认有货后才落位 skills/；失败清理 staging + 显式报错（clone 失败附"可换镜像或用本地 zip 兜底"提示），不留半成品 | 稳定（单测：本地路径 clone 成功路 + 空目录/坏 zip 失败路——git clone 本地路径离线可测） |
 | F23 | 【v0.13】skills/ 内单个 SKILL.md 损坏（frontmatter 坏 / 空 / 非 UTF-8） | list_skills 跳过该条 + 警告一行，其余 skill 与启动主流程不受影响（宽容解析 I22）；load_skill 对损坏文件返回错误文案给模型（F5 同哲学） | 稳定（单测：坏文件矩阵——坏 YAML/空文件/非 UTF-8 各一路 + 好邻居不受牵连） |
+| F24 | 【v0.13 审计轮】绝对路径内嵌 `..` 的沙箱逃逸——Path 构造不折叠 `..`、relative_to 是纯词法前缀匹配、`_resolve_path` 只对相对路径 resolve：形如 `ws\sub\..\..\secret` 的路径能骗过校验，OS 层 open 时才真正解析（读写双向越界；v0.5 起潜伏，v0.13 的 allow_skills 把攻击面扩到 skills/ 前缀分支） | `_resolve_path` 无条件 `.resolve()`（非严格模式：纯词法折叠 + 符号链接展开）；三个文件工具的沙箱校验前移到存在性检查之前——顺带封死"不存在 vs 越界"报错差异构成的区外布局探针 | 稳定（单测：`..` 逃逸读/写/skills 前缀变体三路全拦 + 检查顺序断言——区外不存在的路径必须报"越界"而非"不存在"） |
+| F25 | 【v0.13 审计轮】SKILL.md IO 层不可读（同名目录/权限）裸抛 OSError——解析只接 UnicodeDecodeError，一个名为 SKILL.md 的目录就够让 list_skills 带崩启动；另 Windows 记事本 BOM 使首行变 "﻿---"，frontmatter 检测失明 | OSError 归入 SkillParseError（"永不抛除 SkillParseError"的宽容契约重新成立）；解码改 utf-8-sig 剥 BOM；frontmatter description 设 1024 上限（常驻 system prompt 的内容不吃穿预算） | 稳定（单测：目录冒充 SKILL.md 抛 SkillParseError；BOM 文件 frontmatter 照常识别；0 字节文件合法；desc 截断） |
+| F26 | 【v0.13 审计轮】installer 裸异常通道 + --force 半成品窗口：copytree/extractall 的 OSError 直接穿顶；落位是"整树删旧 → 拷新"，中途失败旧技能已毁；根目录即技能的仓库把 .git/ 整个拷进技能目录 | 落位改两步：新内容先拷进 staging 的 .part（ignore 剥 .git）→ 旧内容挪进 staging → 改名归位，归位失败把旧内容搬回（覆盖通道不丢旧）；全部 IO 失败收进 ✗ 报告行（F5）；git 通道补 ssh:///git:// 识别、git 缺失与 stderr 解码处理；可用清单 = 可装载清单（名字非法/超 64 不装也不列） | 稳定（单测：.git 不落位 / force 落位失败旧内容回滚 / 失败无 .part 残骸 / 长名拒装 / ssh 路由 / git 缺失提示） |
 
 ## 12. Invariants
 
@@ -458,8 +463,9 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 【v0.12】交互工程：退出解耦 + 行编辑 + 双击 ESC + CLI 单发 ✅
 （详见下方设计定稿；离线单测全仓 126 项全绿）→
 【v0.13】Skills 能力：开放标准兼容 + load_skill 专用工具 + installer
-搬运工 ✅（2026-10-13 定稿并当日实现——详见下方设计定稿；离线单测
-全仓 10 套 146 项全绿）。
+搬运工 ✅（2026-10-13 定稿并当日实现——详见下方设计定稿；同日审计轮
+（对抗自查 + 两个独立复审代理）修复 F24-F26；离线单测全仓 10 套
+166 项全绿）。
 
 【v0.13 设计定稿】✅（2026-10-13 定稿并当日实现）：
 - **调研输入**（规格核实纪律全程执行）：三家对照——Claude Code（专用

@@ -156,7 +156,7 @@ def test_delegate_schema_requires_environment_context():
     """delegate 的 task 描述要求写明环境约束（④）——专家只能看到 task
     字符串，环境上下文不写进 task 就在派生时丢失。"""
     saved = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
-             dict(tools.TOOL_PERMISSION))
+             dict(tools.TOOL_PERMISSION), dict(tools._TOOL_ORIGIN))
     try:
         subagent.register()   # 幂等：确保 delegate 已在注册表里
         schema = next(t for t in tools.TOOL_SCHEMA
@@ -169,6 +169,8 @@ def test_delegate_schema_requires_environment_context():
         tools.TOOL_FUNCTIONS.update(saved[1])
         tools.TOOL_PERMISSION.clear()
         tools.TOOL_PERMISSION.update(saved[2])
+        tools._TOOL_ORIGIN.clear()
+        tools._TOOL_ORIGIN.update(saved[3])
 
 
 # ══ ② /status 投影与来源登记 ═════════════════════════════════════════════
@@ -206,7 +208,7 @@ def test_status_projection():
     import main as entry
 
     saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
-                    dict(tools.TOOL_PERMISSION))
+                    dict(tools.TOOL_PERMISSION), dict(tools._TOOL_ORIGIN))
     extensions._reset()
     subagent.register()
     try:
@@ -228,6 +230,8 @@ def test_status_projection():
         tools.TOOL_FUNCTIONS.update(saved_tables[1])
         tools.TOOL_PERMISSION.clear()
         tools.TOOL_PERMISSION.update(saved_tables[2])
+        tools._TOOL_ORIGIN.clear()
+        tools._TOOL_ORIGIN.update(saved_tables[3])
 
 
 def test_parse_slash_with_args():

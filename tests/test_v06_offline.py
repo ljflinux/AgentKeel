@@ -100,7 +100,7 @@ def test_depth1_no_delegate():
     # 快照必须先于 register()：注册本身就是要还原的变更（v0.13 教训——
     # 先注册后快照会把 delegate 漏进同进程的后续用例）
     saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
-                    dict(tools.TOOL_PERMISSION))
+                    dict(tools.TOOL_PERMISSION), dict(tools._TOOL_ORIGIN))
     subagent.register()
     saved = os.environ.get("MAX_SUBAGENT_DEPTH")
     try:
@@ -124,6 +124,8 @@ def test_depth1_no_delegate():
         tools.TOOL_FUNCTIONS.update(saved_tables[1])
         tools.TOOL_PERMISSION.clear()
         tools.TOOL_PERMISSION.update(saved_tables[2])
+        tools._TOOL_ORIGIN.clear()
+        tools._TOOL_ORIGIN.update(saved_tables[3])
 
 
 def test_execute_tool_allowed_check():
@@ -139,6 +141,7 @@ def test_register_delegate_atomic_and_idempotent():
     saved_schema = list(tools.TOOL_SCHEMA)
     saved_functions = dict(tools.TOOL_FUNCTIONS)
     saved_perm = dict(tools.TOOL_PERMISSION)
+    saved_origin = dict(tools._TOOL_ORIGIN)
     try:
         subagent.register()
         subagent.register()   # 第二次应被重入保护拦下
@@ -156,6 +159,8 @@ def test_register_delegate_atomic_and_idempotent():
         tools.TOOL_FUNCTIONS.update(saved_functions)
         tools.TOOL_PERMISSION.clear()
         tools.TOOL_PERMISSION.update(saved_perm)
+        tools._TOOL_ORIGIN.clear()
+        tools._TOOL_ORIGIN.update(saved_origin)
 
 
 def test_delegate_end_to_end():
@@ -164,7 +169,7 @@ def test_delegate_end_to_end():
     # 保存三张表（先于注册！）+ 注册 delegate——测试完恢复，不污染同进程
     # 其他用例（v0.13 教训：先注册后快照 = delegate 永久留下）
     saved_tables = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
-                    dict(tools.TOOL_PERMISSION))
+                    dict(tools.TOOL_PERMISSION), dict(tools._TOOL_ORIGIN))
     subagent.register()
     saved = (subagent._client, subagent._cfg, subagent._max_iterations)
     script = [
@@ -182,6 +187,8 @@ def test_delegate_end_to_end():
         tools.TOOL_FUNCTIONS.update(saved_tables[1])
         tools.TOOL_PERMISSION.clear()
         tools.TOOL_PERMISSION.update(saved_tables[2])
+        tools._TOOL_ORIGIN.clear()
+        tools._TOOL_ORIGIN.update(saved_tables[3])
     assert answer == "最终回答：根据专家结论，X 成立", answer
 
 
