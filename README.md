@@ -49,6 +49,10 @@ python tests/test_v04_offline.py
 
 # 5. 会话延续（v0.7）：退出时自动归档，下次从横幅里抄 session id 恢复
 python main.py --resume <session_id>
+
+# 5.5 会话别名（v0.13.2）：id 不好记就起个名，--resume 认 id 也认别名
+#   对话里：/sessions 看历史会话列表，/rename <别名> 给当前会话命名
+python main.py --resume 我的项目
 ```
 
 **CLI 单发**（v0.12）：不进对话模式，像 Linux 命令一样一发调用——
@@ -151,6 +155,8 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.11 | 输出工程——Spinner 等待动画 + /quiet 安静模式 |
 | v0.12 | 交互工程——/q 快退 + /archive 显式归档、行编辑、双击 ESC 中断、CLI 单发 |
 | v0.13 | Skills 能力——开放标准 SKILL.md 兼容、load_skill 渐进式披露、三通道 installer |
+| v0.13.1 | 观察反馈补丁——迭代预算+收尾提示、读窗口 400、空输出反馈、写前冲突检测、拒绝软熔断 |
+| v0.13.2 | 会话可读性——/rename 别名、/sessions 列表、--resume 认 id 或别名 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 

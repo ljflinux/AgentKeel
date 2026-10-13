@@ -522,8 +522,11 @@ def test_slash_command_registry_and_help():
     from contextlib import redirect_stdout
     import main as entry
 
+    # v0.13.2 加 /sessions /rename——注册表契约变更是显式事件，这里必须
+    # 随版本改（本测试的存在意义就是逼你看见这次变更）
     assert set(entry.COMMANDS) == {"/help", "/archive", "/context", "/status",
                                    "/approve", "/quiet", "/skill", "/skills",
+                                   "/sessions", "/rename",
                                    "/q"}, entry.COMMANDS
     assert entry.COMMANDS["/q"][1](None, CFG_BIG, []) == "quit"
 

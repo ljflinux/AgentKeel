@@ -59,7 +59,7 @@ from soul import list_souls, load_soul, max_subagent_depth   # v0.10：角色视
 
 # 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
 # 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
-VERSION = "v0.13"
+VERSION = "v0.13.2"
 
 # 当前 REPL 会话 id（v0.12）：/archive 处理器要拿它读骨架——命令处理器
 # 统一签名 (client, cfg, history, arg) 不含会话状态，模块级变量是
@@ -247,6 +247,47 @@ def _print_skills(client, cfg, history, arg: str = "") -> None:
         print(f"  {s.name:<20}{s.description[:60]}{'…' if len(s.description) > 60 else ''}{tail}")
 
 
+def _print_sessions(client, cfg, history, arg: str = "") -> None:
+    """/sessions 处理器（v0.13.2）：历史会话列表——id 之外还有别名、
+    建档时间、消息数与摘要状态，解决"8 位随机 id 无处可查"的问题。
+    报表是投影：每次现查 sessions 表，不维护第二份状态。arg 可指定
+    条数（默认 20）；当前会话标 *。"""
+    try:
+        limit = int(arg) if arg.strip() else 20
+    except ValueError:
+        print("[sessions] 参数应是条数（如 /sessions 50）。")
+        return
+    rows = memory.list_sessions(limit=max(1, limit))
+    if not rows:
+        print("[sessions] 记忆库里还没有会话。")
+        return
+    print(f"[sessions] 最近 {len(rows)} 个会话（新→旧；* = 当前会话）：")
+    for r in rows:
+        mark = "*" if r["session_id"] == _current_session else " "
+        name = r["alias"] or "（未命名）"
+        state = "已归档" if r["summary"] else "未归档"
+        print(f" {mark} {r['session_id']}  {name}  "
+              f"{r['created_at'][:16]}  {r['n_messages']} 条消息  {state}")
+    print("  恢复：python main.py --resume <id或别名>")
+
+
+def _run_rename(client, cfg, history, arg: str = "") -> None:
+    """/rename 处理器（v0.13.2）：给当前会话起/改别名。无参显示当前
+    别名与用法；带参走 memory.set_alias（校验与重名检查在存储层，
+    错误文案直接打印——诚实失败不打折）。"""
+    if not _current_session:
+        print("[rename] 没有活动会话。")
+        return
+    alias = arg.strip()
+    if not alias:
+        current = memory.session_alias(_current_session)
+        named = f"'{current}'" if current else "未命名"
+        print(f"[rename] 当前会话 {_current_session}：{named}。"
+              f"用法：/rename <别名>")
+        return
+    print("[rename] " + memory.set_alias(_current_session, alias))
+
+
 # REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
 # 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
 # 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
@@ -268,6 +309,10 @@ COMMANDS = {
                _run_skill),
     "/skills": ("查看已装技能清单与本会话装载次数",
                 _print_skills),
+    "/sessions": ("查看历史会话列表（id/别名/时间，可带条数）",
+                  _print_sessions),
+    "/rename": ("给当前会话起别名：/rename <别名>（--resume 认别名）",
+                _run_rename),
     "/q": ("快速退出（骨架已存档；要摘要先 /archive）",
            lambda c, g, h, a="": "quit"),
 }
@@ -403,13 +448,33 @@ def run_turn(user_input: str, client, cfg, session_id: str,
     return answer, history
 
 
+def resolve_resume(key: str) -> tuple[str | None, str]:
+    """--resume 的会话标识解析（v0.13.2 抽出供单测，_parse_skill_install_arg
+    同款纯函数纪律）：接受 8 位短 id 或别名。
+
+    返回 (session_id, note)：None = 没找到（note 说明原因与 /sessions
+    出口——静默回退新会话会制造"恢复成功"的假象，显式告知才是诚实
+    失败）；经别名命中时 note 是映射提示（打印出来，用户知道自己刚
+    才敲的词落到了哪个 id 上）；直接命中 id 时 note 为空。
+    """
+    resolved = memory.resolve_session(key)
+    if resolved is None:
+        return None, (f"未找到会话 '{key}'（id 或别名都不匹配；"
+                      f"若记忆库损坏也会显示此提示）。"
+                      f"REPL 里 /sessions 可查历史会话。")
+    if resolved == key:
+        return resolved, ""
+    return resolved, f"别名 '{key}' → 会话 {resolved}。"
+
+
 def build_parser() -> argparse.ArgumentParser:
     """命令行参数（v0.12 抽出供单测）：无 question 进对话 REPL；
     带 question 单发一轮即退（Linux CLI 惯例）。"""
     parser = argparse.ArgumentParser(
         description="AgentKeel 统一入口（无参数进对话模式）")
     parser.add_argument("--resume", metavar="SESSION_ID", default=None,
-                        help="恢复指定会话（重放历史问答后继续对话）")
+                        help="恢复指定会话（8 位 id 或 /rename 起的别名；"
+                             "重放历史问答后继续对话）")
     parser.add_argument("question", nargs="?", default=None,
                         help="一次性任务：直接执行并退出（stdin 管道同理："
                              "echo 问题 | python main.py）")
@@ -455,17 +520,19 @@ def main():
     except Exception as e:
         print(f"[警告] 记忆库初始化失败（{e}），本会话记忆功能不可用。")
 
-    # 会话标识：新建用短 uuid；--resume 校验存在性，不存在的 id 回退新会话
-    #（静默接受会制造"恢复成功"的假象——显式告知才是诚实失败）。
-    # session_exists 内部自兜异常（DB 损坏返回 False）——与 init_db 的
-    # "警告不阻断"同一纪律，校验路径不得绕过它重新炸崩启动（F13）
+    # 会话标识：新建用短 uuid；--resume 接受 id 或别名（v0.13.2）——
+    # 8 位随机 id 不可记，别名（/rename）是给人和 --resume 用的可读
+    # 句柄。解析不到显式告知再回退新会话（静默接受会制造"恢复成功"
+    # 的假象）；resolve_session 内部自兜异常（DB 损坏返回 None）——
+    # 与 init_db 的"警告不阻断"同一纪律，校验路径不得绕过它重新炸崩
+    # 启动（F13/F16）
     if args.resume:
-        if memory.session_exists(args.resume):
-            session_id = args.resume
-        else:
-            print(f"[Agent] 未找到会话 {args.resume}（若记忆库损坏也会显示此提示），"
-                  f"将开启新会话。")
+        session_id, note = resolve_resume(args.resume)
+        if session_id is None:
+            print(f"[Agent] {note}将开启新会话。")
             session_id = uuid.uuid4().hex[:8]
+        elif note:
+            print(f"[Agent] {note}")
     else:
         session_id = uuid.uuid4().hex[:8]
 
@@ -584,9 +651,12 @@ def main():
     # 改由 /archive 按需生成：为可能永远不被检索的会话在退出时预付
     # 一次 20-60s 的 LLM 调用不划算（预计算 → 惰性计算）。
     # 三个出口（EOF / /q / Ctrl+C）汇合于此；空会话不打扰。
+    # 提示里的恢复句柄优先用别名（v0.13.2）——给人记的提示就该用人
+    # 记得住的词，id 在横幅和 /sessions 里都能查到
     if memory.load_messages(session_id):
+        resume_key = memory.session_alias(session_id) or session_id
         print(f"[Agent] 会话 {session_id} 骨架已存档；摘要未生成"
-              f"（--resume {session_id} 后 /archive 可补）。")
+              f"（--resume {resume_key} 后 /archive 可补）。")
     # v0.9：session_end 钩子——扩展看到的是最终完整状态。
     # Ctrl+C 纪律与 F20 同款：出口动作的取消信号只取消动作，不裸崩
     try:

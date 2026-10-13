@@ -96,9 +96,21 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS sessions (
                 session_id TEXT PRIMARY KEY,
                 summary    TEXT,
+                alias      TEXT,
                 created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
             );
         """)
+        # v0.13.2：alias 列——8 位随机 id 不可记，别名是 --resume 的可读
+        # 句柄。老库原地迁移（幂等）：上面的建表语句只对全新库生效，
+        # 已存在的旧表靠 PRAGMA 检查补列。UNIQUE 索引防两个会话共用
+        # 一个别名（SQLite 的 UNIQUE 不去重 NULL——未命名的会话互不
+        # 冲突，约束只管起了名的）。
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
+        if "alias" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN alias TEXT")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_alias "
+            "ON sessions(alias)")
         # FTS5 trigram 需要 SQLite ≥ 3.34；老环境优雅降级——跳过索引，
         # recall 自动退回 LIKE 扫描（慢但正确）
         if sqlite3.sqlite_version_info >= (3, 34, 0):
@@ -201,7 +213,7 @@ def recall_memories(query: str, top_k: int = 3) -> str:
             conds = " AND ".join("summary LIKE ? ESCAPE '\\'" for _ in words)
             params = [f"%{_escape_like(w)}%" for w in words]
             session_rows = conn.execute(
-                f"SELECT session_id, summary, created_at FROM sessions "
+                f"SELECT session_id, alias, summary, created_at FROM sessions "
                 f"WHERE summary IS NOT NULL AND summary != '' AND {conds} "
                 f"ORDER BY rowid DESC LIMIT ?",
                 (*params, top_k)).fetchall()
@@ -221,7 +233,9 @@ def recall_memories(query: str, top_k: int = 3) -> str:
         summary = r["summary"]
         if len(summary) > 300:
             summary = summary[:300] + "…[已截断]"
-        lines.append(f"- 【会话摘要 session={r['session_id']} "
+        # v0.13.2：有别名时带出来——recall 报出的句柄要能直接喂给 --resume
+        alias_tag = f" alias={r['alias']}" if r["alias"] else ""
+        lines.append(f"- 【会话摘要 session={r['session_id']}{alias_tag} "
                      f"{r['created_at'][:10]}】{summary}")
     return "\n".join(lines)
 
@@ -352,3 +366,105 @@ def save_summary(session_id: str, summary: str) -> None:
             "INSERT INTO sessions (session_id, summary) VALUES (?, ?) "
             "ON CONFLICT(session_id) DO UPDATE SET summary = excluded.summary",
             (session_id, summary))
+
+
+# ────────────────────────────────────────────────────────────────────────
+# 会话别名（v0.13.2）——8 位随机 id 不可记，别名是 --resume 的可读句柄
+# ────────────────────────────────────────────────────────────────────────
+# 别名上限：句柄要能口头转述，32 字符足够；不限上限的话一个手滑就
+# 把 /rename 敲成往里贴一段日志
+_ALIAS_MAX = 32
+
+
+def set_alias(session_id: str, alias: str) -> str:
+    """给会话起/改别名，返回确认或错误文案（给 /rename 直接打印）。
+
+    校验三关（诚实失败：哪条不满足就明说，不静默改写用户的输入）：
+    非空、长度 ≤ 32、不含空白（--resume <别名> 按单个参数解析，带
+    空格的别名天然用不了）。重名拒绝并指出占用者——UNIQUE 索引是
+    兜底，前置查询是为了给出可读的报错。同会话重复调用 = 改名，
+    旧别名随之释放（UNIQUE 不再挡别人）。
+    """
+    alias = alias.strip()
+    if not alias:
+        return "错误：别名不能为空。"
+    if len(alias) > _ALIAS_MAX:
+        return f"错误：别名过长（最多 {_ALIAS_MAX} 字符）。"
+    if any(ch.isspace() for ch in alias):
+        return "错误：别名不能包含空白字符（--resume 按单参数解析）。"
+    try:
+        with _db() as conn:
+            row = conn.execute(
+                "SELECT session_id FROM sessions WHERE alias = ? AND session_id != ?",
+                (alias, session_id)).fetchone()
+            if row:
+                return (f"错误：别名 '{alias}' 已被会话 {row['session_id']} 占用，"
+                        f"请换一个。")
+            # 会话行在首条消息落库时才创建（log_message 的 INSERT OR
+            # IGNORE）——刚开还没说话就 /rename 会 UPDATE 落空，先补行
+            conn.execute(
+                "INSERT OR IGNORE INTO sessions (session_id) VALUES (?)",
+                (session_id,))
+            conn.execute(
+                "UPDATE sessions SET alias = ? WHERE session_id = ?",
+                (alias, session_id))
+    except Exception as e:
+        return f"错误：别名写入失败（{e}）"
+    return (f"已把会话 {session_id} 命名为 '{alias}'——"
+            f"以后 --resume {alias} 即可恢复。")
+
+
+def session_alias(session_id: str) -> str | None:
+    """查会话的别名（未命名返回 None）。自兜异常——投影与提示路径
+    不该把 DB 故障炸回 REPL（与 session_exists 同一纪律）。"""
+    try:
+        with _db() as conn:
+            row = conn.execute(
+                "SELECT alias FROM sessions WHERE session_id = ?",
+                (session_id,)).fetchone()
+    except Exception:
+        return None
+    return row["alias"] if row else None
+
+
+def resolve_session(key: str) -> str | None:
+    """把用户给的会话标识解析成 session_id（--resume 的入口）。
+
+    解析顺序刻意定死：**先精确 id、后别名**——别名是自由文本，撞上
+    某个真实 id 时（比如有人把别名起成别的会话的 id）必须 id 优先，
+    显式 id 永远指向它自己。都不中返回 None，调用方决定回退策略。
+    """
+    key = key.strip()
+    if not key:
+        return None
+    try:
+        with _db() as conn:
+            row = conn.execute(
+                "SELECT session_id FROM sessions WHERE session_id = ?",
+                (key,)).fetchone()
+            if row:
+                return row["session_id"]
+            row = conn.execute(
+                "SELECT session_id FROM sessions WHERE alias = ?",
+                (key,)).fetchone()
+    except Exception:
+        return None
+    return row["session_id"] if row else None
+
+
+def list_sessions(limit: int = 20) -> list[dict]:
+    """/sessions 的存储侧：最近会话（新→旧），含别名、建档时间、
+    消息数与摘要状态。消息数用相关子查询——会话表量级小（一行一个
+    会话），不索引也够用；规模上来再考虑 COUNT 落列。"""
+    try:
+        with _db() as conn:
+            rows = conn.execute(
+                "SELECT s.session_id AS session_id, s.alias AS alias, "
+                "       s.summary AS summary, s.created_at AS created_at, "
+                "       (SELECT COUNT(*) FROM messages m "
+                "        WHERE m.session_id = s.session_id) AS n_messages "
+                "FROM sessions s ORDER BY s.rowid DESC LIMIT ?",
+                (limit,)).fetchall()
+    except Exception:
+        return []
+    return [dict(r) for r in rows]
