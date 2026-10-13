@@ -693,6 +693,23 @@ def _default_confirm(description: str) -> bool:
     return answer in {"y", "yes"}
 
 
+# 交互确认的可替换实现（v0.12）——与 _approve_override 同款模块级注入。
+# 为什么需要：v0.12 起任务执行期有按键监听线程占着终端（双击 ESC 中断
+# 的基建），确认门是执行期唯一的交互时刻——裸 input() 会被监听线程
+# 吞掉按键（Windows getch 轮询抢控制台缓冲）、或在原始模式下丢失回显
+# 与行缓冲（POSIX cbreak）。main 入口注册一个"终端感知"版本：读输入前
+# 通知监听让路。只换"读输入的姿势"，确认语义不变（默认拒绝 y/N 由
+# 实现方保持——I9 确认门不受影响）；单测的假 confirm 回调走 execute_tool
+# 的 confirm 参数，与此钩子互不相干。
+_interactive_confirm = None
+
+
+def set_interactive_confirm(fn) -> None:
+    """注册/清除（None = 回 _default_confirm）终端感知的交互确认实现。"""
+    global _interactive_confirm
+    _interactive_confirm = fn
+
+
 def parse_tool_arguments(raw) -> tuple[dict, str | None]:
     """解析模型给出的 arguments JSON 字符串 → (参数字典, None) 或 (None, 错误文案)。
 
@@ -757,7 +774,8 @@ def execute_tool(name: str, arguments: dict, confirm=None,
             level == "execute" or level not in AUTO_APPROVE)
     if needs_confirm:
         args_preview = ", ".join(f"{k}={str(v)[:60]!r}" for k, v in arguments.items())
-        checker = confirm or _default_confirm
+        # 优先级：显式参数（单测假回调）> 终端感知实现（v0.12 注册）> 默认
+        checker = confirm or _interactive_confirm or _default_confirm
         if not checker(f"{name}({args_preview})"):
             # 拒绝不抛异常、也要返回给模型：让它知道被拒并调整方案
             return f"用户拒绝了本次 {name} 操作。请勿原样重试，请调整方案或直接向用户确认意图。"

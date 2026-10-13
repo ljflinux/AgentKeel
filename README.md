@@ -44,6 +44,17 @@ python tests/test_v04_offline.py
 python main.py --resume <session_id>
 ```
 
+**CLI 单发**（v0.12）：不进对话模式，像 Linux 命令一样一发调用——
+
+```bash
+python main.py "列出当前目录的 py 文件并统计行数"   # 单发：回答后即退出
+cat error.log | python main.py "分析这段报错的根因"  # 管道：stdin 喂入
+python main.py --archive "总结这个项目的技术栈"      # 单发后顺手生成摘要归档
+```
+
+单发退出时只存对话骨架（瞬时退出）；事后想补摘要，
+`python main.py --resume <session_id>` 进对话模式输 `/archive` 即可。
+
 ## 运行入口
 
 | 入口 | 形态 | 用途 |
@@ -58,7 +69,10 @@ python main.py --resume <session_id>
 ```
 main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会话延续 + 退出归档（v0.7）；
                    每轮派发前过 L3 历史压缩（v0.8）；REPL 斜杠命令注册表制：
-                   /help 列命令 / /context 上下文分类报表 / /q 退出
+                   /help 列命令 / /context 上下文分类报表 / /q 退出；
+                   CLI 单发 + run_turn 派发收口（v0.12）
+lineedit.py        终端输入工程（v0.12）：行编辑（↑↓历史/←→光标）+ 双击 ESC
+                   中断监听 + suspended() 让路原语；无终端环境降级 input()
 react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化；
                    v0.8 起循环内先压缩后滑窗）
 router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react
@@ -78,7 +92,8 @@ agent-v0.2.py      v0.2 历史标本（绑定旧 zai-sdk，保留作教学对照
 provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫（唯一 SDK 触点）；
                    预算公共口径（v0.8）+ /context 分类报表 context_report
 tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行；
-                   另含权限分级表与确认门（v0.5）、L1 结果截断收口（v0.7）
+                   另含权限分级表与确认门（v0.5）、L1 结果截断收口（v0.7）、
+                   确认回调可注入（v0.12，终端感知确认）
 demo.py            messages 演化逐步演示
 data/              记忆库 agentkeel.db（运行时生成，已 gitignore）
 tests/             离线单测

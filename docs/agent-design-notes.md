@@ -226,6 +226,7 @@ LLM 调用**——Planner 不带工具纯推理（想清楚），Executor 带工
 | 文件 | 职责 | 行数级 |
 |------|------|--------|
 | `console.py` | 终端工程：UTF-8 编码修复（环境）+ Spinner 等待动画 + verbose 开关（屏幕） | 160 |
+| `lineedit.py` | 终端输入工程：行编辑（历史/光标/草稿）+ 双击 ESC 中断监听 + suspended 让路 | 504 |
 | `tools.py` | 工具层：5 个工具本体 + TOOL_SCHEMA + TOOL_FUNCTIONS + execute_tool 分发 | 337 |
 | `agent-v0.1.py` | ReAct 最小循环（load_config / run_agent / main） | 87 |
 | `planner.py` | 目标 → 子任务 JSON 清单（纯推理，不带工具） | 88 |
@@ -449,6 +450,59 @@ v0.2 的"黑板"（blackboard 架构）**，各子任务不直接对话，全靠
 - 顶部 `from executor import run_plan`（agent.py:22）与循环内的
   `from executor import execute_subtask`（agent.py:61）导入后未使用
 - 教学价值：**"先写死代码后忘记删"是真实项目的常态**，图书可借此讲代码卫生
+
+### 2.7 lineedit.py —— 终端输入工程【v0.12】
+
+（2026-10-13 当日定稿当日实现。这一节回答：input() 够用 为什么还要
+自己写行编辑器？答案是"按上下键翻历史"在 input() 里做不到—— POSIX
+不给、Windows msvcrt 一次只给一个键。）
+
+**架构 = 薄平台层 + 纯语义层**（本模块最大的设计决策）：
+
+```
+平台层（不可单测）                 语义层（纯状态机，单测喂事件序列）
+┌────────────────────┐            ┌────────────────────────────────┐
+│ Windows msvcrt     │  按键事件   │ LineEditor：buffer + cursor +  │
+│   getwch 宽字符直读  │ ────────→ │   hist_idx + draft             │
+│ POSIX termios      │ (K_UP 等)  │ InterruptWatcher：双击 ESC 判定 │
+│   cbreak + os.read  │           │ + interrupt_main               │
+│ 非 TTY / 异常 → 降级  │           │ suspended()：让路原语           │
+└────────────────────┘            └────────────────────────────────┘
+```
+
+- **按键事件常量**（K_CHAR / K_ENTER / K_UP / …）是两层之间唯一的桥。
+  单测不碰 msvcrt/termios——直接喂事件序列，编辑状态机、历史浏览、
+  草稿恢复全部可测（v12 套件 5 项）。**平台无关性不是口号，是把
+  "读键"压成一层薄皮后测试的自然结果**
+- Windows 用 msvcrt.getwch 宽字符直读（\xe0 前缀表方向键），没有
+  ANSI 序列问题；渲染靠开启 VT（ENABLE_VIRTUAL_TERMINAL_PROCESSING）
+  用 `\r` 回行首重画。POSIX 用 termios 只关 ICANON|ECHO 保留 ISIG
+  （Ctrl+C 仍是信号）+ os.read 原始字节 + UTF-8 增量解码 + CSI 序列
+  正则拼装。**两套读者殊途同归到同一串事件**
+- **降级纪律**（Spinner 非 TTY 退化同款）：非 TTY、无 termios、VT 开启
+  失败 → 一律退回 input()。单测和管道场景天然走降级路径，编辑功能
+  是"有终端时的增益"，不是"没终端时的依赖"
+
+**双击 ESC 中断的信号机制选型**：执行期后台 daemon 线程监听按键，
+两次孤立 ESC 间隔 ≤0.4s（纯函数 `is_double_esc` 可单测）→
+`_thread.interrupt_main()` 注入 KeyboardInterrupt。为什么不是
+os.kill？——**Windows 上 os.kill(pid, 非 CTRL_*) 是无条件
+TerminateProcess（等于自杀）**，CTRL_C_EVENT 又波及同控制台进程组；
+interrupt_main 走 pending-signal 机制，与真实 Ctrl+C 完全同路径，
+既有取消纪律（F11/F18）零改动复用。
+
+**执行期监听 × 确认门抢 stdin 的解法**：监听线程开着的时候，确认门
+的 input() 会被抢走按键（Windows getwch 直接掏控制台缓冲；POSIX
+cbreak 破坏行缓冲回显）。解法是 `lineedit.suspended()` 让路原语 +
+`tools.set_interactive_confirm()` 模块级注入（_approve_override 同款
+模式）：确认门读输入前暂停 watcher 并还原终端，读完再恢复。**协调
+收在编排层（main），内核 tools.py 只多认识一个注入点——它到现在都
+不知道"监听"这个概念存在**。
+
+**诚实边界**：打断省的是后续轮次，**已花的那轮费用照付**（LLM 请求
+在途无法撤回）；执行期非监听键一律丢弃（不排队不缓存）；多行粘贴
+按逐行处理；Git Bash（mintty 非 Windows 控制台）下 reader 起不来，
+自然落降级；Ctrl+Z 在 Windows 是挂起不是 EOF，与 POSIX 语义不同。
 
 ---
 
@@ -1208,6 +1262,15 @@ completion**，实测一次退出归档 completion=3094、耗时 57s，用户感
 决定写多少（含看不见的思考）。修复 = `max_tokens` 协议标准字段封顶
 （给摘要目标数倍余量，思考 token 也要花钱），截断/空摘要走降级
 （摘要是优化不是故障）。软约束管行为，硬上限管成本——两个都要有。
+
+F21 治了"贵"，v0.12 治了"慢"——同一病灶的另一半：**预计算改惰性
+计算**。退出归档的摘要在 /q 路径上是同步 LLM 调用，max_tokens 封顶
+后仍要 20-60s，而用户此刻只想走人。判据是一句话："**这笔计算的收益
+在将来兑现，将来还有没有兑现的时机？**"——摘要的收益只在将来 recall
+命中时出现，而 REPL 退出后有 --resume 可补（/archive 显式归档），
+惰性成立；单发模式退出后没有第二次时机，所以单发的 --archive 仍是
+显式开关而非默认。**惰性化不是"不做"，是把做的时间点从"现在必须"
+挪到"将来需要时"——前提是将来真的有"时"**。
 
 **② /status：观测是投影，不是第二份状态**
 

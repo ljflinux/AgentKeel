@@ -290,6 +290,9 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC21 | 【v0.10】REPL 执行 /status | 查看装载状态 | 报出已加载扩展、事件钩子归属、工具名 ← 来源（core/builtin/扩展名）· 权限、souls 花名册与 MAX_SUBAGENT_DEPTH |
 | AC22 | 【v0.10】/approve all 生效后执行 bash | 无害命令（echo）/ 危险命令（rm -rf /） | 前者免确认直接执行且本轮内不再弹确认；后者仍被内核危险层拦截（文案带命令原文与命中理由），confirm 回调不触达；重启后档位回 .env 默认 |
 | AC23 | 【v0.11】REPL 执行 /quiet on 后跑一轮带工具调用的任务，再 /quiet off | 观察两轮输出 | 安静轮：无工具结果正文与 [iter] 行，只有 `· 工具名(参数摘要) ⏱` 摘要行、[llm] 紧凑对账行与 [done]；详细轮恢复完整观测行（v0.10 行为）；AGENT_QUIET=1 启动则默认安静（仅本会话开关，重启回 .env 默认） |
+| AC24 | 【v0.12】有内容的会话 | 执行 /q 计时观察退出 | 瞬时退出（无 LLM 调用），打印"骨架已存档，摘要未生成"提示，sessions 表该会话 summary 为 NULL；随后 --resume 同会话执行 /archive → 摘要落库、recall 可召回 |
+| AC25 | 【v0.12】`python main.py "任务"`（及 `echo 任务 \| python main.py`） | 观察执行与退出 | 跑一轮即退不进 REPL；QA 骨架落库；默认无摘要 LLM 调用；--archive 时退出前归档；--resume 与 question 可组合 |
+| AC26 | 【v0.12】终端对话模式 | ↑/↓ 翻历史、←→ 编辑回车提交；任务执行中双击 ESC | 历史可回取可编辑（含 --resume 恢复的历史输入）；双击 ESC 触发"本轮任务已取消"，REPL 存活与 Ctrl+C 行为一致；非 TTY 环境自动降级 input() 不崩 |
 
 
 ## 14. SLO
@@ -319,7 +322,10 @@ set 的那套）；③ 边界自查：本版新增的每个外部交互（网络
 
 ## 16. Deployment
 
-N/A 教学项目：git clone → 配 .env → `python agent.py` 即部署。运维面
+N/A 教学项目：git clone → 配 .env → `python main.py` 即部署。两种
+用法（v0.12）：无参数进对话 REPL；`python main.py "任务"` /
+`echo "任务" | python main.py` 单发一轮即退（`--archive` 显式要摘要、
+`--resume <id>` 续会话）。运维面
 = .env 分组键（示例全集见 .env.example）：接入四键 LLM_*（v0.3，含 v0.9
 LLM_TIMEOUT）；工具密钥 TAVILY_*/QWEATHER_*；循环 MAX_ITERATIONS；安全
 AGENT_AUTO_APPROVE / AGENT_WORKSPACE（v0.5；【v0.10】运行中可经 /approve
@@ -348,7 +354,10 @@ cached_tokens，缓存命中率的直接对账单，缺省不打印）；iter �
 秒数，非 TTY 自动退化为静态一行）；/quiet 安静模式：折叠的只是屏幕投影
 （工具结果正文、iter 行、LLM 调用行），对账行（[llm] token/cache）、
 [done]、确认门与错误行永不折叠——事实源（messages）不受影响，模型照样
-看到完整工具结果。
+看到完整工具结果。【v0.12】输入面观测——行编辑器把"正在输入什么"
+实时回显（含宽字符光标定位）；双击 ESC 中断打印与 Ctrl+C 同文案的
+取消行（同一事件两种触发，观测不区分来源）；退出行明示"骨架已存档，
+摘要未生成"（归档状态可观测，不静默省略）。
 无 metrics/trace（诚实 N/A）。演进位：【v0.4】Router 的 reason
 字段持久化 = 第一个评估数据源（→7.7 评测）。
 
@@ -371,7 +380,44 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 耗时进度 + 环境纪律 + /approve 与内核危险层 I9 精确化——详见下方设计
 定稿；离线单测全仓 105 项全绿）→
 【v0.11】输出工程：Spinner + 安静模式 ✅（等待动画 + /quiet 折叠刷屏
-——详见下方设计定稿；离线单测全仓 112 项全绿）。
+——详见下方设计定稿；离线单测全仓 112 项全绿）→
+【v0.12】交互工程：退出解耦 + 行编辑 + 双击 ESC + CLI 单发 ✅
+（详见下方设计定稿；离线单测全仓 126 项全绿）。
+
+【v0.12 设计定稿】✅（2026-10-13 定稿并当日实现）：
+- **① 退出与归档解耦（/q 快退 + /archive 显式）**：/q 的退出路径上
+  挂着一次同步的 LLM 摘要调用（M4 会话归档），F21 封顶后推理模型仍
+  要 20-60s——"退出就退出"的本义被绑架。修复 = 预计算改惰性计算：
+  摘要的收益只在将来真的 recall 命中时兑现，为可能永远不被检索的
+  会话在退出时预付 LLM 调用不划算（Claude Code 同款取舍：退出不
+  摘要，/compact 显式）。骨架每轮实时落库，数据无损；/archive 任何
+  时刻可做（对话中 / 退出前 / --resume 旧会话后补）。F20 的 Ctrl+C
+  收口从出口层搬到 /archive 处理器。
+- **② CLI 单发模式**：`python main.py "任务"` 跑一轮即退（stdin
+  管道同理）；dispatch 逻辑从 REPL 抽出为 run_turn()（pre-flight →
+  压缩 → 路由 → 内核 → 落库），对话/单发共用——同一件事只写一份。
+  单发默认不归档（--archive 显式要）：一次性调用不 resume，骨架没
+  人看；摘要这次不做就永远没机会——**惰性计算的前提是"将来还有
+  时机"，单发模式恰是例外**，故给显式开关而非一刀切。
+- **③ 行编辑器（lineedit.py）**：上下键历史（含 --resume 恢复的
+  输入）、左右键/Home/End/Delete 编辑，像 shell 一样改行。架构 =
+  薄平台层 + 纯语义层：按键事件（K_CHAR/K_LEFT/…）驱动平台无关的
+  状态机，单测直接喂事件序列，msvcrt/termios 薄层不进单测。Windows
+  getwch 宽字符直读 + VT 序列渲染（开 ENABLE_VIRTUAL_TERMINAL_
+  PROCESSING）；POSIX cbreak 只关 ICANON|ECHO **保留 ISIG**（Ctrl+C
+  仍是信号不是字节）；UTF-8 增量解码（中文多字节不能按字节切）。
+  非 TTY/无 termios/VT 开启失败自动降级 input()（Spinner 非 TTY
+  退化同款纪律）。
+- **④ 双击 ESC 中断**：执行期后台线程监听按键，两次孤立 ESC 间隔
+  ≤0.4s → `_thread.interrupt_main()`——向主线程注入 KeyboardInterrupt，
+  与真实 Ctrl+C 走同一条 pending-signal 路径，F11/F18 取消纪律零
+  改动。不选 os.kill 自发信号：Windows 上 os.kill(pid, 非 CTRL_*)
+  是无条件 TerminateProcess（自杀）、CTRL_C_EVENT 会波及同控制台
+  进程组——interrupt_main 是唯一干净路。执行期监听与确认门抢 stdin
+  的冲突由 tools.set_interactive_confirm（_approve_override 同款
+  模块级注入）解决：确认门是执行期唯一交互时刻，读输入前经
+  lineedit.suspended() 让监听让路——只换读输入的姿势，确认语义
+  （y/N 默认拒绝）不变，I9 不受影响。
 
 【v0.11 设计定稿】✅（2026-10-13 定稿并当日实现）：
 - **① Spinner**：create() 是阻塞调用，动画只能放后台 daemon 线程；

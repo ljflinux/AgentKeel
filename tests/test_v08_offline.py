@@ -522,7 +522,7 @@ def test_slash_command_registry_and_help():
     from contextlib import redirect_stdout
     import main as entry
 
-    assert set(entry.COMMANDS) == {"/help", "/context", "/status",
+    assert set(entry.COMMANDS) == {"/help", "/archive", "/context", "/status",
                                    "/approve", "/quiet", "/q"}, entry.COMMANDS
     assert entry.COMMANDS["/q"][1](None, CFG_BIG, []) == "quit"
 
@@ -566,10 +566,12 @@ def test_input_overflow_boundary_reject_and_pass():
     assert str(budget) in msg and "不派发" in msg, msg
 
 
-def test_exit_archive_cancels_gracefully_on_ctrl_c():
-    """出口兜底（F20）：归档重试等待期的 Ctrl+C——KeyboardInterrupt 属
-    BaseException，archive_session 的 except Exception 接不住，必须由
-    出口层 exit_archive 收掉：打印取消提示、安静退出，不裸 traceback。"""
+def test_archive_cancels_gracefully_on_ctrl_c():
+    """归档期取消（F20，v0.12 搬家）：归档从"退出自动"改为 /archive
+    显式命令后，KeyboardInterrupt 的收口点从 exit_archive 挪到
+    /archive 处理器——KeyboardInterrupt 属 BaseException，
+    archive_session 的 except Exception 接不住，必须由处理器层收掉：
+    打印取消提示、不裸 traceback、回提示符。骨架纹丝不动。"""
     import io
     from contextlib import redirect_stdout
     import main as entry
@@ -581,9 +583,15 @@ def test_exit_archive_cancels_gracefully_on_ctrl_c():
     _fresh_db()
     memory.log_message("sessCtrlC", "lead", "user", "在吗")
     memory.log_message("sessCtrlC", "lead", "assistant", "在")
+    saved = entry._current_session
+    entry._current_session = "sessCtrlC"
     buf = io.StringIO()
-    with redirect_stdout(buf):
-        entry.exit_archive(_CtrlCOnCall(), CFG_BIG, "sessCtrlC")   # 不得抛
+    try:
+        with redirect_stdout(buf):
+            # 不得抛——Ctrl+C 取消归档动作，REPL 继续活着
+            entry.COMMANDS["/archive"][1](_CtrlCOnCall(), CFG_BIG, [], "")
+    finally:
+        entry._current_session = saved
     assert "归档已取消" in buf.getvalue(), buf.getvalue()
     # 骨架纹丝不动：取消归档 ≠ 丢数据
     assert memory.session_message_count("sessCtrlC") == 2

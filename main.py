@@ -31,6 +31,7 @@ v0.8 变化（素材库 5.2 预算 L3：运行中上下文压缩）：
 """
 import argparse
 import os
+import sys
 import time
 import uuid
 
@@ -42,6 +43,7 @@ from agent import run_agent as run_plan_flow     # Plan-and-Execute 三阶段
 import compaction                                # v0.8：预算 L3 上下文压缩
 import console                                   # v0.11：Spinner 与安静模式
 import extensions                                # v0.9：扩展机制
+import lineedit                                  # v0.12：行编辑 + 双击 ESC
 import memory                                    # v0.7：记忆层
 import subagent                                  # SubAgent 派生（v0.6/v0.9 多层）
 import tools                                     # v0.10：/status 的工具视图
@@ -55,7 +57,13 @@ from soul import list_souls, load_soul, max_subagent_depth   # v0.10：角色视
 
 # 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
 # 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
-VERSION = "v0.11"
+VERSION = "v0.12"
+
+# 当前 REPL 会话 id（v0.12）：/archive 处理器要拿它读骨架——命令处理器
+# 统一签名 (client, cfg, history, arg) 不含会话状态，模块级变量是
+# tools._approve_override 同款传递方式（REPL 单会话进程，"当前会话"
+# 只有一个事实源，不值得一根参数线穿到每个处理器）
+_current_session: str | None = None
 
 
 def compact_history(client, cfg, history: list) -> list:
@@ -170,6 +178,23 @@ def _print_quiet(client, cfg, history, arg: str = "") -> None:
               ".env 用 AGENT_QUIET=1 改默认）")
 
 
+def _run_archive(client, cfg, history, arg: str = "") -> None:
+    """/archive 处理器（v0.12）：显式把当前会话摘要归档。
+
+    v0.12 起 /q 退出不再自动归档（惰性计算：摘要的收益只在将来真的
+    recall 命中时兑现，为可能永远不被检索的会话在退出时预付 20-60s
+    的 LLM 调用不划算）——摘要改由本命令按需生成。任何时刻可做：
+    对话中、退出前、乃至 --resume 旧会话后补。归档是增值功能：失败
+    只警告，不影响会话（骨架已实时落库）。"""
+    if not _current_session:
+        print("[archive] 没有活动会话。")
+        return
+    try:
+        archive_session(client, cfg, _current_session)
+    except KeyboardInterrupt:
+        print("\n[archive] 归档已取消（Ctrl+C / 双击 ESC），骨架不受影响。")
+
+
 # REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
 # 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
 # 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
@@ -177,6 +202,8 @@ def _print_quiet(client, cfg, history, arg: str = "") -> None:
 COMMANDS = {
     "/help": ("显示所有可用命令",
               lambda c, g, h, a="": _print_help(COMMANDS)),
+    "/archive": ("把当前会话摘要归档（recall 跨会话召回的原料）",
+                 _run_archive),
     "/context": ("查看当前上下文分类用量报表",
                  lambda c, g, h, a="": print(context_report(context_probe(h), g))),
     "/status": ("查看扩展/工具/角色的装载状态",
@@ -185,7 +212,7 @@ COMMANDS = {
                  _print_approve),
     "/quiet": ("切换安静模式：/quiet on|off（安静=spinner+每工具一行摘要）",
                _print_quiet),
-    "/q": ("退出（/quit、/exit 同义）",
+    "/q": ("快速退出（骨架已存档；要摘要先 /archive）",
            lambda c, g, h, a="": "quit"),
 }
 
@@ -242,26 +269,102 @@ def archive_session(client, cfg, session_id: str) -> None:
         print(f"[Agent] 会话归档失败（不影响退出）：{e}")
 
 
-def exit_archive(client, cfg, session_id: str) -> None:
-    """进程出口的归档兜底（M4 最后一层，v0.8 patch）。
+def _repl_confirm(description: str) -> bool:
+    """终端感知的交互确认门（v0.12，注册到 tools.set_interactive_confirm）。
 
-    archive_session 的 except Exception 接不住 Ctrl+C——
-    KeyboardInterrupt 属于 BaseException。软断网时归档重试可挂到
-    分钟级（3 次重试 × SDK 600s 读超时），此刻 Ctrl+C 会穿透
-    archive_session 裸 traceback 崩出：数据无损（QA 骨架早已实时
-    落库），缺的只是体面。出口处收掉取消信号，安静退出——与 F11
-    /F18"Ctrl+C 只取消当前动作"同一纪律，出口动作不该例外。
+    确认语义与 tools._default_confirm 一致（y/N，默认拒绝——安全侧失配）；
+    唯一差异是读输入前进入 lineedit.suspended()：任务执行期的双击 ESC
+    监听线程占着终端（Windows 抢控制台缓冲 / POSIX cbreak 无行缓冲），
+    不让路的话用户敲的 y/Enter 会被监听线程吞掉。确认门是执行期唯一的
+    交互时刻，这是两套 stdin 读者的会合点。EOF 视为拒绝（安全侧）。"""
+    print(f"\n[confirm] Agent 请求执行：{description}")
+    with lineedit.suspended():
+        try:
+            answer = input("           允许吗? (y/N) ").strip().lower()
+        except EOFError:
+            answer = ""
+    return answer in {"y", "yes"}
+
+
+def run_turn(user_input: str, client, cfg, session_id: str,
+             history: list, max_iter: int) -> tuple[str | None, list]:
+    """一轮任务的完整派发（v0.12 从 REPL 抽出）——对话模式与 CLI 单发
+    模式共用的收口：pre-flight → L3 压缩 → 路由 → 内核 → 打印 → 落库。
+
+    返回 (answer, history)：answer None = 本轮失败/取消/超窗（原因已
+    打印，不落库——F15 纪律：失败不伪装成回答）；history 是压缩后的
+    最新版——压缩发生在内核派发前，结果必须带回调用方跨轮复用，否则
+    同一段历史每轮重新摘要（独立复审实证过的口径缺陷）。
+    执行窗口包着 InterruptWatcher：双击 ESC = KeyboardInterrupt =
+    取消本轮（与 Ctrl+C 同路径，F11/F18 纪律零改动）。
     """
+    round_started = time.monotonic()
+    watcher = lineedit.InterruptWatcher()
+    watcher.start()
     try:
-        archive_session(client, cfg, session_id)
+        # v0.8 patch 输入侧 pre-flight：注定超窗的大粘贴在零成本时刻拒绝
+        #（先于路由——大粘贴常触发 M1 判别，不拦就是白花一次 API 往返）
+        overflow = input_overflow(user_input, cfg)
+        if overflow:
+            print(overflow)
+            return None, history
+        # v0.8 L3：历史超阈值先压缩（结果经返回值跨轮复用——见 docstring）
+        history = compact_history(client, cfg, history)
+        decision = route(user_input, client, cfg)
+        print(f"[router] mode={decision.mode} | {decision.reason}")
+        if decision.mode == "plan":
+            answer = run_plan_flow(user_input, client, cfg, history=history)
+        else:
+            answer = run_react(user_input, client, cfg, max_iter,
+                               history=history)
+    except LLMUnavailableError as e:
+        # F1/F15：断连重试耗尽——报错文案不是回答，不落库不进历史
+        print(f"\n[Agent] 本轮失败：{e}")
+        return None, history
+    except ContextWindowExceededError as e:
+        # F17：单条消息超窗 fail-fast（I3）在此转成可读提示回提示符
+        print(f"\n[Agent] 本轮失败：{e}\n"
+              f"可缩短输入，或调大 LLM_CONTEXT_WINDOW 后重试。")
+        return None, history
     except KeyboardInterrupt:
-        print("\n[Agent] 归档已取消（Ctrl+C），退出。")
+        # Ctrl+C / 双击 ESC = 取消本轮，不是退出；半截对话不落库
+        print("\n[Agent] 本轮任务已取消（Ctrl+C / 双击 ESC）。")
+        return None, history
+    finally:
+        watcher.stop()
+
+    print(f"\nAgent: {answer}\n")
+    # v0.10：本轮总耗时（含路由判别、历史压缩与全部工具往返）
+    print(f"[done] 本轮总耗时 {fmt_elapsed(time.monotonic() - round_started)}")
+
+    # M1 落库：问答骨架逐条进 messages 表（agent='lead'）。取消的轮次
+    # 走不到这里——存档里只有完整问答
+    try:
+        memory.log_message(session_id, "lead", "user", user_input)
+        memory.log_message(session_id, "lead", "assistant", answer)
+    except Exception as e:
+        print(f"[警告] 会话落库失败：{e}")
+    return answer, history
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """命令行参数（v0.12 抽出供单测）：无 question 进对话 REPL；
+    带 question 单发一轮即退（Linux CLI 惯例）。"""
+    parser = argparse.ArgumentParser(
+        description="AgentKeel 统一入口（无参数进对话模式）")
+    parser.add_argument("--resume", metavar="SESSION_ID", default=None,
+                        help="恢复指定会话（重放历史问答后继续对话）")
+    parser.add_argument("question", nargs="?", default=None,
+                        help="一次性任务：直接执行并退出（stdin 管道同理："
+                             "echo 问题 | python main.py）")
+    parser.add_argument("--archive", action="store_true",
+                        help="单发结束前生成会话摘要归档（默认省略——"
+                             "骨架总是落库，摘要可 --resume 后 /archive 补）")
+    return parser
 
 
 def main():
-    parser = argparse.ArgumentParser(description="AgentKeel 统一入口")
-    parser.add_argument("--resume", metavar="SESSION_ID", default=None,
-                        help="恢复指定会话（重放历史问答后继续对话）")
+    parser = build_parser()
     args = parser.parse_args()
 
     cfg = load_provider_config()
@@ -320,13 +423,56 @@ def main():
     if history:
         print(f"[Agent] 已恢复会话 {session_id}（{len(history)} 条历史消息）。\n")
 
+    # v0.12：确认门注册终端感知实现——执行期按键监听与 input() 抢终端，
+    # 确认门前要让监听让路（语义不变：y/N 默认拒绝，I9 不受影响）
+    tools.set_interactive_confirm(_repl_confirm)
+
+    # ── CLI 单发模式（v0.12）：带 question 参数 / stdin 管道 → 跑一轮
+    # 即退，不进 REPL。"像 Linux 命令一样用"——
+    #   python main.py "列出当前目录"
+    #   echo "查天气" | python main.py
+    #   python main.py --resume abc "接着刚才继续"
+    # 归档默认省略（与 /q 快退一致：一次性调用不为摘要等 20-60s），
+    # --archive 显式要；骨架总是落库，session id 在横幅里可 --resume
+    if args.question is None and not sys.stdin.isatty():
+        # 管道输入：整个 stdin 作为一个任务（Linux CLI 惯例）
+        args.question = sys.stdin.read().strip()
+        if not args.question:
+            print("[Agent] 管道输入为空，未执行任何任务。")
+            return
+    if args.question is not None:
+        global _current_session
+        _current_session = session_id
+        try:
+            # v0.9：session_start 钩子（与 REPL 同语义：启动完成后 emit）
+            extensions.emit("session_start")
+            answer, _ = run_turn(args.question, client, cfg, session_id,
+                                 history, max_iter)
+            if answer is not None and args.archive:
+                archive_session(client, cfg, session_id)
+        finally:
+            # 出口钩子的取消信号只取消动作（F20 同款纪律）
+            try:
+                extensions.emit("session_end")
+            except KeyboardInterrupt:
+                pass
+        return
+
+    # ── 对话模式（REPL）──
+    # v0.12 行编辑：上下键历史（含 --resume 恢复的历史输入）、左右键
+    # 编辑；非 TTY 等环境自动降级 input()（lineedit 内部判定）
+    editor = lineedit.LineEditor(
+        history=[m.get("content", "") for m in history
+                 if m.get("role") == "user"])
+    _current_session = session_id
+
     # v0.9：session_start 钩子——启动注入全部完成后、REPL 开始前。
     # 扩展在此做一次性准备（建目录/读配置/打招呼），notify 语义
     extensions.emit("session_start")
 
     while True:
         try:
-            user_input = input("你: ").strip()
+            user_input = editor.read("你: ").strip()
         except EOFError:
             # 管道喂入结束（printf ... | python main.py）不再裸 traceback
             print("\n[Agent] 输入结束，退出。")
@@ -336,6 +482,7 @@ def main():
             break
         if not user_input:
             continue
+        editor.push(user_input)          # 提交行进历史（↑ 键可回取）
 
         # ── REPL 斜杠命令：查注册表派发——元操作，不进历史、不派发
         # 内核（报表是投影：按需从 messages 现算，零额外状态）；
@@ -349,75 +496,26 @@ def main():
             print(f"[Agent] 未知命令 {key}，/help 查看可用命令。")
             continue
 
-        # ── 路由 + 派发：整个"本轮任务"在一个 try 里 ──
-        # F1 修复：LLM 断连/超时多次重试仍失败时，provider 层抛
-        # LLMUnavailableError——在这里兜住，打印报错并回到提示符，
-        # REPL 继续活着（此前异常会直接崩穿整个程序）
-        # F18 修复：路由也在这个 try 里——M1 升级含一次真实 LLM 调用，
-        # 同样属于"本轮任务"，此刻的 Ctrl+C 也要只取消本轮不崩 REPL
-        # round_started（v0.10）：本轮总计时起点——与 react 内层的分轮
-        # 耗时互补：内层答"循环烧了多久"，这里答"这轮从回车到回答等了多久"
-        round_started = time.monotonic()
-        try:
-            # v0.8 patch 输入侧 pre-flight：注定超窗的大粘贴在零成本
-            # 时刻拒绝（先于路由——大粘贴常触发 M1 判别，不拦就是白花
-            # 一次 API 往返再收 fail-fast）
-            overflow = input_overflow(user_input, cfg)
-            if overflow:
-                print(overflow)
-                continue
-            # v0.8 L3：历史超阈值先压缩（摘要占位 + 最近几条）。放在
-            # main 层而非只在内核里压，压缩结果才能跨轮复用——否则
-            # 内核每轮从 history 重建 messages，同一段历史每轮重新
-            # 摘要一遍。--resume 的超长历史回放被这同一检查点覆盖
-            history = compact_history(client, cfg, history)
-            decision = route(user_input, client, cfg)
-            print(f"[router] mode={decision.mode} | {decision.reason}")
-            if decision.mode == "plan":
-                answer = run_plan_flow(user_input, client, cfg, history=history)
-            else:
-                answer = run_react(user_input, client, cfg, max_iter,
-                                   history=history)
-        except LLMUnavailableError as e:
-            # F15：LLM 报错文案不是 Agent 的回答——此前 answer=str(e) 会把
-            # 失败伪装成一条 assistant 回答落库，--resume 时被当上下文重放、
-            # 归档时被摘要污染。打印后回提示符，本轮不进历史不落库
-            print(f"\n[Agent] 本轮失败：{e}")
-            continue
-        except ContextWindowExceededError as e:
-            # F17：单条消息超窗时 fit_context 按设计 fail-fast（I3，不允许
-            # 静默截断）——但入口必须兜住转成可读提示，否则粘贴一篇长文
-            # 就让 REPL 裸崩（traceback 且归档不执行）
-            print(f"\n[Agent] 本轮失败：{e}\n"
-                  f"可缩短输入，或调大 LLM_CONTEXT_WINDOW 后重试。")
-            continue
-        except KeyboardInterrupt:
-            # 任务执行中的 Ctrl+C = 取消本轮，不是退出整个 REPL；
-            # 半截对话不落库（落库点在下面的成功路径上）
-            print("\n[Agent] 本轮任务已取消（Ctrl+C）。")
-            continue
+        # 一轮任务的派发收口在 run_turn（对话/单发共用；watcher 与
+        # 异常兜底都在里面）。answer None = 失败/取消——不追加历史
+        answer, history = run_turn(user_input, client, cfg, session_id,
+                                   history, max_iter)
+        if answer is not None:
+            # 本轮问答并入 history——同会话内后续轮次立刻可见（不必等重启）
+            history = history + [
+                {"role": "user", "content": user_input},
+                {"role": "assistant", "content": answer},
+            ]
 
-        print(f"\nAgent: {answer}\n")
-        # v0.10：本轮总耗时（含路由判别、历史压缩与全部工具往返）
-        print(f"[done] 本轮总耗时 {fmt_elapsed(time.monotonic() - round_started)}")
-
-        # M1 落库：问答骨架逐条进 messages 表（agent='lead'）。
-        # Ctrl+C 取消的轮次走不到这里——存档里只有完整问答
-        try:
-            memory.log_message(session_id, "lead", "user", user_input)
-            memory.log_message(session_id, "lead", "assistant", answer)
-        except Exception as e:
-            print(f"[警告] 会话落库失败：{e}")
-
-        # 本轮问答并入 history——同会话内后续轮次立刻可见（不必等重启）
-        history = history + [
-            {"role": "user", "content": user_input},
-            {"role": "assistant", "content": answer},
-        ]
-
-    # M4：退出前归档（EOF / /q / Ctrl+C 三个出口汇合于此）
-    exit_archive(client, cfg, session_id)
-    # v0.9：session_end 钩子——归档之后（扩展看到的是最终完整状态）。
+    # M4（v0.12 改）：退出不再自动归档——/q 的本义是"退出就退出"。
+    # QA 骨架在每轮成功后已实时落库，摘要（recall 跨会话召回的原料）
+    # 改由 /archive 按需生成：为可能永远不被检索的会话在退出时预付
+    # 一次 20-60s 的 LLM 调用不划算（预计算 → 惰性计算）。
+    # 三个出口（EOF / /q / Ctrl+C）汇合于此；空会话不打扰。
+    if memory.load_messages(session_id):
+        print(f"[Agent] 会话 {session_id} 骨架已存档；摘要未生成"
+              f"（--resume {session_id} 后 /archive 可补）。")
+    # v0.9：session_end 钩子——扩展看到的是最终完整状态。
     # Ctrl+C 纪律与 F20 同款：出口动作的取消信号只取消动作，不裸崩
     try:
         extensions.emit("session_end")

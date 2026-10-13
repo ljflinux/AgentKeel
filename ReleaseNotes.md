@@ -9,6 +9,89 @@
 
 ---
 
+## v0.12 — 交互工程：退出解耦 / 行编辑 / 双击 ESC / CLI 单发（2026-10-13）
+
+本版回答的问题："**/q 为什么不能马上退？输入为什么不能像 shell 一样
+改？执行中除了 Ctrl+C 有别的'放弃'键吗？能不能不进对话模式直接一条
+命令用完就走？**"四问同源：REPL 的交互工程欠账。设计输入 = 用户实
+际使用反馈 + Linux CLI 惯例。
+
+### 变更
+- **① /q 快速退出 + /archive 显式归档**：v0.7 起 /q 的退出路径上挂着
+  一次同步的 LLM 摘要调用（M4 会话归档），F21 封顶后推理模型仍要
+  20-60s。修复 = **预计算改惰性计算**：摘要的收益只在将来真的 recall
+  命中时兑现，为可能永远不被检索的会话在退出时预付 LLM 调用不划算
+  （Claude Code 同款取舍：退出不摘要，/compact 显式）。QA 骨架每轮
+  实时落库（数据无损），/archive 任何时刻可做——对话中、退出前、
+  `--resume` 旧会话后补。退出时明示"骨架已存档；摘要未生成（--resume
+  后 /archive 可补）"。F20 的 Ctrl+C 收口从出口层搬到 /archive 处理器
+- **② CLI 单发模式**：`python main.py "任务"` 跑一轮即退；stdin 管道
+  同理（`echo "任务" | python main.py`——Linux CLI 惯例，顺带取代了
+  旧的"管道进 REPL"行为）。dispatch 逻辑从 REPL 抽出为 **run_turn()**
+  （pre-flight → 压缩 → 路由 → 内核 → 打印 → 落库），对话/单发共用
+  ——压缩结果经返回值跨轮回传（历史上"独立复审抓的口径缺陷"的通道
+  保留）。单发默认不归档、`--archive` 显式要：一次性调用不会 resume，
+  骨架没人看；但摘要这次不做就永远没机会——**惰性计算的前提是"将来
+  还有时机"，单发恰是例外**，故给显式开关而非一刀切
+- **③ 行编辑器（lineedit.py，新模块）**：↑/↓ 翻历史（含 --resume 恢复
+  的历史输入，连续重复去重——shell 惯例）、←→/Home/End/Delete 编辑、
+  光标任意位置插字。架构 = **薄平台层 + 纯语义层**：按键事件
+  （K_CHAR/K_LEFT/…）驱动平台无关的状态机，单测直接喂事件序列；
+  Windows getwch 宽字符直读（中文一键一字）+ VT 序列渲染（宽字符
+  显示宽度换算光标回移量）；POSIX cbreak 只关 ICANON|ECHO、**保留
+  ISIG**（Ctrl+C 仍是信号不是字节）；UTF-8 增量解码（中文多字节不能
+  按字节切）+ 转义序列 pending 拼装（序列跨 read 批次到达）。非 TTY/
+  无 termios/VT 开启失败自动降级 input()（Spinner 非 TTY 退化同款）
+- **④ 双击 ESC 中断**：任务执行期后台线程监听按键，两次孤立 ESC
+  间隔 ≤0.4s → `_thread.interrupt_main()` 向主线程注入
+  KeyboardInterrupt——与真实 Ctrl+C 同一条 pending-signal 路径，
+  F11/F18"取消本轮不崩 REPL"零改动。不选 os.kill 自发信号：Windows
+  上 `os.kill(pid, 非 CTRL_*)` 是无条件 TerminateProcess（自杀）、
+  CTRL_C_EVENT 波及同控制台进程组——interrupt_main 是唯一干净路。
+  执行期监听与确认门抢 stdin 的冲突由 **tools.set_interactive_confirm**
+  （`_approve_override` 同款模块级注入）收口：确认门是执行期唯一
+  交互时刻，读输入前经 `lineedit.suspended()` 让监听让路——只换读
+  输入的姿势，确认语义（y/N 默认拒绝）不变，I9 不受影响
+
+### SPEC 同步
+§13 AC24-AC26；§16 双用法；§17 输入面观测；§18 演进顺序 + 设计定稿。
+
+### 测试
+- 新增 tests/test_v12_offline.py **14 项**：/archive 入册与 /q 信号、
+  空会话零 LLM 调用、归档落 sessions.summary、run_turn 成功落库 +
+  history 通道、三类失败（断连/超窗/取消）返回 None 不落库、
+  argparse 组合、_repl_confirm 默认拒绝 + EOF 拒绝、确认回调优先级
+  （显式参数 > 钩子 > 默认，I9 不变）、行编辑插入/退格/光标/历史
+  浏览带草稿、push 去重、双击判定纯函数（**浮点边界教训**：0.4 在
+  浮点下是 0.4000…04，恰边界断言取 0.25 整数倍）、宽字符宽度、
+  watcher 启停对称
+- 更新 test_v08_offline.py 2 项（命令表 + /archive；F20 Ctrl+C 测试
+  搬家到 /archive 处理器）
+- 全仓 10 套 **126 项离线单测全绿**（pytest 与裸脚本双可跑），无回归
+
+### 学习要点（素材库 2.x / 5.7）
+- **预计算 vs 惰性计算的判据是"将来还有没有时机"**：REPL 退出后有
+  （--resume 可补）→ 惰性；单发退出后没有 → 留显式开关。一刀切
+  不是一致性，是偷懒
+- **终端输入 = 薄平台层 + 纯语义层**：平台差异（msvcrt/termios/
+  VT/编码）全部按进读键薄层，事件驱动的编辑状态机保持平台无关
+  ——单测喂事件序列就能测编辑逻辑，不碰终端
+- **跨线程中断只有一条干净路**：`_thread.interrupt_main()`（pending
+  -signal）；os.kill 在 Windows 上是 TerminateProcess 或波及进程组
+- **两套 stdin 读者必须有个会合点**：执行期监听线程 × 确认门，
+  让路原语（suspended）+ 模块级注入（set_interactive_confirm）
+  把协调收在编排层，内核不知道监听的存在
+
+### v0.12 诚实边界
+双击 ESC 在"调用间隙"之外也能打断阻塞中的 LLM 调用（同 Ctrl+C 的
+pending-signal 机制），但打断的是**本轮**——已发出的 API 请求费用
+照付；执行期敲的其他按键被监听线程消费丢弃（从终端缓冲消失）；
+多行粘贴按换行逐行提交（未实现 bracketed paste）；行编辑器在
+Git Bash/mintty 等非控制台 stdin 环境自动降级 input()（无历史无
+编辑）；Windows Ctrl+Z 不作 EOF（退出用 /q）。
+
+---
+
 ## v0.11 — 输出工程：Spinner 等待动画 + /quiet 安静模式（2026-10-13）
 
 本版回答的问题："**执行时刷出几十页工具结果，能不能像 Claude Code 那样
