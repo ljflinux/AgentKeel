@@ -46,7 +46,6 @@ import console                                   # v0.11：Spinner 与安静模�
 import extensions                                # v0.9：扩展机制
 import lineedit                                  # v0.12：行编辑 + 双击 ESC
 import memory                                    # v0.7：记忆层
-import runtime                                   # v0.13：技能快照刷新（install 后立刻可用）
 import skills                                    # v0.13：Skills 能力层（发现/装载/安装器）
 import subagent                                  # SubAgent 派生（v0.6/v0.9 多层）
 import tools                                     # v0.10：/status 的工具视图

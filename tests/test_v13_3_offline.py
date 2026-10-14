@@ -18,7 +18,9 @@
   standalone 运行不走 conftest 兜底夹具，裸跑就会摸真实
   data/agentkeel.db（写脏真实库的事故不许重演）
 - 面板用例全部显式传五个状态——不依赖开发者机器 .env 的现状，
-  断言才能在任何环境确定性成立
+  断言才能在任何环境确定性成立；第六项"压缩"走 env（threshold()
+  现场读 COMPACTION_THRESHOLD），用 _unset_env 摘掉——.env 里若
+  配了该键，tools 导入时的 load_dotenv 会把它带进 os.environ
 
 运行：python tests/test_v13_3_offline.py（全部通过打印 ALL PASS）
 """
@@ -63,6 +65,21 @@ def _memdb(init: bool = True):
         else:
             os.environ["AGENT_MEMORY_DB"] = saved
         shutil.rmtree(d, ignore_errors=True)
+
+
+@contextlib.contextmanager
+def _unset_env(name: str):
+    """临时摘掉一个环境变量（无条件还原）——面板断言写死默认值的
+    前提是该键不存在，用户机器配了该键也不能红。"""
+    saved = os.environ.get(name)
+    os.environ.pop(name, None)
+    try:
+        yield
+    finally:
+        if saved is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = saved
 
 
 @contextlib.contextmanager
@@ -120,8 +137,9 @@ def _skill_dir(n: int) -> tempfile.TemporaryDirectory:
 
 def test_panel_seven_switches_rendered():
     """五项事实源全显式给定 → 七个字段全部按预期渲染，横幅无别名
-    括号、无沙箱警告。这是面板的主契约：每项开关可一眼核对。"""
-    with _memdb(), _skill_dir(1) as sd:
+    括号、无沙箱警告。这是面板的主契约：每项开关可一眼核对。
+    压缩=0.9 断言的是默认值——COMPACTION_THRESHOLD 必须先摘掉。"""
+    with _memdb(), _unset_env("COMPACTION_THRESHOLD"), _skill_dir(1) as sd:
         with _capture_startup(
                 workspace=r"D:\box", approve_override=None,
                 auto_approve=set(), verbose=True,

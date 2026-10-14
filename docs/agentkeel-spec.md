@@ -307,6 +307,9 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F31 | 【v0.13.1】连续拒绝死循环只靠模型自觉——拒绝文案有引导但无升级机制（对照花叔《源码解析》第 5 章熔断：出问题时优雅降级而不是卡死） | 软熔断：确认门拒绝与危险命令内核拦截连续计数，≥3 次拒绝文案升级为"停止重试同类操作，向用户说明目的并询问"；任何一次放行的执行清零计数。硬熔断（跳过确认门自动拒）明确不做——守住"每次拒绝用户都在场"的 HITL 底线 | 稳定（单测：3 次起升级 / 成功清零 / 内核拦截也计数且不触达确认门） |
 | F32 | 【v0.13.2】会话标识不可读且无处可查——8 位随机 uuid 无法记忆，历史会话 id 只能手工 sqlite3 查库，--resume 输错一位静默回退新会话（制造"恢复成功"假象） | sessions 加 alias 列（init_db PRAGMA 检查幂等迁移老库 + UNIQUE 索引防重名，NULL 不去重）；/rename 起名（校验三关/重名报错指出占用者/改名释放）；/sessions 报表（id/别名/时间/消息数/归档状态，当前会话标 *）；--resume 经 resolve_session 认 id 或别名（先精确 id 后别名——别名撞 id 时 id 必赢），未找到显式告知 + /sessions 出口。LLM 自动起标题不做（烧 token 不可预测）；模糊匹配不做 | 稳定（单测：老库迁移 / 校验与重名 / 改名释放 / 首消息前改名不被冲掉 / id 优先 / 列表字段与 limit / 处理器输出 / resolve 注记文案） |
 | F33 | 【v0.13.3】启动横幅只报环境不报开关——沙箱/审批/输出/迭代/压缩/技能/扩展七个可变开关的状态散落在 .env 与各命令里，启动时无处核对（用户反馈"启动时候显示开关状态"） | main._print_startup 收拢横幅+面板+警告为可单测单元；面板只收**变量开关**且现场读各自事实源（投影哲学，/sessions 同款）——内核危险命令守卫是常量，刻意不进面板（常量进状态面板制造"它也可调"的错觉）；compaction._threshold 转正公开 threshold()（跨模块取值不翻 _ 前缀私有名），maybe_compact 同名参数改 ratio（参数遮蔽函数后 None() 直接 TypeError——转正时最险的暗礁）；tools.approve_state() 结构化 (档位, 来源) 二元组，与 get_auto_approve 长句分工 | 稳定（单测：七项渲染 / 沙箱未设标记+警告并存 / 审批两来源与多级别拼接 / 别名上横幅 / 空技能目录=0 / approve_state 契约 / threshold 公开名+ratio 签名） |
+| F34 | 【v0.13.4 复审】面板测试有环境依赖却自称没有——七项渲染用例断言 压缩=0.9（默认值）但没摘 COMPACTION_THRESHOLD，而 .env 若配了该键，tools 导入时的 load_dotenv 会把它带进 os.environ，用户机器上测试红、代码无辜（与"不依赖开发者机器 .env 现状"的自家声明直接相悖） | test_v13_3 新增 _unset_env 夹具（临时摘键、无条件还原），七项渲染用例显式钉住默认值前提；文档声明自此与测试事实一致 | 稳定（复审确认：断言前提显式化，无新增用例——前提属于既有断言） |
+| F35 | 【v0.13.4 复审】main.py 死导入：v0.13.4 拆分后 `import runtime` 在 main 已无使用点（refresh_skills_snapshot 随 /skill 迁去了 commands.py），注释还写着"技能快照刷新"——指向已迁走的职责 | 删除该 import 行（main 对 runtime 的真实依赖只剩 from-import build_system_prompt，分层断言的 import 边不受影响）；拆分类提交的收尾检查项：迁走的函数在原文件留下的 import 要回头扫一遍 | 稳定（复审确认：grep `runtime\.` 在 main 零命中后删除） |
+| F36 | 【v0.13.4 复审】附录 C 自称"全量清单"却漏登 3 处——正着登记（写者视角想不全）漏掉 skills.SKILLS_DIR（同 WORKSPACE_ROOT 类：import 捕获、测试直改+还原）、tools._CURRENT_AUTHOR（subagent.delegate 进出写、remember/recall 读）、lineedit._current_watcher（watcher 启停写、suspended() 读） | 反向对账：ast 扫描全部现役模块的模块级赋值（区分真可变状态与初始化后只读的伪常量），拿扫描结果反查登记表——补 18/19/20 三行，"17 处"→"20 处"；复审方法论入 ReleaseNotes：自称全量的清单必须反向对账 | 稳定（复审确认：扫描器二跑零漏登，登记表与代码事实一致） |
 
 ## 12. Invariants
 
@@ -496,10 +499,11 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
   纪律两则：新文件必须显式选层（不登记 = 不许进项目——首轮就抓出
   两个未登记的 scratch）；L3 只许 main。**先立断言再动文件**：拆分
   在断言护航下进行
-- **可变状态登记表（SPEC 附 C）**：17 处模块级可变全局全量入册
+- **可变状态登记表（SPEC 附 C）**：20 处模块级可变全局全量入册
   （状态/模块/写者/读者/隔离姿势）——登记即审计，登不进表的状态
   就是该收口的状态；v13.3 面板测试要 save/restore 6 处状态是这张表
-  的直接动因
+  的直接动因。同日复审轮反向对账补登 3 处（F36）——自称全量的
+  清单必须拿扫描结果反查，正着登记想不全
 - **main.py 拆出 commands.py**：处理器群 + COMMANDS + archive_session
   + _current_session 迁出（699→437 / 289 行）——机制与内容分家。
   迁移纪律：注册表所有权跟着测试走（6 个测试套件的 entry.COMMANDS
@@ -794,4 +798,7 @@ save/restore（tests/test_v13_3_offline.py 的 _capture_startup 是
 | 15 | _load_counts | skills | load_skill_body | /skills 投影 | 装载留痕（v0.13） |
 | 16 | _env/_memory/_skills_snapshot | runtime | build_system_prompt / refresh | system prompt 组装 | 快照缓存（I20 刷新语义） |
 | 17 | _current_session | commands | main（REPL/单发启动各一写点） | /archive /sessions /rename | v0.13.4 随注册表迁入 |
+| 18 | SKILLS_DIR | skills | 无运行时写（import 时从 __file__ 推导） | 技能发现/装载/安装、启动面板技能计数 | 测试直改+还原（F36 复审补登） |
+| 19 | _CURRENT_AUTHOR | tools | subagent.delegate（进置 chain_label、finally 还原） | remember/recall 落库的 author 标记 | 单线程"当前是谁"上下文，与 _current_chain 同款（F36 补登） |
+| 20 | _current_watcher | lineedit | InterruptWatcher.start/stop | suspended()（确认门让路，None 即 no-op） | stop 自校验身份（is self），单 watcher 假设（F36 补登） |
 
