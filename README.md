@@ -28,6 +28,13 @@ v0.13 起技能一句话：
 > 怎么做"（元数据常驻、正文按需装载）——Anthropic 开放标准的
 > SKILL.md 文件夹，一条命令接入即用。
 
+v0.14 起多模型一句话：
+
+> **思考档与流水账档分离**
+> `LLM_PROFILES` 配多组端点，`/model` 运行时切"思考档"（会话级，
+> 像转发邮件一样轻——只改一个字符串）；压缩摘要钉在启动默认档。
+> 手动切换先行，"什么活派什么档"的自动分诊留给 v0.15。
+
 ## 快速开始
 
 ```bash
@@ -128,7 +135,8 @@ executor.py        执行器/综合器：逐个子任务执行 + 汇总
 agent-v0.1.py      ReAct 历史入口（薄壳，内核在 react.py）
 agent-v0.2.py      v0.2 历史标本（绑定旧 zai-sdk，保留作教学对照）
 provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫（唯一 SDK 触点）；
-                   预算公共口径（v0.8）+ /context 分类报表 context_report
+                   预算公共口径（v0.8）+ /context 分类报表 context_report +
+                   命名档案制（v0.14）：LLM_PROFILES 多组端点 + /model 切换
 tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行；
                    另含权限分级表与确认门（v0.5）、L1 结果截断收口（v0.7）、
                    确认回调可注入（v0.12，终端感知确认）
@@ -161,6 +169,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.13.2 | 会话可读性——/rename 别名、/sessions 列表、--resume 认 id 或别名 |
 | v0.13.3 | 启动开关面板——[switches] 七项变量开关（沙箱/审批/输出/迭代/压缩/技能/扩展）启动一次看清 |
 | v0.13.4 | 结构审计轮——依赖方向断言（L0-L3 分层）+ 可变状态登记表 + main.py 拆出 commands.py |
+| v0.14 | 命名档案制——LLM_PROFILES 多组端点、/model 与 --model 运行时切换、压缩摘要固定启动默认档 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 

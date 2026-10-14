@@ -223,7 +223,11 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）、
   AGENT_AUTO_APPROVE 免确认；【v0.7】remember/recall 归 read（见 §3 领域规则）
 - .env 配置键：LLM_API_KEY / LLM_MODEL / LLM_BASE_URL / LLM_CONTEXT_WINDOW /
   【v0.5】AGENT_AUTO_APPROVE /【v0.7】AGENT_MEMORY_DB
-  （旧键 ZHIPUAI_* / ZAI_BASE_URL 兼容读取）
+  （旧键 ZHIPUAI_* / ZAI_BASE_URL 兼容读取）；
+  【v0.14】命名档案制：LLM_PROFILES（逗号分隔档案名清单，不设 = 单档案
+  default 兼容路径）/ LLM_DEFAULT_PROFILE（启动默认档）/
+  LLM_<名大写>_{API_KEY,MODEL,BASE_URL,CONTEXT_WINDOW}（每档案键；
+  LLM_TIMEOUT 全局共用）
 - 【v0.6】Soul 文件契约：souls/<name>.md——YAML 子集 frontmatter
   （description 必填；tools 可选白名单）+ 正文（角色 system prompt）；
   name = 文件名（单一事实源）。 Lead 的环境块注入花名册（name+description）
@@ -237,7 +241,9 @@ Session（会话：QA 骨架 + SubAgent 过程存档 + 退出摘要）、
 - 【v0.7】CLI 协议：stdin 逐行输入，q/quit/exit 退出；`--resume <session_id>`
   重放历史（react 逐条重放；plan 作为 Planner 参考上下文）；退出时自动归档
   （空会话跳过；归档失败只警告）；【v0.13】`--install-skill <目标>` 管理
-  动作不调 LLM（装完打印清单 + 审计提醒；REPL 内等价命令 /skill install）
+  动作不调 LLM（装完打印清单 + 审计提醒；REPL 内等价命令 /skill install）；
+  【v0.14】`--model <档案名>` 启动即用指定 LLM 档案（非法档名列出可用
+  后退出——静默回退会制造"用对了模型"的假象；REPL 内等价命令 /model）
 - 端点假设：OpenAI 兼容协议（/chat/completions + tools 参数）
 
 **内部接口（AI 权限，可重构）**：`(client, cfg, ...)` 签名族、fit_context、
@@ -310,6 +316,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F34 | 【v0.13.4 复审】面板测试有环境依赖却自称没有——七项渲染用例断言 压缩=0.9（默认值）但没摘 COMPACTION_THRESHOLD，而 .env 若配了该键，tools 导入时的 load_dotenv 会把它带进 os.environ，用户机器上测试红、代码无辜（与"不依赖开发者机器 .env 现状"的自家声明直接相悖） | test_v13_3 新增 _unset_env 夹具（临时摘键、无条件还原），七项渲染用例显式钉住默认值前提；文档声明自此与测试事实一致 | 稳定（复审确认：断言前提显式化，无新增用例——前提属于既有断言） |
 | F35 | 【v0.13.4 复审】main.py 死导入：v0.13.4 拆分后 `import runtime` 在 main 已无使用点（refresh_skills_snapshot 随 /skill 迁去了 commands.py），注释还写着"技能快照刷新"——指向已迁走的职责 | 删除该 import 行（main 对 runtime 的真实依赖只剩 from-import build_system_prompt，分层断言的 import 边不受影响）；拆分类提交的收尾检查项：迁走的函数在原文件留下的 import 要回头扫一遍 | 稳定（复审确认：grep `runtime\.` 在 main 零命中后删除） |
 | F36 | 【v0.13.4 复审】附录 C 自称"全量清单"却漏登 3 处——正着登记（写者视角想不全）漏掉 skills.SKILLS_DIR（同 WORKSPACE_ROOT 类：import 捕获、测试直改+还原）、tools._CURRENT_AUTHOR（subagent.delegate 进出写、remember/recall 读）、lineedit._current_watcher（watcher 启停写、suspended() 读） | 反向对账：ast 扫描全部现役模块的模块级赋值（区分真可变状态与初始化后只读的伪常量），拿扫描结果反查登记表——补 18/19/20 三行，"17 处"→"20 处"；复审方法论入 ReleaseNotes：自称全量的清单必须反向对账 | 稳定（复审确认：扫描器二跑零漏登，登记表与代码事实一致） |
+| F37 | 【v0.14】LLM_CONTEXT_WINDOW 配非法值 → int() 裸崩 traceback（v0.3 起潜伏）——坏配置得到的是崩栈而非人话 | 窗口解析收敛到 _window_for（单档案与多档案共用），非法值显式告警后按注册表/兜底解析（MAX_ITERATIONS/COMPACTION_THRESHOLD 同款纪律）；档案体系顺延同哲学：非法档案名告警跳过、坏档案警告跳过不拦启动（I16）、全部不可用才 RuntimeError 指路 .env.example | 稳定（单测：单档案非法窗口回退注册表 / 坏档案跳过+警告 / 全坏 RuntimeError / 非法档案名跳过） |
 
 ## 12. Invariants
 
@@ -382,6 +389,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC30 | 【v0.13】skills/ 混入坏文件（坏 YAML/空/非 UTF-8） | 启动 + load_skill 该条 | 启动警告一行，其余 skill 照常注入与加载（I22/F23）；load_skill 对损坏条目返回错误文案不抛异常 |
 | AC31 | 【v0.13】模型经 read_file 读 skills/ 下 reference / write_file 写 skills/ / bash 跑 skills/ 内脚本 | 观察三条路径 | read 放行（可信只读路径 I27）；write 直接拒绝（沙箱边界不经确认）；bash 照弹确认门，拒绝即不执行（I25——脚本无特权） |
 | AC32 | 【v0.13】load_skill 收到 `../xxx` / 绝对路径 / 空名 / 跨 skill 目录路径 | 调用 | 全部拒绝并返回可消化文案（I24 注入矩阵）；不泄露文件系统结构 |
+| AC33 | 【v0.14】.env LLM_PROFILES=glm,mini（各档案键齐备） | /model 无参 / /model mini / /model ghost / `--model ghost` 启动 / 不设 LLM_PROFILES 启动 | 无参列表 * 标当前档（只显模型名，绝不显 key）；/model mini 后下一轮 [done] 尾标 mini、面板模型项同步；ghost 在 REPL 列出可用清单后回提示符、在 CLI 打印后退出（不静默回退）；压缩摘要始终走启动默认档（/model 不改变摘要调用去向）；不设 LLM_PROFILES 时行为与 v0.13 完全一致（单档案 default） |
 
 
 ## 14. SLO
@@ -488,7 +496,44 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 单测全仓 14 套 196 项全绿，pytest + standalone 双跑）→
 【v0.13.4】结构审计轮 ✅（2026-10-14——依赖方向断言测试 + 可变状态
 登记表（SPEC 附 C）+ main.py 拆出 commands.py；详见下方设计定稿；
-离线单测全仓 14 套 199 项全绿，pytest + standalone 双跑）。
+离线单测全仓 14 套 199 项全绿，pytest + standalone 双跑）→
+【v0.14】命名档案制：多 LLM 配置 + /model 运行时切换 ✅（2026-10-14
+批准并当日实现——LLM_PROFILES 多组端点 + /model、--model 切换"思考档"
++ 压缩摘要固定启动默认档（家务绑定）+ delegate 轮边界跟随；详见下方
+设计定稿；离线单测全仓 16 套 211 项全绿，pytest + standalone 双跑）。
+
+【v0.14 设计定稿】✅（2026-10-14 批准并当日实现）：用户有 GLM 与 MiniMax
+两个 token 计划，要求像 Claude Code 一样 /model 切换。范围决策：**先手动
+切换**——自动分诊（复杂任务强模型/简单任务便宜模型）留 v0.15，本轮先
+把"多档可切"的机制面立住：
+- **命名档案制**：LLM_PROFILES 列档案名（逗号分隔），每档案
+  LLM_<名大写>_{API_KEY,MODEL,BASE_URL} 必填、_CONTEXT_WINDOW 可选，
+  LLM_TIMEOUT 全局共用；向后兼容是不变量——不设 LLM_PROFILES = 单档案
+  default 走既有键，v0.13 的 .env 一行不用改。坏档案警告跳过不拦启动
+  （I16），全坏才 RuntimeError 指路 .env.example；LLM_DEFAULT_PROFILE
+  无效告警回退第一档（静默回退会让人以为配置生效了）
+- **切换语义**：/model（REPL）与 --model（CLI）都只改 provider._CURRENT
+  一个字符串；主循环每轮 active() 现取 → 切换在轮边界生效，正在跑的
+  轮次不受影响；会话级不落盘（/approve 同款），重启回 LLM_DEFAULT_PROFILE；
+  非法档名列出可用清单后退出/回提示符（resolve_resume 同款诚实失败）
+- **家务与思考分离**：压缩摘要/归档固定用启动默认档（compaction
+  .set_housekeeping 启动绑定一次）——/model 换"思考档"，"流水账档"不动；
+  绑定只影响 summarize_messages 内部的 LLM 调用，maybe_compact 的触发
+  口径仍按会话档窗口算（口径跟着绑走会把压缩线画到别的模型窗口上）。
+  为 v0.15 分诊铺路：先分离，才有"给谁派什么活"
+- **delegate 跟随**：main 的 REPL 轮边界 change-detection 调
+  subagent.rebind（只换 client/cfg，保留 max_iter/session_id）——
+  commands 层禁 import subagent（L2 纪律），跟随点只能放在唯一同时
+  认识 provider 与 subagent 的 main
+- **状态面纪律**：新增可变全局 3 处全量入册（附 C 21-23 行）——
+  provider._PROFILES（启动建表后只读）/ provider._CURRENT（唯一运行时
+  切换点，init 前占位 "default" 保面板可渲染）/ compaction._hk_*
+  （启动绑定一次）。附录 C 登记表随之 20 处 → 23 处
+- **顺带修正（F37）**：LLM_CONTEXT_WINDOW 非法值从 int() 裸崩改为
+  告警回退（v0.3 起潜伏）；单档案与档案键的窗口解析收敛到 _window_for
+- **明确不做**：自动分诊路由（v0.15）/按档计费统计/流式输出/每档案
+  独立超时；MCP 顺延（v0.13 锚点"留 v0.14"让位于本轮 /model，实际
+  排期看素材库写作进度）
 
 【v0.13.4 设计定稿】✅（2026-10-14）：回答"复杂度随迭代增长怎么办"
 的结构审计轮（提案 A 全做）。核心结论：**要治理的不是行数，是依赖
@@ -748,7 +793,7 @@ id 不好记，历史会话无处可查"。三件套一次交付：
   bash/编辑工具 + 最小安全门排 v0.5；Soul 文件化 + SubAgent 排 v0.6——
   批次依据是依赖顺序（注入机制是 Soul 参数化的前置）
 
-## 附 C：分层结构与可变状态登记表（v0.13.4 结构审计轮）
+## 附 C：分层结构与可变状态登记表（v0.13.4 结构审计轮建立，v0.14 增补）
 
 复杂度治理的两份常设事实，由 tests/test_structure_offline.py 用 ast
 自动钉住——**复杂度增长的教训（F24 潜伏 5 版 / v0.13 注册表泄漏 /
@@ -801,4 +846,7 @@ save/restore（tests/test_v13_3_offline.py 的 _capture_startup 是
 | 18 | SKILLS_DIR | skills | 无运行时写（import 时从 __file__ 推导） | 技能发现/装载/安装、启动面板技能计数 | 测试直改+还原（F36 复审补登） |
 | 19 | _CURRENT_AUTHOR | tools | subagent.delegate（进置 chain_label、finally 还原） | remember/recall 落库的 author 标记 | 单线程"当前是谁"上下文，与 _current_chain 同款（F36 补登） |
 | 20 | _current_watcher | lineedit | InterruptWatcher.start/stop | suspended()（确认门让路，None 即 no-op） | stop 自校验身份（is self），单 watcher 假设（F36 补登） |
+| 21 | _PROFILES | provider | init_profiles（启动建表，此后只读） | active()/profile_names()/profile_cfg() | 坏档案建表时警告剔除；无 LLM_PROFILES = 单档案 default（v0.14） |
+| 22 | _CURRENT | provider | init_profiles（定默认档）/switch_profile（/model、--model） | current_profile()/active()/启动面板/[done] 尾标 | 唯一运行时切档点；init 前占位 "default" 保面板可渲染（v0.14） |
+| 23 | _hk_client/_hk_cfg | compaction | set_housekeeping（main 启动绑定一次） | summarize_messages（LLM 调用去向） | 家务绑定：只换摘要调用，不碰触发口径（v0.14） |
 

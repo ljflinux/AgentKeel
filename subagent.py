@@ -54,6 +54,18 @@ def set_context(client, cfg, max_iterations: int,
     _session_id = session_id
 
 
+def rebind(client, cfg) -> None:
+    """/model 切换后的 delegate 跟随（v0.14）：只换 client/cfg，
+    set_context 注入的 max_iter/session_id 原样保留。
+
+    跟随点在 main 的 REPL 轮边界（change-detection），不在 commands
+    的处理器里——commands 层禁 import subagent（L2 纪律），而 main 是
+    唯一同时认识 provider 与 subagent 的层。专家派活跟随会话当前档：
+    Lead 换了脑子，它派出去的专家用同一颗。"""
+    global _client, _cfg
+    _client, _cfg = client, cfg
+
+
 def delegate(soul: str, task: str) -> str:
     """派生一个 SubAgent 执行 task，返回它的最终结论（工具语义：read——
     派活本身不改世界状态；SubAgent 内部的写/执行操作照走确认门）。"""

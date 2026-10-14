@@ -25,6 +25,7 @@ import skills
 import runtime
 import extensions
 import compaction
+import provider   # v0.14：/model 的档案查询与切换（provider 属基础层）
 from provider import context_report
 from soul import list_souls, load_soul, max_subagent_depth
 
@@ -259,6 +260,28 @@ def _run_rename(client, cfg, history, arg: str = "") -> None:
     print("[rename] " + memory.set_alias(_current_session, alias))
 
 
+def _run_model(client, cfg, history, arg: str = "") -> None:
+    """/model 处理器（v0.14）：无参列出档案（* 标当前），带参切换。
+
+    列表只显示档案名与模型名，绝不显示 API key；切换文案由
+    provider.switch_profile 返回（(成功?, 文案) 二元组），失败时顺带
+    列出可用档案。注意：本处理器只改 provider._CURRENT——delegate 的
+    跟随（subagent.rebind）在 main 的 REPL 轮边界做（本层禁 import
+    subagent），切换在下一轮 run_turn 生效。"""
+    name = arg.strip()
+    if not name:
+        cur = provider.current_profile()
+        print("[model] 可用档案（.env LLM_PROFILES）：")
+        for n in provider.profile_names():
+            mark = "*" if n == cur else " "
+            pc = provider.profile_cfg(n)
+            print(f" {mark} {n}  ({pc.model if pc else '?'})")
+        print("  切换：/model <名>（会话级，重启回默认档）")
+        return
+    ok, note = provider.switch_profile(name)
+    print(f"[model] {note}")
+
+
 # REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
 # 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
 # 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
@@ -276,6 +299,8 @@ COMMANDS = {
                  _print_approve),
     "/quiet": ("切换安静模式：/quiet on|off（安静=spinner+每工具一行摘要）",
                _print_quiet),
+    "/model": ("查看/切换 LLM 档案：/model <名>（.env LLM_PROFILES 定义）",
+               _run_model),
     "/skill": ("安装技能：/skill install <目录|zip|git URL>（--force 覆盖）",
                _run_skill),
     "/skills": ("查看已装技能清单与本会话装载次数",

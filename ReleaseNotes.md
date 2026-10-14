@@ -9,6 +9,60 @@
 
 ---
 
+## v0.14 — 命名档案制：多 LLM 配置 + /model 切换（2026-10-14）
+
+用户之问：有 GLM 与 MiniMax 两个 token 计划，能不能像 Claude Code 一样
+配置多个 LLM、/model 运行时切换？范围决策：**先手动切换**——自动分诊
+（复杂任务强模型/简单任务便宜模型）留 v0.15，本轮先把"多档可切"的
+机制面立住。
+
+### 变更
+- **① 命名档案制（provider.py）**：`.env` 里 `LLM_PROFILES=glm,mini`
+  列档案名，每档案 `LLM_<名大写>_{API_KEY,MODEL,BASE_URL}` 必填、
+  `_CONTEXT_WINDOW` 可选，`LLM_TIMEOUT` 全局共用。**向后兼容是不变量**：
+  不设 LLM_PROFILES = 单档案 default 走既有 LLM_* 键，v0.13 的 .env
+  一行不用改。坏档案警告跳过不拦启动（I16），全部不可用才 RuntimeError
+  指路 .env.example；LLM_DEFAULT_PROFILE 无效告警回退第一档
+- **② /model + --model 切换**：REPL `/model`（无参列表 * 标当前，
+  只显模型名绝不显 key）与 CLI `--model <名>`（单发/REPL 通用，非法
+  档名列出可用后退出）都只改 provider._CURRENT 一个字符串；主循环
+  每轮 active() 现取 → 切换在轮边界生效，正在跑的轮次不受影响；
+  会话级不落盘（/approve 同款），重启回 LLM_DEFAULT_PROFILE
+- **③ 家务与思考分离**：压缩摘要/归档固定走启动默认档（compaction
+  .set_housekeeping 启动绑定一次），/model 换"思考档"、"流水账档"
+  不动；绑定只影响 summarize_messages 内部的 LLM 调用，maybe_compact
+  的触发口径仍按会话档窗口算——口径跟着绑走会把压缩线画到别的模型
+  窗口上。为 v0.15 分诊铺路：先分离，才有"给谁派什么活"
+- **④ delegate 跟随**：main 的 REPL 轮边界 change-detection 调
+  subagent.rebind（只换 client/cfg，保留 max_iter/session_id）——
+  commands 层禁 import subagent（L2 纪律），跟随点只能放在唯一同时
+  认识 provider 与 subagent 的 main
+- **⑤ 可观测性**：启动面板 [switches] 增第八项 `模型=档名(模型名)`
+  （七项 → 八项，仍是变量开关投影）；[done] 行尾标注本轮所用档案
+  （混用多档时每轮开销可归因）
+- **⑥ 顺带修正（F37）**：LLM_CONTEXT_WINDOW 非法值从 int() 裸崩
+  （v0.3 起潜伏）改为告警回退；单档案与档案键的窗口解析收敛到
+  _window_for 共用
+- **⑦ 测试**：tests/test_v14_offline.py 12 项（多档案解析/坏档案跳过/
+  全坏报错/默认档回退/向后兼容/切换语义/家务绑定不污染触发口径/
+  rebind 保留上下文//model 处理器契约/--model 与面板）；v08 注册表
+  集合断言随 /model 入表更新（该测试的存在意义就是逼你看见契约变更）。
+  全仓 **16 套 211 项全绿**（pytest + standalone 双跑，真实库零污染）
+
+### 学习要点
+- **切一个模型 = 改一个字符串**：档案表启动建好后只读，_CURRENT 是
+  唯一运行时切换点——状态面最小化让"切换在轮边界生效"不需要任何
+  同步机制（单线程 REPL 下，顺序即一致性）
+- **家务绑定是分诊的前置课**：摘要器如果跟着 /model 走，压缩产物的
+  长度与开销都会随思考档漂移；把"流水账"钉在默认档上，v0.15 才谈
+  得上"什么活派什么档"
+- **测试写挂两次都是夹具课**：直调 init_profiles 的用例不还原模块
+  状态 → 泄漏打红后面的面板用例（顺序耦合）；还原夹具把"断言搬进
+  块内"变成必须——依赖状态的断言读的是还原前的世界。谁改状态谁还原，
+  还原后别在块外读状态
+
+---
+
 ## v0.13.4 — 结构审计轮（2026-10-14）
 
 用户之问："随着版本和功能迭代，代码复杂度快速增长，出错概率同步增长，

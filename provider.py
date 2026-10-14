@@ -14,8 +14,18 @@ v0.3 的方案：
 - GLM Coding 端点会把非 GLM-5.3 系列的模型请求统一路由到 GLM-5.3-Flash（200K）。
   即配置的模型名只是"请求名"，实际窗口以路由结果为准——拿不准就显式配置
   LLM_CONTEXT_WINDOW。
+
+v0.14 命名档案制：
+- LLM_PROFILES=glm,mini 一次配置多组端点，/model 运行时切换（会话级，
+  重启回 LLM_DEFAULT_PROFILE）；每档案键 LLM_<名大写>_{API_KEY,MODEL,BASE_URL}
+  必填、_{CONTEXT_WINDOW} 可选，LLM_TIMEOUT 全局共用
+- 向后兼容不变量：不设 LLM_PROFILES = 单档案 "default" 走既有 LLM_* 键，
+  行为与 v0.13 完全一致
+- 家务与思考分离：压缩摘要固定用启动默认档（compaction.set_housekeeping
+  启动时绑定），/model 只换"思考档"——为 v0.15 分诊铺路
 """
 import os
+import re
 import time
 
 from dataclasses import dataclass
@@ -79,24 +89,50 @@ def _infer_provider(base_url: str) -> str:
     return "openai-compatible"
 
 
-def load_provider_config() -> ProviderConfig:
-    """从 .env 读取 provider 配置。
+def _window_for(model: str, explicit: str) -> int:
+    """窗口三级解析（v0.3 逻辑抽出共用）：显式配置 > 注册表 > 保守兜底。
 
-    新键 LLM_* 优先；读不到时回退旧键 ZHIPUAI_*/ZAI_BASE_URL（v0.2 兼容）。
-    """
-    load_dotenv()
+    explicit 是非法数字时抛 ValueError，告警姿势由调用方定。"""
+    if explicit.strip():
+        return int(explicit)
+    return MODEL_REGISTRY.get(model.lower(), DEFAULT_CONTEXT_WINDOW)
 
+
+def _timeout_from_env() -> float | None:
+    """LLM_TIMEOUT（v0.9）解析：软断网下的挂死出口。SDK 默认读超时 600s，
+    配合 chat_completion 的 3 次重试 = 30 分钟才报错——长任务生成慢是真
+    需要 600s，但网络已死时等满三次纯属浪费。非法值显式告警后回退
+    SDK 默认——静默回退会让人以为配置生效了。v0.14 起单/多档案共用。"""
+    raw = os.getenv("LLM_TIMEOUT", "").strip()
+    if not raw:
+        return None
+    try:
+        timeout = float(raw)
+        if timeout <= 0:
+            raise ValueError
+    except ValueError:
+        print(f"[警告] LLM_TIMEOUT='{raw}' 不是正数，用 SDK 默认 600s。")
+        return None
+    return timeout
+
+
+def _load_single_config() -> ProviderConfig:
+    """单档案解析（v0.3 起的既有路径）：新键 LLM_* 优先，读不到时回退
+    旧键 ZHIPUAI_*/ZAI_BASE_URL（v0.2 兼容）。"""
     api_key = os.getenv("LLM_API_KEY") or os.getenv("ZHIPUAI_API_KEY") or ""
     base_url = (os.getenv("LLM_BASE_URL") or os.getenv("ZAI_BASE_URL")
                 or "https://open.bigmodel.cn/api/paas/v4")
     model = (os.getenv("LLM_MODEL") or os.getenv("ZHIPUAI_MODEL")
              or "glm-4-flash")
 
-    # 窗口三级解析：显式配置 > 注册表 > 保守兜底
-    window_env = os.getenv("LLM_CONTEXT_WINDOW", "").strip()
-    if window_env:
-        context_window = int(window_env)
-    else:
+    # 窗口三级解析：显式配置 > 注册表 > 保守兜底。显式值非法时告警后
+    # 按注册表/兜底解析（v0.14 修正：原实现 int() 直接崩栈——坏配置
+    # 该给人话而非 traceback，MAX_ITERATIONS 同款纪律）
+    try:
+        context_window = _window_for(model, os.getenv("LLM_CONTEXT_WINDOW", ""))
+    except ValueError:
+        print(f"[警告] LLM_CONTEXT_WINDOW='{os.getenv('LLM_CONTEXT_WINDOW')}'"
+              f" 不是数字，按注册表/兜底解析。")
         context_window = MODEL_REGISTRY.get(model.lower(), DEFAULT_CONTEXT_WINDOW)
 
     is_local = "localhost" in base_url or "127.0.0.1" in base_url
@@ -106,31 +142,21 @@ def load_provider_config() -> ProviderConfig:
             "请在 .env 中设置 LLM_API_KEY（或旧键 ZHIPUAI_API_KEY），参考 .env.example"
         )
 
-    # LLM_TIMEOUT（v0.9 捎带）：软断网下的挂死出口。SDK 默认读超时 600s，
-    # 配合 chat_completion 的 3 次重试 = 30 分钟才报错——长任务生成慢是真
-    # 需要 600s，但网络已死时等满三次纯属浪费。APITimeoutError 已在重试
-    # 清单里，调小总时长即可，零新增故障路径。非法值显式告警后回退
-    # SDK 默认——静默回退会让人以为配置生效了
-    timeout = None
-    raw_timeout = os.getenv("LLM_TIMEOUT", "").strip()
-    if raw_timeout:
-        try:
-            timeout = float(raw_timeout)
-            if timeout <= 0:
-                raise ValueError
-        except ValueError:
-            print(f"[警告] LLM_TIMEOUT='{raw_timeout}' 不是正数，"
-                  f"用 SDK 默认 600s。")
-            timeout = None
-
     return ProviderConfig(
         provider=_infer_provider(base_url),
         api_key=api_key or "EMPTY",   # openai SDK 要求非空；本地端点用占位符
         base_url=base_url,
         model=model,
         context_window=context_window,
-        timeout=timeout,
+        timeout=_timeout_from_env(),
     )
+
+
+def load_provider_config() -> ProviderConfig:
+    """从 .env 读取 provider 配置（v0.14 起为「无 LLM_PROFILES」的兼容
+    路径；多档案入口是 init_profiles）。"""
+    load_dotenv()
+    return _load_single_config()
 
 
 def create_client(cfg: ProviderConfig) -> OpenAI:
@@ -143,6 +169,163 @@ def create_client(cfg: ProviderConfig) -> OpenAI:
     if cfg.timeout:
         kwargs["timeout"] = cfg.timeout
     return OpenAI(**kwargs)
+
+
+# ────────────────────────────────────────────────────────────────────────
+# 命名档案制（v0.14）：.env 一次配置多组 LLM 端点，/model 运行时切换。
+#
+#   LLM_PROFILES=glm,mini        档案名清单（逗号分隔；不设 = 单档案
+#                                "default"，走既有 LLM_* 键 = v0.13 行为）
+#   LLM_DEFAULT_PROFILE=glm      启动默认档（未设/无效 = 第一个可用档）
+#   LLM_GLM_API_KEY=...          每档案键：LLM_<名大写>_API_KEY / _MODEL /
+#   LLM_GLM_MODEL=glm-4.7        _BASE_URL 必填，_CONTEXT_WINDOW 可选；
+#   LLM_GLM_BASE_URL=...         LLM_TIMEOUT 全局共用，不按档案设
+#
+# 设计取舍：
+# - 状态面刻意最小：_PROFILES 启动建表后只读，_CURRENT 是唯一运行时
+#   可变状态（SPEC 附录 C 登记）——切换 = 改一个字符串，无并发面
+# - 坏档案警告跳过不拦启动（I16 姿势）：三个档案配错一个，其余照用；
+#   全部不可用才 RuntimeError——比"某个 key 忘配就整个起不来"诚实
+# - 家务与思考分离：压缩摘要固定用启动默认档（compaction.set_housekeeping
+#   启动时绑定），/model 只换"思考档"——不同档窗口/成本/速度不同，
+#   摘要器若跟着切换，压缩产物长度与开销都会漂移
+# ────────────────────────────────────────────────────────────────────────
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+@dataclass
+class _Profile:
+    """一个命名档案：配置 + 就绪的 client（启动时建好，切换零构造）。"""
+
+    name: str
+    cfg: ProviderConfig
+    client: OpenAI
+
+
+_PROFILES: dict[str, _Profile] = {}
+_CURRENT: str = "default"   # init_profiles 前的占位（面板/单测可安全读）
+
+
+def _parse_profile(name: str, timeout: float | None) -> _Profile | None:
+    """解析单个档案的 LLM_<名大写>_* 键；配置坏返回 None（此处已告警）。
+
+    缺键告警跳过而非报错退出：坏一个档案不该拖死其余档案（I16）。
+    本地端点（localhost/127.0.0.1）豁免 API_KEY，与单档案路径同规则。"""
+    p = f"LLM_{name.upper()}_"
+    api_key = os.getenv(p + "API_KEY", "")
+    model = os.getenv(p + "MODEL", "").strip()
+    base_url = os.getenv(p + "BASE_URL", "").strip()
+    if not model or not base_url:
+        print(f"[警告] 档案 '{name}' 缺 {p}MODEL 或 {p}BASE_URL，跳过。")
+        return None
+    is_local = "localhost" in base_url or "127.0.0.1" in base_url
+    if not api_key and not is_local:
+        print(f"[警告] 档案 '{name}' 缺 {p}API_KEY（云端端点必配），跳过。")
+        return None
+    try:
+        context_window = _window_for(model, os.getenv(p + "CONTEXT_WINDOW", ""))
+    except ValueError:
+        bad = os.getenv(p + "CONTEXT_WINDOW")
+        print(f"[警告] 档案 '{name}' 的 {p}CONTEXT_WINDOW='{bad}'"
+              f" 不是数字，按注册表/兜底解析。")
+        context_window = MODEL_REGISTRY.get(model.lower(), DEFAULT_CONTEXT_WINDOW)
+    cfg = ProviderConfig(
+        provider=_infer_provider(base_url),
+        api_key=api_key or "EMPTY",
+        base_url=base_url,
+        model=model,
+        context_window=context_window,
+        timeout=timeout,
+    )
+    return _Profile(name=name, cfg=cfg, client=create_client(cfg))
+
+
+def init_profiles() -> None:
+    """解析 LLM_PROFILES 建档案表并选定启动默认档（main 启动调一次）。
+
+    不设 LLM_PROFILES = 单档案 "default"（走既有 LLM_* 键，含旧键回退
+    与云端缺 key 报错——向后兼容是不变量，v0.13 的 .env 一行不用改）。
+    LLM_DEFAULT_PROFILE 未设或不在可用档案里 = 第一个可用档（显式设了
+    但无效时告警——静默回退会让人以为配置生效了）。"""
+    global _PROFILES, _CURRENT
+    load_dotenv()
+    timeout = _timeout_from_env()
+    raw = os.getenv("LLM_PROFILES", "").strip()
+
+    if not raw:   # 兼容路径：单档案 default，行为与 v0.13 完全一致
+        cfg = _load_single_config()
+        _PROFILES = {"default": _Profile("default", cfg, create_client(cfg))}
+        _CURRENT = "default"
+        return
+
+    profiles: dict[str, _Profile] = {}
+    for name in (s.strip() for s in raw.split(",")):
+        if not name:
+            continue
+        if not _PROFILE_NAME_RE.fullmatch(name):
+            print(f"[警告] 档案名 '{name}' 含非法字符（只许字母/数字/_/-），跳过。")
+            continue
+        if name in profiles:   # 重名幂等，取先
+            continue
+        p = _parse_profile(name, timeout)
+        if p is not None:
+            profiles[name] = p
+
+    if not profiles:
+        raise RuntimeError(
+            f"LLM_PROFILES='{raw}' 里没有可用档案——请检查各档案的 "
+            f"LLM_<名>_MODEL / _BASE_URL / _API_KEY（参考 .env.example）。")
+
+    wanted = os.getenv("LLM_DEFAULT_PROFILE", "").strip()
+    if wanted in profiles:
+        _CURRENT = wanted
+    else:
+        first = next(iter(profiles))
+        if wanted:
+            print(f"[警告] LLM_DEFAULT_PROFILE='{wanted}' 不在可用档案"
+                  f"（{', '.join(profiles)}）里，用第一个 '{first}'。")
+        _CURRENT = first
+    _PROFILES = profiles
+
+
+def profile_names() -> list[str]:
+    """可用档案名（LLM_PROFILES 顺序）。"""
+    return list(_PROFILES)
+
+
+def current_profile() -> str:
+    """当前档案名。init_profiles 之前返回占位 "default"——面板与单测
+    在未初始化时也能安全渲染。"""
+    return _CURRENT
+
+
+def profile_cfg(name: str) -> ProviderConfig | None:
+    """指定档案的配置（展示用，如 /model 列表）；未知名返回 None。"""
+    p = _PROFILES.get(name)
+    return p.cfg if p else None
+
+
+def active() -> tuple[OpenAI, ProviderConfig]:
+    """当前档案的 (client, cfg)。REPL 主循环每轮现取——/model 的切换
+    在轮边界生效，正在跑的轮次不受影响。"""
+    p = _PROFILES[_CURRENT]
+    return p.client, p.cfg
+
+
+def switch_profile(name: str) -> tuple[bool, str]:
+    """切换当前档案（会话级：重启回 LLM_DEFAULT_PROFILE）。
+
+    返回 (是否成功, 给人看的文案)——调用方直接打印，不做字符串猜测：
+    单发模式（--model）要区分「打印后继续」与「打印后退出」两种走向。
+    文案只含档案名与模型名，绝不回显 API key。"""
+    global _CURRENT
+    if name not in _PROFILES:
+        return False, (f"未知档案 '{name}'，可用：{', '.join(_PROFILES)}"
+                       f"（.env 的 LLM_PROFILES 配置）")
+    _CURRENT = name
+    cfg = _PROFILES[name].cfg
+    return True, (f"已切换到档案 '{name}'（{cfg.model}；仅本会话有效，"
+                  f"重启回默认档）")
 
 
 # ────────────────────────────────────────────────────────────────────────

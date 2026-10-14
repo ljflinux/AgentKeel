@@ -27,6 +27,15 @@ v0.8 变化（素材库 5.2 预算 L3：运行中上下文压缩）：
 可观测性（SPEC §17）：每轮打印路由决策（mode + reason）——reason 是
 未来路由准确率评测的标注素材。
 
+v0.14 变化（命名档案制：多 LLM 配置 + /model 运行时切换）：
+- provider 层一次解析 LLM_PROFILES 多组端点；REPL /model 与 CLI --model
+  切换"思考档"（会话级，重启回 LLM_DEFAULT_PROFILE），切换在轮边界生效
+- 家务绑定：压缩摘要固定走启动默认档（compaction.set_housekeeping）——
+  思考与流水账分离，切档不改变压缩产物的长度与开销
+- delegate 跟随当前档：REPL 轮边界 change-detection 调 subagent.rebind
+  （main 是唯一同时认识 provider 与 subagent 的层，commands 禁 import
+  subagent——跟随点不能放命令处理器里）
+
 历史入口保留：agent-v0.1.py / agent.py 仍可独立运行，用于教学对照。
 """
 import argparse
@@ -46,19 +55,17 @@ import console                                   # v0.11：Spinner 与安静模�
 import extensions                                # v0.9：扩展机制
 import lineedit                                  # v0.12：行编辑 + 双击 ESC
 import memory                                    # v0.7：记忆层
+import provider                                  # v0.14：命名档案制（/model 运行时换档）
 import skills                                    # v0.13：Skills 能力层（发现/装载/安装器）
 import subagent                                  # SubAgent 派生（v0.6/v0.9 多层）
 import tools                                     # v0.10：/status 的工具视图
-from provider import (ContextWindowExceededError, LLMUnavailableError,
-                      context_budget, create_client,
-                      estimate_messages_tokens, load_provider_config)
 from react import fmt_elapsed, run_react         # ReAct 推理-行动循环
 from router import route
 from runtime import build_system_prompt
 
 # 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
 # 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
-VERSION = "v0.13.4"
+VERSION = "v0.14"
 
 
 def compact_history(client, cfg, history: list) -> list:
@@ -95,10 +102,10 @@ def input_overflow(user_input: str, cfg) -> str | None:
     与守卫口径一致（宁可有界误拒，不可放过注定失败的大粘贴）。
     返回提示文案；None = 放行派发。
     """
-    budget = context_budget(cfg)
-    system_est = estimate_messages_tokens(
+    budget = provider.context_budget(cfg)
+    system_est = provider.estimate_messages_tokens(
         [{"role": "system", "content": build_system_prompt()}])
-    input_est = estimate_messages_tokens(
+    input_est = provider.estimate_messages_tokens(
         [{"role": "user", "content": user_input}])
     if system_est + input_est <= budget:
         return None
@@ -156,11 +163,11 @@ def run_turn(user_input: str, client, cfg, session_id: str,
         else:
             answer = run_react(user_input, client, cfg, max_iter,
                                history=history)
-    except LLMUnavailableError as e:
+    except provider.LLMUnavailableError as e:
         # F1/F15：断连重试耗尽——报错文案不是回答，不落库不进历史
         print(f"\n[Agent] 本轮失败：{e}")
         return None, history
-    except ContextWindowExceededError as e:
+    except provider.ContextWindowExceededError as e:
         # F17：单条消息超窗 fail-fast（I3）在此转成可读提示回提示符
         print(f"\n[Agent] 本轮失败：{e}\n"
               f"可缩短输入，或调大 LLM_CONTEXT_WINDOW 后重试。")
@@ -173,8 +180,10 @@ def run_turn(user_input: str, client, cfg, session_id: str,
         watcher.stop()
 
     print(f"\nAgent: {answer}\n")
-    # v0.10：本轮总耗时（含路由判别、历史压缩与全部工具往返）
-    print(f"[done] 本轮总耗时 {fmt_elapsed(time.monotonic() - round_started)}")
+    # v0.10：本轮总耗时（含路由判别、历史压缩与全部工具往返）；
+    # v0.14：尾部标注本轮用的档案——混用多档时每轮开销可归因
+    print(f"[done] 本轮总耗时 {fmt_elapsed(time.monotonic() - round_started)}"
+          f"（{provider.current_profile()}）")
 
     # M1 落库：问答骨架逐条进 messages 表（agent='lead'）。取消的轮次
     # 走不到这里——存档里只有完整问答
@@ -213,6 +222,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume", metavar="SESSION_ID", default=None,
                         help="恢复指定会话（8 位 id 或 /rename 起的别名；"
                              "重放历史问答后继续对话）")
+    parser.add_argument("--model", metavar="PROFILE", default=None,
+                        help="启动即用指定 LLM 档案（.env LLM_PROFILES 定义的"
+                             "档名；单发与对话模式通用，REPL 内 /model 可再切；"
+                             "非法档名打印可用列表后退出）")
     parser.add_argument("question", nargs="?", default=None,
                         help="一次性任务：直接执行并退出（stdin 管道同理："
                              "echo 问题 | python main.py）")
@@ -229,19 +242,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _print_startup(cfg, session_id: str, max_iter: int) -> None:
-    """启动横幅 + 开关状态面板（v0.13.3）。
+    """启动横幅 + 开关状态面板（v0.13.3 建立，v0.14 增第八项"模型"）。
 
-    面板七项全部是**变量开关**（运行中可能被改：/approve 换档、/quiet
-    切输出、/skill install 加技能…），所以每次启动现场从各自事实源
-    读值——面板是投影不是缓存，与 /sessions、/status 同一哲学。内核的
-    危险命令守卫是常量，刻意不进面板：常量放进状态面板只会制造
-    "它也可调"的错觉（可检查性被稀释）。
+    面板八项全部是**变量开关**（运行中可能被改：/model 换档、/approve
+    换审批、/quiet 切输出、/skill install 加技能…），所以每次启动现场
+    从各自事实源读值——面板是投影不是缓存，与 /sessions、/status 同一
+    哲学。内核的危险命令守卫是常量，刻意不进面板：常量放进状态面板
+    只会制造"它也可调"的错觉（可检查性被稀释）。
 
     沙箱=未设! 与警告行并存：面板给你一眼可查的坏状态，警告行解释
     后果与补救——前者是仪表盘，后者是说明书，职责不同不互替。
 
     抽成函数的动机：横幅+面板是启动展示的完整单元，单测可以直接
-    调它断言七项渲染，不必伪造整个 main() 流程。
+    调它断言八项渲染，不必伪造整个 main() 流程。模型项读
+    provider.current_profile()——init_profiles 之前是占位 "default"，
+    未初始化也能安全渲染。
     """
     alias = memory.session_alias(session_id)
     session_tag = f"{session_id}({alias})" if alias else session_id
@@ -253,6 +268,7 @@ def _print_startup(cfg, session_id: str, max_iter: int) -> None:
     ws = tools.WORKSPACE_ROOT
     approve, source = tools.approve_state()
     print(f"[switches] 沙箱={ws or '未设!'}"
+          f" | 模型={provider.current_profile()}({cfg.model})"
           f" | 审批={approve}({source})"
           f" | 输出={'详细' if console.is_verbose() else '安静'}"
           f" | 迭代={max_iter}轮"
@@ -278,8 +294,14 @@ def main():
         print(report)
         sys.exit(0 if ok else 1)
 
-    cfg = load_provider_config()
-    client = create_client(cfg)
+    # v0.14：档案表替代单配置——无 LLM_PROFILES = 单档案 default，
+    # 走既有 LLM_* 键（v0.13 的 .env 一行不用改，向后兼容是不变量）
+    provider.init_profiles()
+    client, cfg = provider.active()
+    # v0.14 家务绑定：压缩摘要/归档固定用启动默认档（不跟 --model /
+    # /model 切换——"思考档"与"流水账档"分离）。必须在任何切档之前
+    # 绑定，此刻 active() 就是启动默认档
+    compaction.set_housekeeping(client, cfg)
     try:
         # v0.13.1：默认 10→20——live 冒烟教训：学习型任务导航+读文档吃掉
         # 5 轮后，真正干活的链在 cap 前被腰斩；配合 react 的剩 3 轮收尾
@@ -312,6 +334,17 @@ def main():
             print(f"[Agent] {note}")
     else:
         session_id = uuid.uuid4().hex[:8]
+
+    # v0.14：--model 指定启动档（单发/REPL 通用）。非法档名打印可用
+    # 列表后退出而非静默回退——静默会制造"用对了模型"的假象
+    # （resolve_resume 同款诚实失败）。放在 subagent.set_context 之前：
+    # SubAgent 共享运行时拿到的就是切档后的 client/cfg
+    if args.model:
+        ok, note = provider.switch_profile(args.model)
+        print(f"[model] {note}")
+        if not ok:
+            return
+        client, cfg = provider.active()
 
     # v0.6：SubAgent 共享运行时注入 + delegate 工具注册（幂等）。
     # v0.7：session_id 一并注入——delegate 据此把 SubAgent 过程落库存档
@@ -371,6 +404,7 @@ def main():
         history=[m.get("content", "") for m in history
                  if m.get("role") == "user"])
     commands._current_session = session_id
+    last_profile = provider.current_profile()   # v0.14：换档跟随的基准
 
     # v0.9：session_start 钩子——启动注入全部完成后、REPL 开始前。
     # 扩展在此做一次性准备（建目录/读配置/打招呼），notify 语义
@@ -389,6 +423,16 @@ def main():
         if not user_input:
             continue
         editor.push(user_input)          # 提交行进历史（↑ 键可回取）
+
+        # v0.14：每轮现取当前档——/model 的切换在轮边界生效，正在跑的
+        # 轮次不受影响；命令处理器（/context 等）也看到切档后的档。
+        # delegate 跟随换档同点完成：main 是唯一同时认识 provider 与
+        # subagent 的层（commands 禁 import subagent），跟随点不能放
+        # 命令处理器里——Lead 换了脑子，它派出去的专家用同一颗
+        client, cfg = provider.active()
+        if provider.current_profile() != last_profile:
+            subagent.rebind(client, cfg)
+            last_profile = provider.current_profile()
 
         # ── REPL 斜杠命令：查注册表派发——元操作，不进历史、不派发
         # 内核（报表是投影：按需从 messages 现算，零额外状态）；

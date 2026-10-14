@@ -34,6 +34,11 @@ auto-compact 也在同一量级（~90%）。可用 COMPACTION_THRESHOLD 覆盖�
 分层边界：本模块依赖 provider（唯一 LLM 触点走 chat_completion 收口），
 被 react / main 导入，不依赖 tools / memory——压缩是纯运行时行为，
 与工具表和持久化都不沾边。
+
+家务绑定（v0.14）：压缩摘要固定走启动默认档（set_housekeeping 由 main
+启动时绑定）——"思考档"（/model 切换）与"流水账档"分离的第一步。绑定
+只影响这里的 LLM 调用：maybe_compact 的触发口径仍按会话档的窗口算
+（谁在对话就按谁的预算算），口径跟着绑走会把压缩线画到别的模型窗口上。
 """
 import os
 
@@ -67,6 +72,21 @@ SUMMARIZER_SYSTEM = (
     "保留用户的目标、已做出的关键决定、涉及的环境事实"
     "（如服务器系统、路径）和未完成事项。只输出摘要正文。"
 )
+
+# 家务绑定（v0.14）：摘要/归档专用档。None = 未绑定（单测与旧路径），
+# 退回调用方传入的 client/cfg——compaction 不自己去 provider 拿默认档
+# （避免 import 环 + 绑定权收在 main：唯一同时认识两者的层）
+_hk_client = None
+_hk_cfg = None
+
+
+def set_housekeeping(client, cfg) -> None:
+    """main 启动时绑定一次：压缩摘要永远走启动默认档（不跟 /model）。
+
+    "思考档"与"流水账档"分离（v0.14）：/model 换模型不该改变压缩产物
+    的长度与开销；流水账调用也不值得占用思考档的额度。"""
+    global _hk_client, _hk_cfg
+    _hk_client, _hk_cfg = client, cfg
 
 
 def threshold() -> float:
@@ -137,8 +157,12 @@ def summarize_messages(client, cfg, messages: list) -> str:
         # 事项通常在尾部，保头会系统性裁掉最新内容）
         source = source[-SUMMARIZER_SOURCE_LIMIT:]
 
+    # 家务绑定（v0.14）：LLM 调用走启动默认档；cfg 只在这一处换——
+    # 上面的字符截断与 maybe_compact 的触发口径都属会话档，不动
+    hk_client, hk_cfg = _hk_client, _hk_cfg
     response = chat_completion(
-        client, cfg,
+        client if hk_client is None else hk_client,
+        cfg if hk_cfg is None else hk_cfg,
         messages=[
             {"role": "system", "content": SUMMARIZER_SYSTEM},
             {"role": "user", "content": source},
