@@ -52,6 +52,16 @@ MODEL_REGISTRY: dict[str, int] = {
     "glm-4.5-flash": 128_000,
     "glm-4-flash": 128_000,
     "glm-4-long": 1_000_000,
+    # MiniMax（2026-10-14 查证官方文档 platform.minimax.cn 的"支持的模型"表）
+    "minimax-m3.1-flash-preview": 1_000_000,
+    "minimax-m3": 1_000_000,
+    "minimax-m2.7": 204_800,
+    "minimax-m2.7-highspeed": 204_800,
+    "minimax-m2.5": 204_800,
+    "minimax-m2.5-highspeed": 204_800,
+    "minimax-m2.1": 204_800,
+    "minimax-m2.1-highspeed": 204_800,
+    "minimax-m2": 204_800,
 }
 DEFAULT_CONTEXT_WINDOW = 8_192   # 未登记模型的兜底值：宁可保守
 OUTPUT_RESERVE = 4_096           # 给模型回复预留的空间

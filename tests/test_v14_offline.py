@@ -48,8 +48,8 @@ _CFG = SimpleNamespace(provider="test", model="fake",
 GLM_ENV = {"LLM_GLM_API_KEY": "fake-glm-key", "LLM_GLM_MODEL": "glm-4.7",
            "LLM_GLM_BASE_URL": "https://open.bigmodel.cn/api/paas/v4"}
 MINI_ENV = {"LLM_MINI_API_KEY": "fake-mini-key", "LLM_MINI_MODEL": "MiniMax-M2.7",
-            "LLM_MINI_BASE_URL": "https://api.minimaxi.com/v1",
-            "LLM_MINI_CONTEXT_WINDOW": "196608"}
+            "LLM_MINI_BASE_URL": "https://api.minimax.cn/v1",
+            "LLM_MINI_CONTEXT_WINDOW": "204800"}
 
 
 @contextlib.contextmanager
@@ -165,7 +165,7 @@ def test_profile_parsing_multi_and_default():
         assert provider.current_profile() == "mini"
         client, cfg = provider.active()
         assert cfg.model == "MiniMax-M2.7"
-        assert cfg.context_window == 196608          # 显式配置
+        assert cfg.context_window == 204800          # 显式配置
         assert provider.profile_cfg("glm").context_window == 200_000   # 注册表
         assert provider.profile_cfg("glm").model == "glm-4.7"
         assert provider.profile_cfg("ghost") is None   # 未知名安全返回

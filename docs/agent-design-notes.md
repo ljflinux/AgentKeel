@@ -1287,18 +1287,47 @@ LLM_PROFILES = 单档案 "default"，v0.13 的 .env 一行不用改。
 收敛到 `_window_for` 共用后顺带治好（告警回退注册表/兜底）。**新代码
 复用旧逻辑的每一次"抽公共函数"，都是给旧路径的一次免费体检**。
 
-**实测事实**（MiniMax 接入核对，2026-10-14 查证官方文档）：
-1. OpenAI 兼容端点：国内 `https://api.minimaxi.com/v1`（注意域名是
-   minimax**i**）/ 海外 `https://api.minimax.io/v1`——openai SDK 零
-   适配即通，再次验证 v0.3 的"协议层"判断
-2. MiniMax-M2.7 上下文窗口 196K（196608）——不在 MODEL_REGISTRY 里，
-   显式配 `LLM_MINI_CONTEXT_WINDOW`（注册表诚实原则：查证过的才登记）
-3. **模型选型的用户实证**：openrouter.ai 对比 GLM-5.3-flash 与
+**实测事实**（MiniMax 接入核对，2026-10-14 查证官方文档
+platform.minimax.cn）：
+1. OpenAI 兼容端点：国内 `https://api.minimax.cn/v1` / 海外
+   `https://api.minimax.io/v1`——openai SDK 零适配即通，再次验证
+   v0.3 的"协议层"判断。**坑案（F38）**：.env.example 模板初版把
+   国内域名写成 `api.minimaxi.com`（第三方教程与旧资料的说法），
+   用户照模板配置后一切就报错；实机诊断发现 .env 里最终落的是
+   **嵌合域 `api.minimaxi.cn`**（旧域名的 minimaxi × 新域名的 .cn，
+   DNS 能解析但那台服务器不提供 TLS → openai SDK 报
+   APIConnectionError）。**分层判据**：curl 打 API 得 401 = 域名层
+   已通、只差凭证（401 是朋友）；TLS/连接失败 = 域名或网络层错，
+   还轮不到 key 背锅——官方文档是唯一可信源，第三方教程会过期，
+   凭印象更会错，抄域名时逐字符核对
+2. **凭证的门（F38 实测收官，最终根因在此）**：key 有多重身份要
+   对——① **Key 类型**：「接口密钥」页的按量付费 Key 与「订阅管理」
+   页的订阅 Key 是两套页面两个额度池，相互独立不能混用；拿错 key
+   的报错指纹——按量模型（M2.7/M3）→ `402 insufficient_balance
+   (1008)`（去扣 0 余额的钱包），订阅专属模型（M3.1-Flash-Preview）
+   → `400 unknown model(2013)`（对按量 key 直接不可见）；② **模型
+   资格清单**：订阅套餐文本模型仅 `MiniMax-M3.1-Flash-Preview`
+   （M Plan 与老 Token Plan 的文本模型都是它），M2.x 系全是按量
+   计费模型——key 换对后 M2.7 也用不了；③ **key 区域锁**：哪个
+   平台发的 key 配哪个域名，跨区认证必败。与 GLM Coding 端点坑
+   同构：**订阅制凭证 = 域名 + Key 类型 + 模型白名单，报"余额不
+   足"先怀疑"资格不足"**；每修好一层下一层的错才浮出来——三层的
+   报错（TLS 握手失败 / 402 / 400）各自都准确，错的只是人以为的层
+3. MiniMax-M2.x 全系上下文窗口 204,800（M3 / M3.1-Flash-Preview 为
+   1M）——初版模板写的 196608 同样是查证前的印象值，与域名一处同
+   修。查证后 M2.x 全系已登记进 MODEL_REGISTRY（注册表诚实原则：
+   查证过的才登记，查证了就该登记）
+4. **模型选型的用户实证**：openrouter.ai 对比 GLM-5.3-flash 与
    MiniMax-M2.7，前者更快也更聪明——所以第二档的价值不是"便宜换
    聪明"，而是**第二个额度池**（quota 池 2）。多模型配置的真实用途
    常常不是能力分层，而是**配额分摊**
-4. MiniMax 另有 Anthropic 兼容端点（/anthropic）——本项目用不上
-   （provider 是 OpenAI 协议），但"一家厂商多协议端点"是趋势实证
+5. MiniMax 另有 Anthropic 兼容端点（/anthropic）——本项目用不上
+   （provider 是 OpenAI 协议），但"一家厂商多协议端点"是趋势实证。
+   另：M2.x 在 content 里以 `<think>` 标签输出思考内容，多轮工具调
+   用必须原样回传（本项目消息历史回填 SDK 对象，天然合规）；
+   M3.1-Flash-Preview 强制 thinking 且 `reasoning_effort` 默认 max
+   （AgentKeel 不发采样参数即吃最深档，订阅额度烧得快——每档案
+   额外参数是 v0.15 候选）
 
 **写书启示**：
 - Claude Code 的 /model 是"多档"心智模型的用户教育者——抄交互形态
