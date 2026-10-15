@@ -195,8 +195,9 @@ def test_bad_line_raises_protocol_error():
                                      "clientInfo": {"name": "x", "version": "1"}},
                       timeout=5.0)
             assert False, "坏行必须抛 McpProtocolError"
-        except mcp.McpProtocolError:
-            pass
+        except mcp.McpProtocolError as e:
+            assert ("非法" in str(e)) or ("非 JSON" in str(e)), \
+                f"必须经坏行路径收场，实际消息：{e}"
     finally:
         s.stop()
 

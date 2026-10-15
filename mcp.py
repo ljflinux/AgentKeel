@@ -251,7 +251,6 @@ class _Session:
             p.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
             p.stdin.flush()
 
-
     def request(self, method: str, params: dict | None = None,
                 timeout: float | None = None, *, modern_stamp: bool = False) -> dict:
         """发请求 → 阻塞等匹配 id 的响应。

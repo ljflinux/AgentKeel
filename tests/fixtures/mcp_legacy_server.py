@@ -62,6 +62,7 @@ def main() -> None:
     flood = "--flood" in sys.argv
     garbage = "--garbage" in sys.argv
     bad_error = "--bad-error" in sys.argv
+    garbage_done = False
     for line in sys.stdin:
         line = line.strip()
         if not line:
