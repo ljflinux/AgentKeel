@@ -473,6 +473,12 @@ def main():
     except KeyboardInterrupt:
         pass
 
+    # v0.15.2 修订②：退出告别语——三个出口（/q / EOF / Ctrl+C）汇合点
+    # 的最后一行，文案单一事实源；单发模式在上方提前 return 不打（一次
+    # 性 CLI 调用无告别仪式，与 --install-skill 不打 LOGO 同理）。
+    # 一行 print 无逻辑分支，main() 无单测覆盖——靠 live 冒烟验证。
+    print("Goodbye!")
+
 
 if __name__ == "__main__":
     main()
