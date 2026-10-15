@@ -5,7 +5,7 @@
 （__main__ 块逐个跑全部 test_ 函数，PASS/FAIL 汇总，非零退出码表失败。
 因此本文件刻意不用 pytest 专属设施——fixture/tmp_path/capsys 一概不用，
 隔离用显式调用 mcp._reset_for_test()，临时目录用 tempfile。
-顶部的 commands/extensions/soul/tools import 与 FIXTURES/LEGACY_SERVER/
+顶部的 commands/extensions/soul/subagent/tools import 与 FIXTURES/LEGACY_SERVER/
 SILENT_SERVER/MODERN_SERVER/GARBAGE_SERVER/FLOOD_SERVER/BAD_ERROR_SERVER
 常量为 Task 3+（夹具 server 与会话联测）预留，Task 2 阶段未用到，勿当死
 代码清理。）
@@ -24,6 +24,7 @@ import commands
 import extensions
 import mcp
 import soul
+import subagent
 import tools
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -468,6 +469,7 @@ def test_server_request_gets_32601_rejection():
     finally:
         mcp._reset_for_test()
 
+
 # ── SubAgent 默认拒绝 MCP（Task 10，spec §7）──────────────────
 
 class _NoWhitelist:
@@ -476,6 +478,10 @@ class _NoWhitelist:
 
 class _Whitelist:
     allowed_tools = ["mcp__t__echo", "read_file"]
+
+
+class _WhitelistWithDelegate:
+    allowed_tools = ["mcp__t__echo", "delegate"]    # 深度到顶时 delegate 必须被裁
 
 
 def _register_fake_mcp_tool():
@@ -491,7 +497,11 @@ def test_tools_for_soul_default_denies_mcp():
     try:
         _register_fake_mcp_tool()
         schema_out, funcs_out = soul.tools_for_soul(_NoWhitelist(), depth=0)
-        # 现机制对无白名单 soul 返回全量双表——v0.15 起剥离 mcp__*（默认拒绝）
+        # 现机制对无白名单 soul 返回全量双表——v0.15 起剥离 mcp__*（默认拒绝）。
+        # 双表出自同一 names 集合的两条推导式——schema/函数两侧都钉，
+        # 防未来只改一条推导式时另一侧悄悄漏回去。
+        assert not any(t["function"]["name"].startswith("mcp__")
+                       for t in schema_out)
         assert not any(n.startswith("mcp__") for n in funcs_out)
         assert "bash" in funcs_out               # 其余工具照旧全量
     finally:
@@ -502,9 +512,36 @@ def test_tools_for_soul_whitelist_opts_in_mcp():
     mcp._reset_for_test()
     try:
         _register_fake_mcp_tool()
-        _, funcs_out = soul.tools_for_soul(_Whitelist(), depth=1)
-        assert "mcp__t__echo" in funcs_out       # 白名单显式写 mcp__ 名 → 放开
+        schema_out, funcs_out = soul.tools_for_soul(_Whitelist(), depth=1)
+        # 白名单显式写 mcp__ 名 → 放开；schema 侧同步钉死（同上，双表同源）
+        assert any(t["function"]["name"] == "mcp__t__echo" for t in schema_out)
+        assert "mcp__t__echo" in funcs_out
+        assert "read_file" in funcs_out          # 非 mcp 对照项行为不变
     finally:
+        mcp._reset_for_test()
+
+
+def test_tools_for_soul_whitelist_mcp_survives_max_depth():
+    # 深度到顶只裁 delegate、白名单已放行的 mcp 不受波及——白名单裁剪与
+    # 深度裁剪两步过滤相互独立，动其中一步不能扰动另一步的结论。
+    # delegate 平时不在三表（subagent 运行期才注册）——本用例自注册自还原
+    # （v0.13 教训），mcp._reset_for_test 只摘 mcp__*，摘不动它。
+    mcp._reset_for_test()
+    saved = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
+             dict(tools.TOOL_PERMISSION))
+    try:
+        _register_fake_mcp_tool()
+        subagent.register()
+        _, funcs_out = soul.tools_for_soul(
+            _WhitelistWithDelegate(), depth=soul.max_subagent_depth())
+        assert "delegate" not in funcs_out       # 到顶就裁，白名单写了也不给
+        assert "mcp__t__echo" in funcs_out       # 白名单已放行的 mcp 与深度无关
+    finally:
+        tools.TOOL_SCHEMA[:] = saved[0]
+        tools.TOOL_FUNCTIONS.clear()
+        tools.TOOL_FUNCTIONS.update(saved[1])
+        tools.TOOL_PERMISSION.clear()
+        tools.TOOL_PERMISSION.update(saved[2])
         mcp._reset_for_test()
 
 
