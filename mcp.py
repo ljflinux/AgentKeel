@@ -307,6 +307,30 @@ class _Session:
         self._write({"jsonrpc": "2.0", "method": method, "params": p})
 
     # ── 双代握手（spec §6 状态机）──
+    def handshake(self) -> None:
+        """双代 auto（Inspector 同款，spec §6）：探 server/discover
+        （modern 盖章，短超时）→ ①正常响应 = modern；②JSON-RPC 错误
+        （规范旧 server 的 -32601）= 回退 legacy；③超时（沉默的旧
+        server）= 回退 legacy。回退路径上迟到的那份 discover 响应由
+        request 的 id 配对天然丢弃，无需对账。
+
+        已知取舍：若 modern server 响应 discover 慢过探测超时，会被
+        误判为 legacy——initialize 对它必败，最终标 failed，/mcp 可见。
+        stdio 本地 spawn 下 3s 已极宽裕，此取舍记入素材库。
+        """
+        try:
+            result = self.request("server/discover",
+                                  timeout=self.discover_timeout,
+                                  modern_stamp=True)
+            self.era = "modern"
+            self.protocol_version = MODERN_VERSION
+            self.server_info = (result.get("_meta") or {}).get(_META_SERVER, {})
+            self.capabilities = result.get("capabilities", {})
+            return
+        except (McpTimeout, McpProtocolError):
+            pass                     # 两种非 modern 结果殊途同归：回退
+        self._legacy_handshake()
+
     def _legacy_handshake(self) -> None:
         """经典三步：initialize → 收 serverInfo/capabilities →
         notifications/initialized。server 回的 protocolVersion 可能与

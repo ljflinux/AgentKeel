@@ -264,6 +264,40 @@ def test_legacy_handshake_shape():
         s.stop()
 
 
+# ── 双代握手状态机（Task 7）────────────────────────────────────
+
+def test_handshake_modern_direct():
+    s = _session(MODERN_SERVER)
+    try:
+        s.handshake()
+        assert s.era == "modern"
+        assert s.server_info["name"] == "modern-fixture"
+        assert s.capabilities["tools"] == {"listChanged": False}
+    finally:
+        s.stop()
+
+
+def test_handshake_error_falls_back_to_legacy():
+    # 规范的 legacy server 对 discover 回 -32601 → 立即回退，不等超时
+    s = _session(LEGACY_SERVER, discover_timeout=2.0)
+    try:
+        s.handshake()
+        assert s.era == "legacy"
+        assert s.protocol_version == "2025-06-18"
+    finally:
+        s.stop()
+
+
+def test_handshake_silence_falls_back_to_legacy():
+    # 沉默的旧 server：discover 超时（0.6s 控测试时长）→ initialize 成功
+    s = _session(SILENT_SERVER, discover_timeout=0.6)
+    try:
+        s.handshake()
+        assert s.era == "legacy"
+    finally:
+        s.stop()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
