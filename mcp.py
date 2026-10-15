@@ -309,9 +309,9 @@ class _Session:
     # ── 双代握手（spec §6 状态机）──
     def _legacy_handshake(self) -> None:
         """经典三步：initialize → 收 serverInfo/capabilities →
-        notifications/initialized。server 回的 protocolVersion 可能比
-        我们报的旧（如 2025-03-26）——收下并记录，我们只用两代通用的
-        方法面（tools/list + tools/call），版本差异不影响 v0.15。"""
+        notifications/initialized。server 回的 protocolVersion 可能与
+        我们报的不同（旧如 2025-03-26）——收下并记录，我们只用两代
+        通用的方法面（tools/list + tools/call），版本差异不影响 v0.15。"""
         result = self.request("initialize", {
             "protocolVersion": LEGACY_VERSION,
             "capabilities": {},

@@ -942,9 +942,9 @@ Expected: 新 1 个 FAIL（`_legacy_handshake` 不存在）
     # ── 双代握手（spec §6 状态机）──
     def _legacy_handshake(self) -> None:
         """经典三步：initialize → 收 serverInfo/capabilities →
-        notifications/initialized。server 回的 protocolVersion 可能比
-        我们报的旧（如 2025-03-26）——收下并记录，我们只用两代通用的
-        方法面（tools/list + tools/call），版本差异不影响 v0.15。"""
+        notifications/initialized。server 回的 protocolVersion 可能与
+        我们报的不同（旧如 2025-03-26）——收下并记录，我们只用两代
+        通用的方法面（tools/list + tools/call），版本差异不影响 v0.15。"""
         result = self.request("initialize", {
             "protocolVersion": LEGACY_VERSION,
             "capabilities": {},
@@ -1160,7 +1160,7 @@ Expected: 新 3 个 FAIL（`handshake` 不存在）
 - [ ] **Step 5: 跑测试确认通过**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 12 个 PASS
+Expected: 19 个 PASS
 
 - [ ] **Step 6: Commit**
 
@@ -1381,10 +1381,14 @@ def _reset_for_test() -> None:
 
 同时把 `__init__` 里的 `self.tools: list[dict] = []` 补上（Task 4 的字段清单没有它——这是 Task 4 遗漏字段，随本任务补）。
 
+> T8 备忘（T5 终审）：可选加固——legacy 夹具加一道「未收 notifications/initialized
+> 前 tools/list 拒答」的门，第三步 notify 即从 live 探针认证升级为套件钉死，
+> 现有用例免费受益；不做也不阻塞本任务。
+
 - [ ] **Step 4: 跑测试确认通过 + 全套件回归**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 16 个 PASS
+Expected: 23 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
 Expected: 全绿
 
@@ -1532,7 +1536,7 @@ Expected: 新 6 个 FAIL（`call_tool` 不存在）
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 22 个 PASS
+Expected: 29 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
 Expected: 全绿
 
@@ -1621,7 +1625,7 @@ mcp 工具混入全量表；whitelist 用例修复前后都过，它验证的是
 - [ ] **Step 4: 跑测试确认通过 + 全套件回归**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 24 个 PASS
+Expected: 31 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
 Expected: 全绿（既有 soul 深度矩阵用例不受影响——现役 5 个 soul 都是白名单型）
 
@@ -1754,7 +1758,7 @@ COMMANDS 注册表加一行（键风格与现有一致）：
 - [ ] **Step 5: 跑测试确认通过**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 28 个 PASS
+Expected: 35 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
 Expected: 全绿
 
@@ -1846,12 +1850,12 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - [ ] **Step 1: pytest 全套件**
 
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
-Expected: 全绿（v0.14 收官时 16 套 211 用例 + 本版新增 28 = 239，如有出入查明再继续）
+Expected: 全绿（v0.14 收官时 16 套 211 用例 + 本版新增 35 = 246，如有出入查明再继续）
 
 - [ ] **Step 2: 新测试文件 standalone 双跑**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 28 个 PASS，退出码 0
+Expected: 35 个 PASS，退出码 0
 
 - [ ] **Step 3: 结构闸门 standalone**
 
