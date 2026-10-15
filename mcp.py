@@ -509,3 +509,46 @@ def shutdown() -> None:
 
 def _reset_for_test() -> None:
     manager._reset_for_test()
+
+
+def status_report(detail: str = "") -> str:
+    """/mcp 投影：无参 = server 列表 + 工具清单；带名 = 单 server 详情
+    （握手结果/能力/stderr 尾部）。管理面不静默——空配置、失败原因、
+    未知名称都要有可见输出（本版新增不变量，随版补登 SPEC 不变量表）。"""
+    if not manager.sessions:
+        return "（无已连接的 MCP server——未配置 .mcp.json 或全部连接失败）"
+    if detail:
+        s = manager.sessions.get(detail)
+        if s is None:
+            return f"server {detail} 不存在或未连接"
+        lines = [f"{detail} · era={s.era} · "
+                 f"protocol={s.protocol_version or MODERN_VERSION}",
+                 f"serverInfo: {json.dumps(s.server_info, ensure_ascii=False)}",
+                 f"capabilities: {json.dumps(s.capabilities, ensure_ascii=False)}",
+                 "工具 schema 摘要："]
+        for t in tools.TOOL_SCHEMA:
+            fn = t["function"]
+            if fn["name"].startswith(f"mcp__{detail}__"):
+                lines.append(f"  · {fn['name']} · "
+                             f"{tools.TOOL_PERMISSION.get(fn['name'], 'execute')}"
+                             f" · {(fn.get('description') or '')[:40]}")
+        if s.error:
+            lines.append(f"最近错误：{s.error}")
+        tail = list(s._stderr)[-5:]
+        if tail:
+            lines.append("stderr 尾部：")
+            lines += [f"  {t}" for t in tail]
+        return "\n".join(lines)
+    lines = []
+    for name, s in manager.sessions.items():
+        if s.error:
+            lines.append(f"{name} · failed · {s.error}")
+            continue
+        ntools = sum(1 for full, (srv, _) in manager._routes.items()
+                     if srv == name)
+        lines.append(f"{name} · {s.era} · {ntools} 个工具")
+        for full, (srv, _) in sorted(manager._routes.items()):
+            if srv == name:
+                lines.append(f"  · {full} · "
+                             f"{tools.TOOL_PERMISSION.get(full, 'execute')}")
+    return "\n".join(lines)

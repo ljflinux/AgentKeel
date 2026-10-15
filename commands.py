@@ -8,7 +8,7 @@ COMMANDS 注册表本身）。
 
 分层（tests/test_structure_offline.py 钉住）：本模块属组装层（L2），
 向下只 import 基础层（memory/tools/skills/console/soul/provider/
-compaction）与同层的 runtime/extensions（/status 与技能快照的投影源）；
+compaction）与同层的 runtime/extensions/mcp（/status 与技能快照的投影源）；
 **禁 import 内核循环（react/agent/planner/executor/subagent）与入口
 （main）**——命令是元操作，只读投影、写开关，不派发内核。
 
@@ -24,6 +24,7 @@ import console
 import skills
 import runtime
 import extensions
+import mcp
 import compaction
 import provider   # v0.14：/model 的档案查询与切换（provider 属基础层）
 from provider import context_report
@@ -282,6 +283,11 @@ def _run_model(client, cfg, history, arg: str = "") -> None:
     print(f"[model] {note}")
 
 
+def _run_mcp(client, cfg, history, arg=""):
+    """/mcp [名称]：无参 = server 列表 + 工具清单；带名 = 单 server 详情。"""
+    print(mcp.status_report(arg.strip()))
+
+
 # REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
 # 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
 # 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
@@ -309,6 +315,7 @@ COMMANDS = {
                   _print_sessions),
     "/rename": ("给当前会话起别名：/rename <别名>（--resume 认别名）",
                 _run_rename),
+    "/mcp": ("查看 MCP server 连接状态与工具清单", _run_mcp),
     "/q": ("快速退出（骨架已存档；要摘要先 /archive）",
            lambda c, g, h, a="": "quit"),
 }

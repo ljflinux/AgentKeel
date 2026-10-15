@@ -547,6 +547,42 @@ def test_tools_for_soul_whitelist_mcp_survives_max_depth():
         mcp._reset_for_test()
 
 
+# ── /mcp 命令与状态投影（Task 11）──────────────────────────────
+
+def test_mcp_command_registered():
+    assert "/mcp" in commands.COMMANDS
+
+
+def test_status_report_lists_servers_and_tools():
+    _load_legacy_manager()
+    try:
+        out = mcp.status_report()
+        assert "legacy" in out and "mcp__t__echo" in out
+        assert "read" in out                       # 每工具带安全级别（spec §8）
+        detail = mcp.status_report("t")
+        assert "legacy-fixture" in detail          # serverInfo 可见
+        assert "原样返回" in detail                # 工具 schema 摘要可见（spec §8）
+        assert mcp.status_report("ghost").startswith("server ghost")
+    finally:
+        mcp._reset_for_test()
+
+
+def test_status_report_empty():
+    mcp._reset_for_test()
+    assert "无已连接" in mcp.status_report()       # 管理面不静默
+
+
+def test_mcp_command_handler_prints():
+    _load_legacy_manager()
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            commands.COMMANDS["/mcp"][1](None, None, [], "")
+        assert "mcp__t__echo" in buf.getvalue()
+    finally:
+        mcp._reset_for_test()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

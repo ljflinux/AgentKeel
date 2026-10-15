@@ -523,11 +523,11 @@ def test_slash_command_registry_and_help():
     from contextlib import redirect_stdout
     import main as entry
 
-    # v0.13.2 加 /sessions /rename——注册表契约变更是显式事件，这里必须
+    # v0.15 加 /mcp（此前 v0.13.2 加 /sessions /rename）——注册表契约变更是显式事件，这里必须
     # 随版本改（本测试的存在意义就是逼你看见这次变更）
     assert set(commands_mod.COMMANDS) == {"/help", "/archive", "/context", "/status",
                                    "/approve", "/quiet", "/model", "/skill",
-                                   "/skills", "/sessions", "/rename",
+                                   "/skills", "/sessions", "/rename", "/mcp",
                                    "/q"}, commands_mod.COMMANDS
     assert commands_mod.COMMANDS["/q"][1](None, CFG_BIG, []) == "quit"
 
