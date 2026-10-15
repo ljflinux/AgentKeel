@@ -988,6 +988,11 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 server/discover 响应形状对照 spec §2.2：supportedVersions / capabilities /
 ttlMs / _meta 里的 serverInfo。tools/call 会把请求 _meta 里的
 protocolVersion 戳回显进结果文本——client 是否每请求盖章，一测便知。
+
+手工冒烟（不经测试框架，直接喂一行 JSON）：
+  echo '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}' | python tests/fixtures/mcp_modern_server.py
+  echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"text":"你好"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}' | python tests/fixtures/mcp_modern_server.py
+预期：前者回一行 discover 响应（supportedVersions/_meta.serverInfo）；后者文本带 [meta.pv=2026-07-28] 戳。
 """
 import json
 import sys
@@ -1032,7 +1037,7 @@ def main() -> None:
         if not isinstance(msg, dict):
             continue                  # 非 object 行跳过（str 的 in 是子串匹配，会误判）
         if "method" not in msg or msg.get("id") is None:
-            continue
+            continue                  # 无 id 的是 notification，无 method 的是响应（server 侧不处理）——静默消化
         method = msg["method"]
         msg_id = msg["id"]
         params = msg.get("params") or {}
@@ -1053,7 +1058,8 @@ def main() -> None:
         else:
             sys.stdout.write(json.dumps(
                 {"jsonrpc": "2.0", "id": msg_id,
-                 "error": {"code": -32601, "message": "Method not found"}}) + "\n")
+                 "error": {"code": -32601, "message": "Method not found"}},
+                ensure_ascii=False) + "\n")
             sys.stdout.flush()
 
 
