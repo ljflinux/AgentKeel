@@ -287,11 +287,12 @@ def test_default_cap_alignment():
     是运行时状态，先跑的用例会改写它。"""
     import re as _re
 
-    import main
+    import commands as _commands
     import react as _react
     import subagent
-    src = Path(main.__file__).read_text(encoding="utf-8")
-    assert 'MAX_ITERATIONS", "20"' in src
+    # v0.15.1：解析收拢到 commands.effective_max_iterations，pin 跟着事实搬家
+    csrc = Path(_commands.__file__).read_text(encoding="utf-8")
+    assert 'MAX_ITERATIONS", "20"' in csrc
     ssrc = Path(subagent.__file__).read_text(encoding="utf-8")
     assert "_max_iterations = 20" in ssrc
     # react 收尾提示阈值 3 与注入守卫 >5 存在（防手滑删掉守卫）

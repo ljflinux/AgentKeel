@@ -64,9 +64,8 @@ from react import fmt_elapsed, run_react         # ReAct 推理-行动循环
 from router import route
 from runtime import build_system_prompt
 
-# 版本单一事实源：横幅从这里取。改名时发现横幅还印着 v0.7——升版要动
-# 两处的老问题（同 prompt 漂移教训：同一件事只写一份）
-VERSION = "v0.15"
+# （v0.15.1：VERSION 迁往 commands.py——横幅渲染收拢到 startup_panel 后
+# 版本跟着展示走，单一事实源换址不换原则）
 
 
 def compact_history(client, cfg, history: list) -> list:
@@ -245,43 +244,11 @@ def build_parser() -> argparse.ArgumentParser:
 def _print_startup(cfg, session_id: str, max_iter: int) -> None:
     """启动横幅 + 开关状态面板（v0.13.3 建立，v0.14 增第八项"模型"）。
 
-    面板八项全部是**变量开关**（运行中可能被改：/model 换档、/approve
-    换审批、/quiet 切输出、/skill install 加技能…），所以每次启动现场
-    从各自事实源读值——面板是投影不是缓存，与 /sessions、/status 同一
-    哲学。内核的危险命令守卫是常量，刻意不进面板：常量放进状态面板
-    只会制造"它也可调"的错觉（可检查性被稀释）。
-
-    沙箱=未设! 与警告行并存：面板给你一眼可查的坏状态，警告行解释
-    后果与补救——前者是仪表盘，后者是说明书，职责不同不互替。
-
-    抽成函数的动机：横幅+面板是启动展示的完整单元，单测可以直接
-    调它断言八项渲染，不必伪造整个 main() 流程。模型项读
-    provider.current_profile()——init_profiles 之前是占位 "default"，
-    未初始化也能安全渲染。
+    v0.15.1：渲染收拢到 commands.startup_panel——/banner 与启动共用
+    同一投影（改一处两处同步），本壳只负责在启动时机打印。投影哲学、
+    八项开关的取舍说明见 startup_panel 的 docstring。
     """
-    alias = memory.session_alias(session_id)
-    session_tag = f"{session_id}({alias})" if alias else session_id
-    print(f"[AgentKeel {VERSION} — Router] provider={cfg.provider} | model={cfg.model} "
-          f"| context_window={cfg.context_window} | timeout={cfg.timeout or 600}s "
-          f"| session={session_tag} "
-          f"| memdb={memory.db_path()}")
-
-    ws = tools.WORKSPACE_ROOT
-    approve, source = tools.approve_state()
-    print(f"[switches] 沙箱={ws or '未设!'}"
-          f" | 模型={provider.current_profile()}({cfg.model})"
-          f" | 审批={approve}({source})"
-          f" | 输出={'详细' if console.is_verbose() else '安静'}"
-          f" | 迭代={max_iter}轮"
-          f" | 压缩={compaction.threshold():g}"
-          f" | 技能={len(skills.list_skills())}"
-          f" | 扩展={len(extensions.loaded_names())}")
-    if not ws:
-        # 沙箱缺失警告：write_file 将可写任意路径（tools.py 的
-        # _ensure_in_workspace 在 WORKSPACE_ROOT 为空时直接放行）
-        print("[警告] 未设置 AGENT_WORKSPACE：文件工具没有沙箱边界，"
-              "建议在 .env 中配置（示例见 .env.example）。")
-    print("[Agent] 输入任务开始；/help 查看命令，/q 退出。范式由 Router 自动选择。\n")
+    print(commands.startup_panel(cfg, session_id, max_iter))
 
 
 def main():
@@ -303,15 +270,14 @@ def main():
     # /model 切换——"思考档"与"流水账档"分离）。必须在任何切档之前
     # 绑定，此刻 active() 就是启动默认档
     compaction.set_housekeeping(client, cfg)
-    try:
-        # v0.13.1：默认 10→20——live 冒烟教训：学习型任务导航+读文档吃掉
-        # 5 轮后，真正干活的链在 cap 前被腰斩；配合 react 的剩 3 轮收尾
-        # 提示（预算管理），硬上限只兜底不再常规致命
-        max_iter = int(os.getenv("MAX_ITERATIONS", "20"))
-    except ValueError:
-        print(f"[警告] MAX_ITERATIONS='{os.getenv('MAX_ITERATIONS')}' "
-              f"不是数字，用默认 20。")
-        max_iter = 20
+    # v0.13.1：默认 10→20——live 冒烟教训：学习型任务导航+读文档吃掉
+    # 5 轮后，真正干活的链在 cap 前被腰斩；配合 react 的剩 3 轮收尾
+    # 提示（预算管理），硬上限只兜底不再常规致命。
+    # v0.15.1：解析收拢 commands.effective_max_iterations——/banner 与
+    # 启动同一事实源，坏值警告文案也全项目只此一份
+    max_iter, cap_warn = commands.effective_max_iterations()
+    if cap_warn:
+        print(cap_warn)
 
     # v0.7：记忆库初始化（幂等建表）。失败只警告不阻断——记忆是增值
     # 功能，remember/recall 各自的 try/except 会把后续失败转为工具文案

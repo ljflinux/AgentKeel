@@ -392,6 +392,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC31 | 【v0.13】模型经 read_file 读 skills/ 下 reference / write_file 写 skills/ / bash 跑 skills/ 内脚本 | 观察三条路径 | read 放行（可信只读路径 I27）；write 直接拒绝（沙箱边界不经确认）；bash 照弹确认门，拒绝即不执行（I25——脚本无特权） |
 | AC32 | 【v0.13】load_skill 收到 `../xxx` / 绝对路径 / 空名 / 跨 skill 目录路径 | 调用 | 全部拒绝并返回可消化文案（I24 注入矩阵）；不泄露文件系统结构 |
 | AC33 | 【v0.14】.env LLM_PROFILES=glm,mini（各档案键齐备） | /model 无参 / /model mini / /model ghost / `--model ghost` 启动 / 不设 LLM_PROFILES 启动 | 无参列表 * 标当前档（只显模型名，绝不显 key）；/model mini 后下一轮 [done] 尾标 mini、面板模型项同步；ghost 在 REPL 列出可用清单后回提示符、在 CLI 打印后退出（不静默回退）；压缩摘要始终走启动默认档（/model 不改变摘要调用去向）；不设 LLM_PROFILES 时行为与 v0.13 完全一致（单档案 default） |
+| AC34 | 【v0.15.1】REPL 中 /banner（先 /quiet on 再调） | 调用 | 输出横幅行 + [switches] 八项 + 沙箱警告（如有），与启动输出同一渲染（startup_panel 单一投影）；输出档显示"安静"——现场投影非启动快照；无开机引导尾行 |
 
 
 ## 14. SLO
@@ -547,6 +548,20 @@ server 进程自己声明工具、client 运行时发现并调用：
   （stdio only）/ Resources-Prompts 原语 / 断线重连（重启会话即可）/
   schema 固定税瘦身（素材库 5.9 挂账）/ server 工具变更跟随
   （tools/list_changed 不订阅）/ 自动分诊路由（v0.14 顺延，仍未排期）
+
+【v0.15.1 设计定稿】✅（2026-10-16 批准并当日实现）：启动横幅被任务输出
+冲走后无处核对开关与参数 → /banner 随时重看：
+- **共享渲染器**：commands.startup_panel 收拢横幅+[switches]+沙箱警告，
+  main._print_startup 变薄壳——/banner 与启动同一投影零漂移（v13_3 的
+  八项渲染断言原样继承）；hint=False 省开机引导尾行
+- **投影不是快照**：/banner 现场重读全部事实源（/quiet 换档立即反映）
+  ——v0.13.3"面板是投影"哲学的直接延伸
+- **解析收拢**：MAX_ITERATIONS → effective_max_iterations()（值+坏值警告
+  二元组），启动与 /banner 同源；VERSION 单一事实源迁往 commands.py
+  （渲染在哪版本在哪），mcp.CLIENT_INFO 注释随改
+- **明确不做**：/banner 带参（无筛选需求）/ 面板常驻重绘（REPL 是顺序
+  流，无常驻 UI 面）/ 历史快照对比（无快照存储，投影即现在）
+- 测试：test_v15_1_offline.py 5 项；全仓 18 套 256 项全绿
 
 【v0.14 设计定稿】✅（2026-10-14 批准并当日实现）：用户有 GLM 与 MiniMax
 两个 token 计划，要求像 Claude Code 一样 /model 切换。范围决策：**先手动

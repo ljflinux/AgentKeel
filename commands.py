@@ -18,6 +18,8 @@ compaction）与同层的 runtime/extensions/mcp（/status 与技能快照的投
 "当前会话"只有一个事实源，不值得一根参数线穿到每个处理器）。main
 在 REPL/单发启动时对它赋值。
 """
+import os
+
 import memory
 import tools
 import console
@@ -33,6 +35,11 @@ from soul import list_souls, load_soul, max_subagent_depth
 # 当前 REPL 会话 id（v0.12）：main 在启动时赋值（commands._current_session
 # = session_id）——唯一写点在入口，读点全在本模块的处理器里
 _current_session: str | None = None
+
+# 版本单一事实源（v0.15.1 从 main 迁入）：横幅渲染在下面的 startup_panel，
+# 版本跟着展示走——升版只改这一处（改名轮发现横幅还印着 v0.7 的老问题：
+# 同一件事只写一份）。mcp.CLIENT_INFO 的 semver 与它双源，升版一并动
+VERSION = "v0.15.1"
 
 
 def context_probe(history: list) -> list:
@@ -288,6 +295,83 @@ def _run_mcp(client, cfg, history, arg: str = ""):
     print(mcp.status_report(arg.strip()))
 
 
+def effective_max_iterations() -> tuple[int, str | None]:
+    """MAX_ITERATIONS 解析收拢（v0.15.1）：返回 (轮数, 坏值警告|None)。
+
+    启动（main）与 /banner 两个消费点共用同一份解析——入口默认上限与
+    面板显示必须同源，否则"面板说 20 轮、实际跑 7 轮"这类漂移没有人拦
+    得住。警告文案全项目只有这一份；main 负责在启动时打印，/banner 不
+    重复打（警告在启动时已经见过）。
+    """
+    raw = os.getenv("MAX_ITERATIONS", "20")
+    try:
+        return int(raw), None
+    except ValueError:
+        return 20, (f"[警告] MAX_ITERATIONS='{os.getenv('MAX_ITERATIONS')}' "
+                    f"不是数字，用默认 20。")
+
+
+def startup_panel(cfg, session_id, max_iter: int, *, hint: bool = True) -> str:
+    """启动横幅 + 开关状态面板渲染（v0.13.3 建立于 main._print_startup，
+    v0.15.1 收拢到本模块——/banner 与启动共用同一投影，改一处两处同步）。
+
+    面板八项全部是**变量开关**（运行中可能被改：/model 换档、/approve
+    换审批、/quiet 切输出、/skill install 加技能…），所以每次渲染现场
+    从各自事实源读值——面板是投影不是缓存，与 /sessions、/status 同一
+    哲学。/banner 的价值正在这里：屏幕被冲掉之后，重打的面板反映的是
+    **现在**的开关状态，不是启动那一刻的快照。
+
+    内核的危险命令守卫是常量，刻意不进面板：常量放进状态面板只会制造
+    "它也可调"的错觉（可检查性被稀释）。
+
+    沙箱=未设! 与警告行并存：面板给你一眼可查的坏状态，警告行解释后果
+    与补救——前者是仪表盘，后者是说明书，职责不同不互替。hint=False 供
+    /banner 使用：尾行"输入任务开始"是开机引导，重看时是噪音。
+
+    独立成函数的动机（v0.13.3 起）：单测直接调它断言八项渲染，不必伪造
+    整个 main() 流程。模型项读 provider.current_profile()——init_profiles
+    之前是占位 "default"，未初始化也能安全渲染。
+
+    返回值不含末行终止符（调用方 print 负责补）；hint=True 时多带一个
+    换行（启动版式的空行分隔）。新行终止符若放这里，print 再补一个就
+    多出空行——薄壳等价测试钉的就是这个坑。
+    """
+    alias = memory.session_alias(session_id)
+    session_tag = f"{session_id}({alias})" if alias else session_id
+    lines = [f"[AgentKeel {VERSION} — Router] provider={cfg.provider} | model={cfg.model} "
+             f"| context_window={cfg.context_window} | timeout={cfg.timeout or 600}s "
+             f"| session={session_tag} "
+             f"| memdb={memory.db_path()}"]
+
+    ws = tools.WORKSPACE_ROOT
+    approve, source = tools.approve_state()
+    lines.append(f"[switches] 沙箱={ws or '未设!'}"
+                 f" | 模型={provider.current_profile()}({cfg.model})"
+                 f" | 审批={approve}({source})"
+                 f" | 输出={'详细' if console.is_verbose() else '安静'}"
+                 f" | 迭代={max_iter}轮"
+                 f" | 压缩={compaction.threshold():g}"
+                 f" | 技能={len(skills.list_skills())}"
+                 f" | 扩展={len(extensions.loaded_names())}")
+    if not ws:
+        # 沙箱缺失警告：write_file 将可写任意路径（tools.py 的
+        # _ensure_in_workspace 在 WORKSPACE_ROOT 为空时直接放行）
+        lines.append("[警告] 未设置 AGENT_WORKSPACE：文件工具没有沙箱边界，"
+                     "建议在 .env 中配置（示例见 .env.example）。")
+    if hint:
+        lines.append("[Agent] 输入任务开始；/help 查看命令，/q 退出。范式由 Router 自动选择。")
+        return "\n".join(lines) + "\n"
+    return "\n".join(lines)
+
+
+def _run_banner(client, cfg, history, arg: str = ""):
+    """/banner 处理器（v0.15.1）：随时重看启动面板——屏幕被任务输出冲掉
+    之后，横幅与八项开关要随查随在。现场重读事实源（投影不是快照），
+    尾行开机引导省略。"""
+    max_iter, _warn = effective_max_iterations()
+    print(startup_panel(cfg, _current_session, max_iter, hint=False))
+
+
 # REPL 斜杠命令注册表：名字 → (一句话说明, 处理器)。
 # 处理器签名统一 (client, cfg, history, arg="")——arg 是命令名之后的
 # 剩余文本（v0.10 起支持带参命令）；返回 "quit" 表示退出 REPL。
@@ -301,6 +385,8 @@ COMMANDS = {
                  lambda c, g, h, a="": print(context_report(context_probe(h), g))),
     "/status": ("查看扩展/工具/角色的装载状态",
                 lambda c, g, h, a="": _print_status()),
+    "/banner": ("随时重看启动横幅与开关面板（反映当前状态，非启动快照）",
+                _run_banner),
     "/approve": ("查看/设置免确认档位：/approve off|write|all",
                  _print_approve),
     "/quiet": ("切换安静模式：/quiet on|off（安静=spinner+每工具一行摘要）",
