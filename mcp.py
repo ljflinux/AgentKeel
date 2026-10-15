@@ -516,13 +516,13 @@ def status_report(detail: str = "") -> str:
     （握手结果/能力/stderr 尾部）。管理面不静默——空配置、失败原因、
     未知名称都要有可见输出（本版新增不变量，随版补登 SPEC 不变量表）。"""
     if not manager.sessions:
-        return "（无已连接的 MCP server——未配置 .mcp.json 或全部连接失败）"
+        return "（无已连接的 MCP server——未配置 .mcp.json 或配置解析失败，详见启动警告）"
     if detail:
         s = manager.sessions.get(detail)
         if s is None:
             return f"server {detail} 不存在或未连接"
         lines = [f"{detail} · era={s.era} · "
-                 f"protocol={s.protocol_version or MODERN_VERSION}",
+                 f"protocol={s.protocol_version or "未协商"}",
                  f"serverInfo: {json.dumps(s.server_info, ensure_ascii=False)}",
                  f"capabilities: {json.dumps(s.capabilities, ensure_ascii=False)}",
                  "工具 schema 摘要："]

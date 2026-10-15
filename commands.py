@@ -283,8 +283,8 @@ def _run_model(client, cfg, history, arg: str = "") -> None:
     print(f"[model] {note}")
 
 
-def _run_mcp(client, cfg, history, arg=""):
-    """/mcp [名称]：无参 = server 列表 + 工具清单；带名 = 单 server 详情。"""
+def _run_mcp(client, cfg, history, arg: str = ""):
+    """/mcp 处理器（v0.15）：无参 = server 列表 + 工具清单；带名 = 单 server 详情。"""
     print(mcp.status_report(arg.strip()))
 
 

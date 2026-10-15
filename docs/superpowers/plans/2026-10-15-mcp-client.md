@@ -1822,7 +1822,7 @@ COMMANDS 注册表加一行（键风格与现有一致）：
 - [ ] **Step 5: 跑测试确认通过**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 38 个 PASS
+Expected: 39 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
 Expected: 全绿
 

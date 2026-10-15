@@ -583,6 +583,17 @@ def test_mcp_command_handler_prints():
         mcp._reset_for_test()
 
 
+def test_status_report_lists_failed_server():
+    p = _write_config({"nope": {"command": "definitely-not-a-real-cmd-xyz",
+                                "args": []}})
+    mcp.manager.load_tools(path=p)
+    try:
+        assert "nope · failed" in mcp.status_report()
+        assert "未协商" in mcp.status_report("nope")
+    finally:
+        mcp._reset_for_test()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
