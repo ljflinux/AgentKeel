@@ -1433,7 +1433,7 @@ def _reset_for_test() -> None:
 - [ ] **Step 4: 跑测试确认通过 + 全套件回归**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 23 个 PASS
+Expected: 24 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
 Expected: 全绿
 

@@ -314,6 +314,68 @@ def test_handshake_silence_falls_back_to_legacy():
         s.stop()
 
 
+# ── 工具发现与三表注册（Task 8）────────────────────────────────
+
+def test_adapt_tool_levels():
+    # readOnlyHint → read
+    schema, level = mcp._adapt_tool("s", {"name": "a",
+                                          "annotations": {"readOnlyHint": True}})
+    assert level == "read"
+    assert schema["function"]["name"] == "mcp__s__a"
+    assert schema["type"] == "function"          # OpenAI 格式适配
+    assert schema["function"]["parameters"]["type"] == "object"
+    # 矛盾标注（readOnly + destructive 同时 true）→ 从严 execute
+    _, lvl = mcp._adapt_tool("s", {"name": "b",
+                                   "annotations": {"readOnlyHint": True,
+                                                   "destructiveHint": True}})
+    assert lvl == "execute"
+    # 无标注 → write（从严需确认档，spec D5）
+    _, lvl = mcp._adapt_tool("s", {"name": "c"})
+    assert lvl == "write"
+
+
+def test_manager_loads_legacy_tools():
+    p = _write_config({"t": {"command": sys.executable,
+                             "args": [str(FIXTURES / "mcp_legacy_server.py")]}})
+    registered = mcp.manager.load_tools(path=p)
+    try:
+        assert [x["function"]["name"] for x in registered] == \
+            ["mcp__t__echo", "mcp__t__boom", "mcp__t__probe_client"]
+        # 三表与来源全部就位（I17 原子注册的投影）
+        assert "mcp__t__echo" in tools.TOOL_FUNCTIONS
+        assert tools.TOOL_PERMISSION["mcp__t__echo"] == "read"    # readOnlyHint
+        assert tools.TOOL_PERMISSION["mcp__t__boom"] == "write"   # 无标注从严
+        assert tools._TOOL_ORIGIN["mcp__t__echo"] == "mcp"
+        sess = mcp.manager.sessions["t"]
+        assert sess.era == "legacy" and sess.error is None
+    finally:
+        mcp._reset_for_test()
+
+
+def test_manager_failed_server_visible_not_fatal():
+    p = _write_config({"nope": {"command": "definitely-not-a-real-cmd-xyz",
+                                "args": []}})
+    registered = mcp.manager.load_tools(path=p)
+    try:
+        assert registered == []
+        s = mcp.manager.sessions["nope"]
+        assert s.error                       # 失败原因可见（管理面不静默）
+        assert s.era is None
+    finally:
+        mcp._reset_for_test()
+
+
+def test_manager_config_error_disables_mcp():
+    td = tempfile.mkdtemp(prefix="mcp_test_")
+    p = Path(td) / ".mcp.json"
+    p.write_text("{oops", encoding="utf-8")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        registered = mcp.manager.load_tools(path=p)
+    assert registered == []
+    assert "警告" in buf.getvalue()          # 一行警告，不崩主程序
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

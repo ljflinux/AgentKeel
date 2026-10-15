@@ -130,6 +130,7 @@ class _Session:
         self.server_info: dict = {}
         self.capabilities: dict = {}
         self.error: str | None = None        # failed 状态的原因（/mcp 投影）
+        self.tools: list[dict] = []
         self._proc: subprocess.Popen | None = None
         self._inbox: queue.Queue = queue.Queue()
         self._stderr: deque[str] = deque(maxlen=200)   # 环形缓冲，/mcp 详情可见
@@ -310,6 +311,11 @@ class _Session:
             p["_meta"] = self._modern_meta()
         self._write({"jsonrpc": "2.0", "method": method, "params": p})
 
+    def list_tools(self) -> list[dict]:
+        self.tools = (self.request("tools/list", timeout=self.call_timeout)
+                      .get("tools", []))
+        return self.tools
+
     # ── 双代握手（spec §6 状态机）──
     def handshake(self) -> None:
         """双代 auto（Inspector 同款，spec §6）：探 server/discover
@@ -350,3 +356,120 @@ class _Session:
         self.server_info = result.get("serverInfo", {})
         self.capabilities = result.get("capabilities", {})
         self.notify("notifications/initialized")
+
+
+# ── 工具发现与三表注册 ─────────────────────────────────────────
+def _adapt_tool(server_name: str, tool: dict) -> tuple[dict, str]:
+    """MCP tools/list 条目 → (OpenAI schema, AgentKeel 权限级别)。
+
+    命名空间化 mcp__<server>__<tool>（Claude Code 同款）：防撞名 +
+    模型从名字知来源。annotations 映射（spec D5）：destructiveHint →
+    execute、readOnlyHint → read、其余/无标注 → write（从严需确认档；
+    两者同时为真的矛盾标注从严取 execute）。hints 不是保证——映射到的
+    只是确认档位，信任边界永远在 Host 的确认门与沙箱。
+    """
+    name = f"mcp__{server_name}__{tool.get('name', '')}"
+    ann = tool.get("annotations") or {}
+    if ann.get("destructiveHint") is True:
+        level = "execute"
+    elif ann.get("readOnlyHint") is True:
+        level = "read"
+    else:
+        level = "write"
+    schema = {"type": "function", "function": {
+        "name": name,
+        "description": tool.get("description") or "",
+        "parameters": tool.get("inputSchema")
+                      or {"type": "object", "properties": {}},
+    }}
+    return schema, level
+
+
+def _executor(mgr: "MCPManager", full_name: str):
+    """工具执行器闭包（注册进 TOOL_FUNCTIONS 的那一个）——内核
+    execute_tool 零改动（load_skill 同款：表内执行器委托外层）。"""
+    def _call(arguments: dict) -> str:
+        return mgr.call_tool(full_name, arguments)
+    return _call
+
+
+class MCPManager:
+    """全部 server 会话与工具路由的持有者（模块级单例 manager）。
+
+    失败语义：单 server 失败只记 error（/mcp 投影可见），不拦其它
+    server、不拦 AgentKeel 启动——降级为"没有这个 server"。
+    """
+
+    def __init__(self):
+        self.sessions: dict[str, _Session] = {}
+        self._routes: dict[str, tuple[str, str]] = {}   # 全名 → (server, 原名)
+
+    def load_tools(self, path: Path | None = None) -> list[dict]:
+        """读配置 → 逐 server 连接+握手+发现+注册。返回已注册 schema 的
+        投影（供启动横幅与测试断言）。幂等：重复调用先清场。"""
+        self.shutdown()
+        try:
+            cfg_all = load_config(path or CONFIG_PATH)
+        except McpConfigError as e:
+            print(f"[mcp] 警告：{e}；MCP 已关闭")
+            return []
+        registered: list[dict] = []
+        for name, cfg in cfg_all.items():
+            sess = _Session(name, cfg)
+            try:
+                sess.start()
+                sess.handshake()
+                tools_raw = sess.list_tools()
+            except McpError as e:
+                sess.stop()
+                sess.error = str(e)
+                self.sessions[name] = sess      # failed 也入册（/mcp 显示原因）
+                print(f"[mcp] server {name} 连接失败：{e}")
+                continue
+            self.sessions[name] = sess
+            for raw in tools_raw:
+                if not isinstance(raw, dict) or not raw.get("name"):
+                    continue                    # 畸形条目跳过，不拖垮整表
+                schema, level = _adapt_tool(name, raw)
+                full = schema["function"]["name"]
+                if full in self._routes:
+                    continue                    # 防御：理论不可达（名含 server）
+                ext_api.register_tool(schema, _executor(self, full),
+                                      permission=level)
+                self._routes[full] = (name, raw["name"])
+                registered.append(schema)
+        return registered
+
+    def shutdown(self) -> None:
+        """杀全部 server 子进程并清路由（退出路径调用；幂等）。"""
+        for sess in self.sessions.values():
+            sess.stop()
+        self.sessions.clear()
+        self._routes.clear()
+
+    def _reset_for_test(self) -> None:
+        """单测隔离：拆会话 + 把 mcp__* 从全局三表摘除（生产不调用）。"""
+        self.shutdown()
+        tools.TOOL_SCHEMA[:] = [t for t in tools.TOOL_SCHEMA
+                                if not t["function"]["name"].startswith("mcp__")]
+        for d in (tools.TOOL_FUNCTIONS, tools.TOOL_PERMISSION,
+                  tools._TOOL_ORIGIN):
+            for k in [k for k in d if k.startswith("mcp__")]:
+                d.pop(k)
+
+
+# ── 模块级门面（main 与 commands 只看这一层）──────────────────
+ext_api = extensions.ExtensionAPI("mcp")     # 来源标签：/status 显示 mcp
+manager = MCPManager()
+
+
+def load_tools(path: Path | None = None) -> list[dict]:
+    return manager.load_tools(path)
+
+
+def shutdown() -> None:
+    manager.shutdown()
+
+
+def _reset_for_test() -> None:
+    manager._reset_for_test()
