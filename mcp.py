@@ -77,7 +77,7 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, dict]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as e:
-        raise McpConfigError(f".mcp.json 无法解析：{e}") from e
+        raise McpConfigError(f"{path.name} 无法解析：{e}") from e
     if not isinstance(raw, dict):
         raise McpConfigError(".mcp.json 根必须是对象")     # 防合法 JSON 但根为列表等
     servers = raw.get("mcpServers")
@@ -90,9 +90,12 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, dict]:
         env = entry.get("env") or {}
         if not isinstance(env, dict):
             raise McpConfigError(f"server {name!r}：env 必须是对象")
+        args = entry.get("args", [])
+        if not isinstance(args, list):
+            raise McpConfigError(f"server {name!r}：args 必须是数组")
         out[str(name)] = {
             "command": entry["command"],
-            "args": [str(a) for a in entry.get("args", [])],
+            "args": [str(a) for a in args],
             "env": {str(k): str(v) for k, v in env.items()},
             "cwd": entry.get("cwd"),
         }

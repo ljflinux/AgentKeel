@@ -185,6 +185,28 @@ def test_load_config_entry_without_command():
         pass
 
 
+def test_load_config_args_not_list():
+    # 手写配置忘加方括号：args 是字符串。若不设防会被迭代成单字符列表，
+    # 错误推迟到 spawn 阶段才费解爆出（评审实测复现）。
+    p = _write_config({"x": {"command": "uvx", "args": "mcp-server-fetch"}})
+    try:
+        mcp.load_config(p)
+        assert False, "args 为字符串必须抛 McpConfigError"
+    except mcp.McpConfigError:
+        pass
+
+
+def test_load_config_args_null():
+    # "args": null 若不设防会裸抛 TypeError 逃出 load_config，
+    # 绕过 McpConfigError→警告 翻译路径，崩主程序。
+    p = _write_config({"x": {"command": "uvx", "args": None}})
+    try:
+        mcp.load_config(p)
+        assert False, "args 为 null 必须抛 McpConfigError"
+    except mcp.McpConfigError:
+        pass
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
@@ -203,7 +225,7 @@ if __name__ == "__main__":
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 4 个 FAIL（`AttributeError: module 'mcp' has no attribute 'load_config'`）
+Expected: 6 个 FAIL（`AttributeError: module 'mcp' has no attribute 'load_config'`）
 
 - [ ] **Step 3: 实现常量、异常、load_config（mcp.py）**
 
@@ -276,7 +298,7 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, dict]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as e:
-        raise McpConfigError(f".mcp.json 无法解析：{e}") from e
+        raise McpConfigError(f"{path.name} 无法解析：{e}") from e
     if not isinstance(raw, dict):
         raise McpConfigError(".mcp.json 根必须是对象")     # 防合法 JSON 但根为列表等
     servers = raw.get("mcpServers")
@@ -289,9 +311,12 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, dict]:
         env = entry.get("env") or {}
         if not isinstance(env, dict):
             raise McpConfigError(f"server {name!r}：env 必须是对象")
+        args = entry.get("args", [])
+        if not isinstance(args, list):
+            raise McpConfigError(f"server {name!r}：args 必须是数组")
         out[str(name)] = {
             "command": entry["command"],
-            "args": [str(a) for a in entry.get("args", [])],
+            "args": [str(a) for a in args],
             "env": {str(k): str(v) for k, v in env.items()},
             "cwd": entry.get("cwd"),
         }
@@ -301,9 +326,9 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, dict]:
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 4 个 PASS，退出码 0
+Expected: 6 个 PASS，退出码 0
 Run: `PYTHONUTF8=1 python -m pytest tests/test_mcp_offline.py -q`
-Expected: 4 passed
+Expected: 6 passed
 
 - [ ] **Step 5: Commit**
 

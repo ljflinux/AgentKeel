@@ -4,7 +4,10 @@
          或 PYTHONUTF8=1 python tests/test_mcp_offline.py
 （__main__ 块逐个跑全部 test_ 函数，PASS/FAIL 汇总，非零退出码表失败。
 因此本文件刻意不用 pytest 专属设施——fixture/tmp_path/capsys 一概不用，
-隔离用显式调用 mcp._reset_for_test()，临时目录用 tempfile。）
+隔离用显式调用 mcp._reset_for_test()，临时目录用 tempfile。
+顶部的 commands/extensions/soul/tools import 与 FIXTURES/LEGACY_SERVER/
+SILENT_SERVER/MODERN_SERVER 常量为 Task 3+（夹具 server 与会话联测）预留，
+Task 2 阶段未用到，勿当死代码清理。）
 """
 import contextlib
 import io
@@ -68,6 +71,28 @@ def test_load_config_entry_without_command():
     try:
         mcp.load_config(p)
         assert False, "缺 command 必须抛 McpConfigError"
+    except mcp.McpConfigError:
+        pass
+
+
+def test_load_config_args_not_list():
+    # 手写配置忘加方括号：args 是字符串。若不设防会被迭代成单字符列表，
+    # 错误推迟到 spawn 阶段才费解爆出（评审实测复现）。
+    p = _write_config({"x": {"command": "uvx", "args": "mcp-server-fetch"}})
+    try:
+        mcp.load_config(p)
+        assert False, "args 为字符串必须抛 McpConfigError"
+    except mcp.McpConfigError:
+        pass
+
+
+def test_load_config_args_null():
+    # "args": null 若不设防会裸抛 TypeError 逃出 load_config，
+    # 绕过 McpConfigError→警告 翻译路径，崩主程序。
+    p = _write_config({"x": {"command": "uvx", "args": None}})
+    try:
+        mcp.load_config(p)
+        assert False, "args 为 null 必须抛 McpConfigError"
     except mcp.McpConfigError:
         pass
 
