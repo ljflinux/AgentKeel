@@ -305,3 +305,20 @@ class _Session:
         if self.era == "modern":
             p["_meta"] = self._modern_meta()
         self._write({"jsonrpc": "2.0", "method": method, "params": p})
+
+    # ── 双代握手（spec §6 状态机）──
+    def _legacy_handshake(self) -> None:
+        """经典三步：initialize → 收 serverInfo/capabilities →
+        notifications/initialized。server 回的 protocolVersion 可能比
+        我们报的旧（如 2025-03-26）——收下并记录，我们只用两代通用的
+        方法面（tools/list + tools/call），版本差异不影响 v0.15。"""
+        result = self.request("initialize", {
+            "protocolVersion": LEGACY_VERSION,
+            "capabilities": {},
+            "clientInfo": CLIENT_INFO,
+        }, timeout=self.init_timeout)
+        self.era = "legacy"
+        self.protocol_version = result.get("protocolVersion", LEGACY_VERSION)
+        self.server_info = result.get("serverInfo", {})
+        self.capabilities = result.get("capabilities", {})
+        self.notify("notifications/initialized")

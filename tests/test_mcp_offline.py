@@ -251,6 +251,19 @@ def test_stop_with_shim_tree_returns_promptly():
         s.stop()
 
 
+# ── legacy 握手（Task 5）──────────────────────────────────────
+
+def test_legacy_handshake_shape():
+    s = _session(LEGACY_SERVER)
+    try:
+        s._legacy_handshake()
+        assert s.era == "legacy"
+        assert s.protocol_version == "2025-06-18"
+        assert s.server_info["name"] == "legacy-fixture"
+    finally:
+        s.stop()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

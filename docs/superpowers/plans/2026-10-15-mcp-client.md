@@ -960,9 +960,9 @@ Expected: 新 1 个 FAIL（`_legacy_handshake` 不存在）
 - [ ] **Step 4: 跑测试确认通过 + 全套件回归**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 9 个 PASS
+Expected: 16 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
-Expected: 全绿（原 211 + 新 9）
+Expected: 全绿（原 211 + 新 16 = 227）
 
 - [ ] **Step 5: Commit**
 
