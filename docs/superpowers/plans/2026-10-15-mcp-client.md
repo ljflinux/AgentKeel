@@ -666,6 +666,9 @@ def test_stop_with_shim_tree_returns_promptly():
     shim.write_text(f'@"{sys.executable}" -c "import time; time.sleep(20)"\r\n',
                     encoding="utf-8")
     s = _session([str(shim)])
+    time.sleep(0.5)   # 让树长出来：terminate 必须输掉与 cmd.exe 拉起孙进程的
+                      # 赛跑，否则旧 stop() 侥幸秒回，钉子咬不住缺陷（红态实测
+                      # 探针：spawn 后 sleep 0.5s 再 terminate，close 阻塞 17.8s）
     try:
         t0 = time.monotonic()
         s.stop()
