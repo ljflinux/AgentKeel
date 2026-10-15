@@ -1107,6 +1107,7 @@ def test_handshake_modern_direct():
     try:
         s.handshake()
         assert s.era == "modern"
+        assert s.protocol_version == mcp.MODERN_VERSION
         assert s.server_info["name"] == "modern-fixture"
         assert s.capabilities["tools"] == {"listChanged": False}
     finally:
@@ -1116,8 +1117,10 @@ def test_handshake_modern_direct():
 def test_handshake_error_falls_back_to_legacy():
     # 规范的 legacy server 对 discover 回 -32601 → 立即回退，不等超时
     s = _session(LEGACY_SERVER, discover_timeout=2.0)
+    t0 = time.monotonic()
     try:
         s.handshake()
+        assert time.monotonic() - t0 < 1.0    # 即败回退：若退化成等满 2s 超时必越线
         assert s.era == "legacy"
         assert s.protocol_version == "2025-06-18"
     finally:
