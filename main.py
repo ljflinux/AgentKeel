@@ -241,17 +241,28 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_logo() -> None:
+    """启动 LOGO 幕布（v0.15.2）：大字 + 底边横线，commands.STARTUP_LOGO
+    常量（编码安全性与形状契约见其注释与 test_v15_2）。
+
+    打印点在 main() 入口（--install-skill 短路之后）而非 _print_startup
+    ——LOGO 是整个启动画面的幕布，别名解析/extensions/mcp 等启动信息
+    全部落在幕布之下而非之上（用户实测反馈：信息行混在大字上方很乱）；
+    install-skill 是一次性管理动作，像 pip install 不打安装器 LOGO。
+    /banner 重看也不带它：重看是为了查状态，不是重演仪式。
+    """
+    print(commands.STARTUP_LOGO)
+
+
 def _print_startup(cfg, session_id: str, max_iter: int) -> None:
-    """启动 LOGO + 横幅 + 开关状态面板（v0.13.3 建立，v0.14 增第八项"模型"）。
+    """启动横幅 + 开关状态面板（v0.13.3 建立，v0.14 增第八项"模型"）。
 
     v0.15.1：渲染收拢到 commands.startup_panel——/banner 与启动共用
     同一投影（改一处两处同步），本壳只负责在启动时机打印。投影哲学、
     八项开关的取舍说明见 startup_panel 的 docstring。
-    v0.15.2：LOGO 先于面板打印。LOGO 是启动仪式，一次性的；面板是
-    状态投影，/banner 随时重看时不带 LOGO（重看为了查状态，不是重演
-    仪式）——分流就在本壳，startup_panel 不感知 LOGO。
+    v0.15.2：LOGO 从本壳前移到 main() 入口的 _print_logo——幕布先挂，
+    启动信息与面板都落在幕布之下。
     """
-    print(commands.STARTUP_LOGO)
     print(commands.startup_panel(cfg, session_id, max_iter))
 
 
@@ -265,6 +276,10 @@ def main():
         report, ok = skills.install_skill(args.install_skill, force=args.force)
         print(report)
         sys.exit(0 if ok else 1)
+
+    # v0.15.2：LOGO 幕布先挂——此后所有启动信息（档案初始化/别名解析/
+    # extensions/mcp/面板）都落在幕布之下，不再混在大字上方
+    _print_logo()
 
     # v0.14：档案表替代单配置——无 LLM_PROFILES = 单档案 default，
     # 走既有 LLM_* 键（v0.13 的 .env 一行不用改，向后兼容是不变量）

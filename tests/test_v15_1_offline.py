@@ -157,20 +157,19 @@ def test_effective_max_iterations_ok_and_bad():
 # ── ③ 薄壳化零漂移 ───────────────────────────────────────────────────
 
 def test_startup_thin_shell_equivalent():
-    """main._print_startup 的输出 == print(STARTUP_LOGO) + print(
-    startup_panel(..., hint=True))——薄壳只做打印这一件事，不加任何
-    整形（首版实现真的在这里多出一个空行：panel 自带终止符 + print
-    再补一个）。panel 本身不含末行终止符，print 补的那个 "\n" 就是
-    等式右侧的 +1；v0.15.2 起 LOGO 先打（等式多出 logo + "\n" 一段），
-    末尾 "。\n\n"（空行分隔）的启动版式由此钉死。两条路径读同一时刻
-    的同一批事实源，任何环境现状下等式都成立。"""
+    """main._print_startup 的输出 == print(startup_panel(..., hint=True))
+    ——薄壳只做打印这一件事，不加任何整形（首版实现真的在这里多出一个
+    空行：panel 自带终止符 + print 再补一个）。panel 本身不含末行终止
+    符，print 补的那个 "\n" 就是等式右侧的 +1；末尾 "。\n\n"（空行分隔）
+    的启动版式由此钉死。（v0.15.2 修订：LOGO 打印点前移到 main._print_logo
+    ——幕布之下才是启动信息，本壳回到 v0.15.1 的纯面板形状。）两条路径
+    读同一时刻的同一批事实源，任何环境现状下等式都成立。"""
     with _memdb():
         buf = io.StringIO()
         with redirect_stdout(buf):
             main._print_startup(_CFG, "ab12cd34", 20)
         panel = commands.startup_panel(_CFG, "ab12cd34", 20, hint=True)
-        assert buf.getvalue() == commands.STARTUP_LOGO + "\n" + panel + "\n", \
-            (buf.getvalue(), panel)
+        assert buf.getvalue() == panel + "\n", (buf.getvalue(), panel)
         assert buf.getvalue().endswith("自动选择。\n\n"), repr(buf.getvalue()[-20:])
 
 

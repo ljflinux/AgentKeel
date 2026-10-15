@@ -17,12 +17,15 @@
 被认真对待的"作品"。
 
 - **变更**：① `commands.STARTUP_LOGO` 纯常量——ANSI Shadow "AGENTKEEL"
-  全拼一行版（76 列 × 6 行；ANSI Shadow 无小号，用户从三个真实渲染
-  候选中选定全拼）；② `main._print_startup` 先 LOGO 后面板——LOGO 是
-  启动仪式（一次性），面板是状态投影，**/banner 重看不带大字**（查
-  状态不是重演仪式，startup_panel 不感知 LOGO）；③ VERSION /
-  mcp.CLIENT_INFO 随升 0.15.2，v15_1 版本 pin 与薄壳等价测试随契约
-  事件同步
+  全拼一行版（6 行大字 + 76 列底边横线；ANSI Shadow 无小号，用户从
+  三个真实渲染候选中选定全拼；横线程序化生成与大字等宽——手数字符
+  实测写过 72，被形状契约当场咬住）；② `main._print_logo` 幕布打印点
+  在 main() 入口（--install-skill 短路之后）——别名/extensions/mcp
+  等启动信息**全部落在幕布之下而非之上**（同版修订：用户实测反馈
+  信息行混在大字上方很乱）；LOGO 是启动仪式（一次性），面板是状态
+  投影，**/banner 重看不带大字**（查状态不是重演仪式，startup_panel
+  不感知 LOGO）；③ VERSION / mcp.CLIENT_INFO 随升 0.15.2，v15_1
+  版本 pin 与薄壳等价测试随契约事件同步
 - **编码安全（实验证实，非声明）**：LOGO 全部制表符（█ ╗ ╔ ═ ╝ ╚ ║）
   实测落在 GB2312 09 区，GBK 终端原样可显；且启动即 setup_utf8_console()
   切 UTF-8——零运行时降级分支，"GBK 可编码"用回归测试钉住（未来改字

@@ -393,7 +393,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC32 | 【v0.13】load_skill 收到 `../xxx` / 绝对路径 / 空名 / 跨 skill 目录路径 | 调用 | 全部拒绝并返回可消化文案（I24 注入矩阵）；不泄露文件系统结构 |
 | AC33 | 【v0.14】.env LLM_PROFILES=glm,mini（各档案键齐备） | /model 无参 / /model mini / /model ghost / `--model ghost` 启动 / 不设 LLM_PROFILES 启动 | 无参列表 * 标当前档（只显模型名，绝不显 key）；/model mini 后下一轮 [done] 尾标 mini、面板模型项同步；ghost 在 REPL 列出可用清单后回提示符、在 CLI 打印后退出（不静默回退）；压缩摘要始终走启动默认档（/model 不改变摘要调用去向）；不设 LLM_PROFILES 时行为与 v0.13 完全一致（单档案 default） |
 | AC34 | 【v0.15.1】REPL 中 /banner（先 /quiet on 再调） | 调用 | 输出横幅行 + [switches] 八项 + 沙箱警告（如有），与启动输出同一渲染（startup_panel 单一投影）；输出档显示"安静"——现场投影非启动快照；无开机引导尾行 |
-| AC35 | 【v0.15.2】启动观察启动画面（REPL/单发通用） | 启动 | 输出以 STARTUP_LOGO 开头（ANSI Shadow "AGENTKEEL"，76 列 × 6 行），横幅 + [switches] 面板在其后；/banner 重看不带 LOGO；LOGO 全串 GBK 可编码（回归测试钉住） |
+| AC35 | 【v0.15.2】启动观察启动画面（REPL/单发通用） | 启动 | 输出以 STARTUP_LOGO 幕布开头（ANSI Shadow "AGENTKEEL"，6 行大字 + 76 列底边横线），启动信息与横幅/面板全部在其后；/banner 重看不带 LOGO；LOGO 全串 GBK 可编码（回归测试钉住） |
 
 
 ## 14. SLO
@@ -564,12 +564,16 @@ server 进程自己声明工具、client 运行时发现并调用：
   流，无常驻 UI 面）/ 历史快照对比（无快照存储，投影即现在）
 - 测试：test_v15_1_offline.py 5 项；全仓 18 套 256 项全绿
 
-【v0.15.2 设计定稿】✅（2026-10-16 批准并当日实现）：启动画面没有项目
-标识 → ANSI Shadow 大字 LOGO（用户从三个真实渲染候选中选定 AGENTKEEL
-全拼一行版；ANSI Shadow 无小号，"小一点"靠减字母或拆行实现）：
+【v0.15.2 设计定稿】✅（2026-10-16 批准并当日实现，含同版幕布修订）：启动
+画面没有项目标识 → ANSI Shadow 大字 LOGO（用户从三个真实渲染候选中选定
+AGENTKEEL 全拼一行版；ANSI Shadow 无小号，"小一点"靠减字母或拆行实现）：
 - **仪式与投影分流**：LOGO 是启动仪式（一次性的），面板是状态投影——
-  main._print_startup 先 LOGO 后 panel，startup_panel 不感知 LOGO，
-  /banner 重看不带大字（查状态不是重演仪式，76 列重打是刷屏）
+  打印点在 main() 入口的 _print_logo（--install-skill 短路后；同版修订：
+  用户实测反馈信息行混在大字上方很乱，幕布先挂、别名/extensions/mcp
+  等启动信息全部落在其下），/banner 重看不带大字（查状态不是重演仪式）
+- **常量含底边横线**：76 列 ─ 程序化生成、与大字等宽（同版修订：手数
+  字符实写 72 被形状契约当场咬住——宽度由表达式声明，不靠眼睛），把
+  大字与信息区分开
 - **纯常量零降级**：全部制表符实测在 GB2312 09 区、GBK 终端原样可显，
   且启动即 setup_utf8_console() 切 UTF-8——不写运行时编码降级分支；
   "GBK 可编码"是常量的声明，用回归测试钉住而非靠 review 眼睛

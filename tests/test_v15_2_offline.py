@@ -1,11 +1,12 @@
 """v0.15.2 离线单测——启动 LOGO（ANSI Shadow "AGENTKEEL"）。
 
-对应 v0.15.2 三件事：
-- commands.STARTUP_LOGO：纯常量（76 列 × 6 行），GBK 可编码已实验证实
-  并用回归测试钉住——防未来改字混入不可编码字符（编码安全性是常量的
-  声明，测试让它 stays true，而不是靠 review 眼睛）
-- main._print_startup：LOGO 先、面板后——LOGO 是启动仪式（一次性），
-  面板是状态投影（/banner 随时重看）
+对应 v0.15.2 三件事（含同版修订：LOGO 打印点前移 + 底边横线）：
+- commands.STARTUP_LOGO：纯常量（6 行大字 + 76 列底边横线），GBK 可编码
+  已实验证实并用回归测试钉住——防未来改字混入不可编码字符（编码安全
+  性是常量的声明，测试让它 stays true，而不是靠 review 眼睛）
+- main._print_logo：幕布打印点在 main() 入口（install-skill 短路后）
+  ——别名/extensions/mcp 等启动信息全部落在幕布之下而非之上（用户
+  实测反馈：信息行混在大字上方很乱）
 - /banner 不带 LOGO：startup_panel 不感知 LOGO，重看为了查状态不是
   重演仪式，76 列大字重打是刷屏
 
@@ -72,26 +73,26 @@ def _capture(fn, *args):
 # ── ① LOGO 常量契约 ──────────────────────────────────────────────────
 
 def test_logo_shape_and_gbk_contract():
-    """常量契约三钉：6 行、最大宽 76（80 列标准终端放得下，升版改字
-    幅面变化必须看见）、全串 GBK 可编码（制表符全在 GB2312 09 区——
-    注释里的编码安全声明靠本条断言守着，不靠自觉）。"""
+    """常量契约四钉：7 行（6 行大字 + 1 行底边横线）、最大宽 76（80 列
+    标准终端放得下，升版改字幅面变化必须看见）、底边横线与大字等宽
+    （"─"*76——幕布收边，把大字与信息区分开）、全串 GBK 可编码
+    （制表符全在 GB2312 09 区——注释里的编码安全声明靠本条断言守着，
+    不靠自觉）。"""
     lines = commands.STARTUP_LOGO.splitlines()
-    assert len(lines) == 6, len(lines)
+    assert len(lines) == 7, len(lines)
     assert max(len(l) for l in lines) == 76, [len(l) for l in lines]
+    assert lines[-1] == "─" * 76, repr(lines[-1])
     commands.STARTUP_LOGO.encode("gbk")   # 不可编码会抛 UnicodeEncodeError
 
 
-# ── ② 启动顺序：LOGO 先、面板后 ──────────────────────────────────────
+# ── ② 幕布打印点：main._print_logo ──────────────────────────────────
 
-def test_startup_prints_logo_before_panel():
-    """_print_startup 输出以 LOGO 开头，横幅行在其后——LOGO 是仪式、
-    面板是投影，分流在薄壳：panel 函数本身不感知 LOGO（③ 钉反面）。"""
-    with _memdb():
-        with _capture(main._print_startup, _CFG, "ab12cd34", 20) as out:
-            assert out.startswith(commands.STARTUP_LOGO + "\n"), out[:200]
-            banner_pos = out.find("[AgentKeel ")
-            logo_pos = out.find(commands.STARTUP_LOGO)
-            assert 0 <= logo_pos < banner_pos, (logo_pos, banner_pos)
+def test_print_logo_emits_cloth():
+    """_print_logo 输出 == 常量本身 + 终止符——幕布一个整体（大字 +
+    底线），启动信息（别名/extensions/mcp）都落在它之下而非之上
+    （v0.15.2 修订：打印点从 _print_startup 前移到 main() 入口）。"""
+    with _capture(main._print_logo) as out:
+        assert out == commands.STARTUP_LOGO + "\n", out
 
 
 # ── ③ /banner 轻量契约：不重打 LOGO ─────────────────────────────────
