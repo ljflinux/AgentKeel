@@ -1,6 +1,7 @@
 """v0.15.2 离线单测——启动 LOGO（ANSI Shadow "AGENTKEEL"）。
 
-对应 v0.15.2 三件事（含同版修订：LOGO 打印点前移 + 底边横线）：
+对应 v0.15.2 三件事（含同版修订：LOGO 打印点前移 + 底边横线）+ 两项
+复审加固（退出清理健壮性、版本双源一致性）：
 - commands.STARTUP_LOGO：纯常量（6 行大字 + 76 列底边横线），GBK 可编码
   已实验证实并用回归测试钉住——防未来改字混入不可编码字符（编码安全
   性是常量的声明，测试让它 stays true，而不是靠 review 眼睛）
@@ -21,6 +22,7 @@ import contextlib
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -32,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import commands
 import console
 import main
+import mcp
 import memory
 
 _CFG = SimpleNamespace(provider="test", model="fake",
@@ -76,7 +79,8 @@ def test_logo_shape_and_gbk_contract():
     """常量契约四钉：7 行（6 行大字 + 1 行底边横线）、最大宽 76（80 列
     标准终端放得下，升版改字幅面变化必须看见）、底边横线与大字等宽
     （"─"*76——幕布收边，把大字与信息区分开）、全串 GBK 可编码
-    （制表符全在 GB2312 09 区——注释里的编码安全声明靠本条断言守着，
+    （复审更正：─ 在 GB2312 09 区，其余 7 字符在 GBK A8 扩展区、
+    不在 strict GB2312——编码安全声明是"GBK 可编码"，靠本条断言守着，
     不靠自觉）。"""
     lines = commands.STARTUP_LOGO.splitlines()
     assert len(lines) == 7, len(lines)
@@ -105,6 +109,69 @@ def test_banner_has_no_logo():
         with _capture(commands._run_banner, None, _CFG, [], "") as out:
             assert "████" not in out, out
             assert "[switches]" in out, out          # 面板本体照常在
+
+
+# ── ④ 复审加固：退出清理健壮性（v0.15.2 复审 Important #1）────────────
+
+def test_shutdown_survives_cleanup_failure():
+    """单 server 清理失败不拦其他 server、不拦退出（"单 server 失败不
+    拦启动"的对称命题）。红态实证：taskkill 系超时从 stop() 穿出时，
+    旧 manager.shutdown() 半途中断，sessions/_routes 永不清空。修复后：
+    失败被收集进返回值（main 负责打印），状态照样清空（幂等）。"""
+    class _Boom:
+        def stop(self):
+            raise RuntimeError("taskkill 挂死")
+
+    mcp.manager.sessions["boom"] = _Boom()
+    mcp.manager._routes["mcp__boom__t"] = "boom"
+    try:
+        failed = mcp.shutdown()                 # 不抛
+        assert mcp.manager.sessions == {}       # 幂等：状态照样清空
+        assert mcp.manager._routes == {}
+        assert len(failed) == 1 and "boom" in failed[0], failed
+    finally:
+        mcp.manager.sessions.clear()
+        mcp.manager._routes.clear()
+
+
+def test_stop_taskkill_timeout_falls_back_to_kill():
+    """taskkill 子进程自身挂死（杀软扫描/系统负载）时超时——此前裸
+    TimeoutExpired 穿出 stop()。修复：捕超时回退 p.kill() 直杀，与
+    POSIX 分支 terminate→kill 的兜底对称（加字段/加调用先看邻居）。"""
+    killed = []
+    fake = SimpleNamespace(
+        pid=424242,
+        poll=lambda: None,                      # 还活着 → 走杀分支
+        kill=lambda: killed.append(1),
+        wait=lambda timeout=0: None,
+        stdin=None,
+    )
+    sess = mcp._Session.__new__(mcp._Session)   # 绕过 __init__，不真拉进程
+    sess._proc = fake
+
+    saved_run = subprocess.run
+    saved_platform = sys.platform
+
+    def _hang(*a, **kw):
+        raise subprocess.TimeoutExpired(cmd="taskkill", timeout=5)
+
+    subprocess.run = _hang
+    sys.platform = "win32"
+    try:
+        sess.stop()                             # 不抛
+    finally:
+        subprocess.run = saved_run
+        sys.platform = saved_platform
+    assert killed == [1], killed                # 超时后回退直杀
+
+
+# ── ⑤ 版本双源一致性（复审观察项转正）────────────────────────────────
+
+def test_version_dual_source_pinned():
+    """commands.VERSION（/banner 面板）与 mcp.CLIENT_INFO（MCP
+    initialize 握手）必须同版。此前只靠注释约束，升版漏改一边没有
+    任何闸门。semver 关系钉死：带 v 前缀 vs 不带。"""
+    assert mcp.CLIENT_INFO["version"] == commands.VERSION.lstrip("v")
 
 
 if __name__ == "__main__":

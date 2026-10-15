@@ -87,11 +87,12 @@ def _set_env(name: str, value: str):
 
 
 @contextlib.contextmanager
-def _capture(session: str = "ab12cd34", max_iter: int = 20, **state):
+def _capture(**state):
     """设模块状态 → 跑 /banner 处理器 → 捕获 stdout → 无条件还原。
 
     本套件唯一动的全局是 console._verbose（其余面板事实源——沙箱/
-    审批/技能/扩展——断言不钉具体值，开发者机器现状不影响确定性）。"""
+    审批/技能/扩展——断言不钉具体值，开发者机器现状不影响确定性）。
+    （复审：删掉从未被函数体使用的 session/max_iter 形参死参数。）"""
     saved = console._verbose
     try:
         if "verbose" in state:
@@ -143,7 +144,9 @@ def test_banner_reflects_live_output_switch():
 
 def test_effective_max_iterations_ok_and_bad():
     """(值, 警告) 二元组契约：缺省 → (20, None)；合法值原样通过；坏值 →
-    (20, 警告带原始输入)——警告文案与启动打印的是同一份（同源纪律）。"""
+    (20, 警告带原始输入)——警告文案与启动打印的是同一份（同源纪律）。
+    （复审加固：非正整数与坏字符串同待遇——旧实现 '-20'/'0' 静默放行，
+    run_react range 空转、零 LLM 调用还报"达到 -20 轮上限"假回答。）"""
     with _unset_env("MAX_ITERATIONS"):
         assert commands.effective_max_iterations() == (20, None)
     with _set_env("MAX_ITERATIONS", "7"):
@@ -152,6 +155,11 @@ def test_effective_max_iterations_ok_and_bad():
         val, warn = commands.effective_max_iterations()
         assert val == 20
         assert warn is not None and "abc" in warn and "不是数字" in warn, warn
+    for bad in ("-20", "0"):
+        with _set_env("MAX_ITERATIONS", bad):
+            val, warn = commands.effective_max_iterations()
+            assert val == 20, (bad, val)
+            assert warn is not None and bad in warn and "不是正整数" in warn, (bad, warn)
 
 
 # ── ③ 薄壳化零漂移 ───────────────────────────────────────────────────

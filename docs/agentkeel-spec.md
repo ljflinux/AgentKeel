@@ -318,6 +318,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | F36 | 【v0.13.4 复审】附录 C 自称"全量清单"却漏登 3 处——正着登记（写者视角想不全）漏掉 skills.SKILLS_DIR（同 WORKSPACE_ROOT 类：import 捕获、测试直改+还原）、tools._CURRENT_AUTHOR（subagent.delegate 进出写、remember/recall 读）、lineedit._current_watcher（watcher 启停写、suspended() 读） | 反向对账：ast 扫描全部现役模块的模块级赋值（区分真可变状态与初始化后只读的伪常量），拿扫描结果反查登记表——补 18/19/20 三行，"17 处"→"20 处"；复审方法论入 ReleaseNotes：自称全量的清单必须反向对账 | 稳定（复审确认：扫描器二跑零漏登，登记表与代码事实一致） |
 | F37 | 【v0.14】LLM_CONTEXT_WINDOW 配非法值 → int() 裸崩 traceback（v0.3 起潜伏）——坏配置得到的是崩栈而非人话 | 窗口解析收敛到 _window_for（单档案与多档案共用），非法值显式告警后按注册表/兜底解析（MAX_ITERATIONS/COMPACTION_THRESHOLD 同款纪律）；档案体系顺延同哲学：非法档案名告警跳过、坏档案警告跳过不拦启动（I16）、全部不可用才 RuntimeError 指路 .env.example | 稳定（单测：单档案非法窗口回退注册表 / 坏档案跳过+警告 / 全坏 RuntimeError / 非法档案名跳过） |
 | F38 | 【v0.14 诊断】.env.example 模板的 MiniMax 国内域名写过期值 api.minimaxi.com（第三方旧资料的说法）——用户按模板配 mini 档后 API 调用报错；同页窗口值 196608 也是查证前的印象值（官方实为 204,800）。教训与 F21"验证外部 API 引用"同源：第三方教程会过期，官方文档是唯一可信源。live 排错当日三层连破收官：嵌合域 api.minimaxi.cn（TLS 握手失败）→ 按量 Key 打 M2.7/M3 报 402、打订阅专属 M3.1 报 400 unknown model——最终根因 = key 类型拿错（「接口密钥」页按量 Key ≠「订阅管理」页订阅 Key）；订阅制三关 = 域名 + Key 类型 + 模型白名单 | 查证官方国内文档站 platform.minimax.cn 后同修：模板域名改 `https://api.minimax.cn/v1`（并注明 key 区域锁 + Key 类型 + 模型资格三重提醒）；MODEL_REGISTRY 登记 MiniMax 全系（M2.x=204,800、M3/M3.1=1M——注册表诚实原则的另一面：查证了就该登记，LLM_MINI_CONTEXT_WINDOW 随之可选）；素材库 5.6 实测事实重写 | 稳定（单测：v14 fixture 值同步，211 项双跑全绿；域名与配置类修复无代码路径变化；/model mini 已 live 实测通过） |
+| F39 | 【v0.15.2 复审】REPL 退出汇合点不设防——`stop()` 里 taskkill 子进程调用是全函数唯一没捕 `TimeoutExpired` 的 subprocess 调用（两个 `wait(timeout=3)` 都捕了，防线不对称），taskkill 自身挂死（杀软扫描等）即超时穿出 → `manager.shutdown()` 半途中断 → sessions/_routes 永不清空（幂等失效）+ 跳过 session_end 与 Goodbye；main 的 `mcp.shutdown()` 亦是裸调用，任何穿出都同时吞掉告别语。同轮小修：`effective_max_iterations` 对 '-20'/'0' 静默放行——run_react range 空转，零 LLM 调用还报"达到 -20 轮上限"假回答 | taskkill 捕超时回退 `p.kill()` 直杀（与 POSIX 分支 terminate→kill 对称）；单 server 清理失败收拢进 `shutdown()` 返回值、不拦其他 server（与"单 server 启动失败不拦接入"对称），打印归 main（mcp 层无 print）；main 汇合点 try/except 兜底（Ctrl+C pass、Exception 告警）Goodbye 必达；MAX_ITERATIONS 非正整数告警回退 20（F37 同款）；顺带把 VERSION/CLIENT_INFO 双源一致性从注释约束转正为测试 | 稳定（红态实证：新测试先对旧代码证 FAIL 再修转绿——shutdown 幸存 / taskkill 超时回退 / 版本双源 / '-20' 告警；262 项双跑全绿） |
 
 ## 12. Invariants
 
@@ -509,7 +510,16 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 （2026-10-15 设计批准并当日实现——探测-回退双代协商 + annotations
 映射三级安全门 + /mcp 管理命令 + SubAgent 默认拒绝 MCP 工具；详见
 下方设计定稿与设计文档；离线单测全仓 17 套 251 项全绿，pytest +
-standalone 双跑）。
+standalone 双跑）→
+【v0.15.1】/banner 随时重看启动面板 ✅（2026-10-16 当日——startup_panel
+共享渲染器 + MAX_ITERATIONS 解析收拢 (值,警告) 二元组 + VERSION 单一
+事实源迁 commands.py；详见下方设计定稿；离线单测全仓 18 套 256 项
+全绿，pytest + standalone 双跑）→
+【v0.15.2】启动 LOGO + 退出告别语 + 复审加固 ✅（2026-10-16 当日——
+ANSI Shadow "AGENTKEEL" 幕布（仪式与投影分流，/banner 不带大字）+
+Goodbye! 三出口汇合告别语 + F39 退出汇合点三层防线（当版复审
+Important）；详见下方设计定稿；离线单测全仓 19 套 262 项全绿，
+pytest + standalone 双跑）。
 
 【v0.15 设计定稿】✅（2026-10-15 批准并当日实现）：完整设计见
 docs/superpowers/specs/2026-10-15-mcp-client-design.md（协议事实
@@ -574,12 +584,19 @@ AGENTKEEL 全拼一行版；ANSI Shadow 无小号，"小一点"靠减字母或�
 - **常量含底边横线**：76 列 ─ 程序化生成、与大字等宽（同版修订：手数
   字符实写 72 被形状契约当场咬住——宽度由表达式声明，不靠眼睛），把
   大字与信息区分开
-- **纯常量零降级**：全部制表符实测在 GB2312 09 区、GBK 终端原样可显，
-  且启动即 setup_utf8_console() 切 UTF-8——不写运行时编码降级分支；
-  "GBK 可编码"是常量的声明，用回归测试钉住而非靠 review 眼睛
+- **纯常量零降级**：全部制表符实测均可 GBK（cp936）编码、GBK 终端原样
+  可显（复审更正：只有 ─ 在 strict GB2312 09 区，其余在 GBK A8 扩展区
+  ——初版"全在 GB2312 09 区"声明失实），且启动即 setup_utf8_console()
+  切 UTF-8——不写运行时编码降级分支；"GBK 可编码"是常量的声明，用
+  回归测试钉住而非靠 review 眼睛
 - **明确不做**：tagline 标语行（面板首行已有名字+版本）/ "Initializing..."
   假动画行（教学项目不做假进度）/ 单发与 REPL 差异化（两者都显示）
-- 测试：test_v15_2_offline.py 3 项；全仓 19 套 259 项全绿
+- **复审加固（当版复审，F39）**：退出汇合点三层防线——taskkill 超时
+  回退直杀 / 单 server 清理失败不拦其他 server 与退出（失败清单随
+  `shutdown()` 返回、main 打印）/ main 兜底 Goodbye 必达；
+  MAX_ITERATIONS 非正整数告警回退（F37 同款）；版本双源一致性测试
+- 测试：test_v15_2_offline.py 6 项（后三项复审加固）；全仓 19 套 262 项
+  全绿
 
 【v0.14 设计定稿】✅（2026-10-14 批准并当日实现）：用户有 GLM 与 MiniMax
 两个 token 计划，要求像 Claude Code 一样 /model 切换。范围决策：**先手动

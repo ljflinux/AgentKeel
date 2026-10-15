@@ -27,15 +27,28 @@
   不感知 LOGO）；③ VERSION / mcp.CLIENT_INFO 随升 0.15.2，v15_1
   版本 pin 与薄壳等价测试随契约事件同步；④ 退出告别语 `Goodbye!`
   （同版修订②，对齐 Claude Code 的退出体验）——REPL 三出口（/q /
-  EOF / Ctrl+C）汇合点的最后一行，单发模式不打（一次性 CLI 调用无
-  告别仪式）；一行 print 无逻辑分支，诚实边界 = 无单测靠 live 验证
-- **编码安全（实验证实，非声明）**：LOGO 全部制表符（█ ╗ ╔ ═ ╝ ╚ ║）
-  实测落在 GB2312 09 区，GBK 终端原样可显；且启动即 setup_utf8_console()
-  切 UTF-8——零运行时降级分支，"GBK 可编码"用回归测试钉住（未来改字
-  混入不可编码字符当场红）
-- **测试**：tests/test_v15_2_offline.py 3 项（形状与 GBK 契约 / 启动
-  顺序 / /banner 轻量）；全仓 **19 套 259 项全绿**（pytest + standalone
-  双跑）
+  EOF / Ctrl+C）汇合点的最后一行，单发等提前 return 的路径（单发 /
+  管道空输入 / --model 非法档名）不打（一次性 CLI 调用无告别仪式）；
+  一行 print 无逻辑分支，诚实边界 = 无单测靠 live 验证；⑤ **复审加固
+  （当版复审 Important，SPEC F39）**：REPL 退出汇合点不设防——`stop()`
+  的 taskkill 子进程调用裸 `TimeoutExpired`（两个 `wait` 都捕了、唯独
+  它没捕，防线不对称），穿出即中断 `manager.shutdown()`，sessions 永不
+  清空 + 跳过 session_end/Goodbye。修法三层：超时回退 `p.kill()` 直杀
+  （与 POSIX 分支 terminate→kill 对称）；单 server 清理失败收拢进
+  `shutdown()` 返回值、不拦其他 server（与"单 server 启动失败不拦
+  接入"对称）；main 汇合点 try/except 兜底（Goodbye 必达）。同轮
+  小修：`MAX_ITERATIONS` 非正整数（'-20'/'0'）与坏字符串同待遇告警
+  回退——旧实现静默放行，run_react 零轮假回答
+- **编码安全（实验证实，非声明）**：LOGO 全部制表符（█ ╗ ╔ ═ ╝ ╚ ║
+  ─）实测均可 GBK（cp936）编码，GBK 终端原样可显——其中只有 ─ 在
+  strict GB2312 09 区，其余在 GBK A8 扩展区（复审更正：初版声明
+  "全在 GB2312 09 区"失实）；且启动即 setup_utf8_console() 切 UTF-8
+  ——零运行时降级分支，"GBK 可编码"用回归测试钉住（未来改字混入
+  不可编码字符当场红）
+- **测试**：tests/test_v15_2_offline.py 6 项（形状与 GBK 契约 / 幕布
+  打印 / /banner 轻量 / 清理健壮性 / taskkill 超时回退 / 版本双源——
+  后三项复审加固，红态实证后转绿）；全仓 **19 套 262 项全绿**
+  （pytest + standalone 双跑）
 - **学习要点（素材库 5.7）**：仪式与投影分离——大字打一次，开关面板
   随查随在；想清楚"屏幕上什么是恒定的、什么是活的"，两类渲染就互不
   污染

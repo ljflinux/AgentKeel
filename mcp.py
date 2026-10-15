@@ -180,8 +180,11 @@ class _Session:
             return
         if p.poll() is None:
             if sys.platform == "win32":
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
-                               capture_output=True, timeout=5)
+                try:
+                    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                                   capture_output=True, timeout=5)
+                except subprocess.TimeoutExpired:
+                    p.kill()      # taskkill 自身挂死（杀软扫描等）：直杀兜底
             else:
                 p.terminate()
                 try:
@@ -479,12 +482,21 @@ class MCPManager:
             return f"[MCP 工具错误] {text}"
         return text
 
-    def shutdown(self) -> None:
-        """杀全部 server 子进程并清路由（退出路径调用；幂等）。"""
-        for sess in self.sessions.values():
-            sess.stop()
+    def shutdown(self) -> list[str]:
+        """杀全部 server 子进程并清路由（退出路径调用；幂等）。
+
+        返回清理失败的 ["名字: 原因", ...]——单 server 清理失败不拦其他
+        server、不拦退出（与"单 server 启动失败不拦接入"对称）；打印归
+        main（本层无 print）。"""
+        failed: list[str] = []
+        for name, sess in self.sessions.items():
+            try:
+                sess.stop()
+            except Exception as e:            # noqa: BLE001——出口动作不裸崩
+                failed.append(f"{name}: {e}")
         self.sessions.clear()
         self._routes.clear()
+        return failed
 
     def _reset_for_test(self) -> None:
         """单测隔离：拆会话 + 把 mcp__* 从全局三表摘除（生产不调用）。"""
@@ -506,8 +518,8 @@ def load_tools(path: Path | None = None) -> list[dict]:
     return manager.load_tools(path)
 
 
-def shutdown() -> None:
-    manager.shutdown()
+def shutdown() -> list[str]:
+    return manager.shutdown()
 
 
 def _reset_for_test() -> None:

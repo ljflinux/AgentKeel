@@ -464,8 +464,20 @@ def main():
         resume_key = memory.session_alias(session_id) or session_id
         print(f"[Agent] 会话 {session_id} 骨架已存档；摘要未生成"
               f"（--resume {resume_key} 后 /archive 可补）。")
-    # v0.15：MCP 子进程随会话退场（terminate→kill 兜底，幂等）
-    mcp.shutdown()
+    # v0.15：MCP 子进程随会话退场（terminate→kill 兜底，幂等）。
+    # v0.15.2 复审加固：与下方 session_end 同款纪律——出口动作的异常
+    # （含关停窗口内的 Ctrl+C）只取消动作，不拦退出。单 server 清理失败
+    # mcp 层已收拢进返回值，这里的 try/except 防的是余下的万一，
+    # Goodbye 必达。
+    failed: list[str] = []
+    try:
+        failed = mcp.shutdown()
+    except KeyboardInterrupt:
+        pass
+    except Exception as e:        # noqa: BLE001——最后一道防线，不裸崩
+        print(f"[警告] MCP 退出清理异常：{e}")
+    for line in failed:
+        print(f"[警告] MCP server 清理失败：{line}")
     # v0.9：session_end 钩子——扩展看到的是最终完整状态。
     # Ctrl+C 纪律与 F20 同款：出口动作的取消信号只取消动作，不裸崩
     try:
@@ -474,8 +486,9 @@ def main():
         pass
 
     # v0.15.2 修订②：退出告别语——三个出口（/q / EOF / Ctrl+C）汇合点
-    # 的最后一行，文案单一事实源；单发模式在上方提前 return 不打（一次
-    # 性 CLI 调用无告别仪式，与 --install-skill 不打 LOGO 同理）。
+    # 的最后一行，文案单一事实源；提前 return 的路径都不打：单发模式、
+    # 管道空输入、--model 非法档名（一次性 CLI 调用无告别仪式，与
+    # --install-skill 不打 LOGO 同理）。
     # 一行 print 无逻辑分支，main() 无单测覆盖——靠 live 冒烟验证。
     print("Goodbye!")
 

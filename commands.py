@@ -43,8 +43,9 @@ VERSION = "v0.15.2"
 
 # 启动 LOGO（v0.15.2）：ANSI Shadow 字体 "AGENTKEEL"，6 行大字 + 76 列
 # 底边横线（"幕布"一个整体：横线是大字的收边，也把大字与下面的信息区
-# 分开）。编码安全性已实验证实：全部制表符（█ ╗ ╔ ═ ╝ ╚ ║ ─）都在
-# GB2312 09 区制表符块内，GBK 终端原样可显；且 main 启动即
+# 分开）。编码安全性已实验证实：全部制表符（█ ╗ ╔ ═ ╝ ╚ ║ ─）均可
+# GBK（cp936）编码，GBK 终端原样可显——其中只有 ─ 在 GB2312 09 区，
+# 其余在 GBK A8 扩展区（不在 strict GB2312，复审更正）；且 main 启动即
 # setup_utf8_console() 切 UTF-8——纯常量，刻意不写任何运行时编码降级
 # 分支（test_v15_2 用回归测试钉住"GBK 可编码"，防止未来改字时混入
 # 不可编码字符）。
@@ -325,10 +326,15 @@ def effective_max_iterations() -> tuple[int, str | None]:
     """
     raw = os.getenv("MAX_ITERATIONS", "20")
     try:
-        return int(raw), None
+        n = int(raw)
     except ValueError:
         return 20, (f"[警告] MAX_ITERATIONS='{os.getenv('MAX_ITERATIONS')}' "
                     f"不是数字，用默认 20。")
+    if n <= 0:
+        # 复审加固（F37 同款）：'-20'/'0' 若放行，run_react range 空转
+        # ——零 LLM 调用还报"达到 -20 轮上限"假回答。
+        return 20, (f"[警告] MAX_ITERATIONS='{raw}' 不是正整数，用默认 20。")
+    return n, None
 
 
 def startup_panel(cfg, session_id, max_iter: int, *, hint: bool = True) -> str:
