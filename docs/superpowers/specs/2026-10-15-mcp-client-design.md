@@ -19,7 +19,7 @@ MCP 规范在 2026-07-28 发生代际更替，野外新旧两代 server 并存�
 
 ## 2. 协议事实基线（2026-10-15 自官方规范核实）
 
-本节是设计的前提事实，全部核实自 modelcontextprotocol.io 官方文档，来源清单见 §11。
+本节是设计的前提事实，全部核实自 modelcontextprotocol.io 官方文档，来源清单见 §12。
 
 ### 2.1 版本模型与两代并存
 
@@ -71,12 +71,13 @@ MCP 规范在 2026-07-28 发生代际更替，野外新旧两代 server 并存�
 class MCPManager:
     def load_tools(self) -> tuple[list[dict], dict[str, callable]]:
         """读 .mcp.json → 逐 server 连接（双代协商）→ tools/list →
-        返回可并入 TOOL_SCHEMA 的 schema 列表 + 名字到执行器的映射。
+        三表注册在本方法内完成（经 extensions.register_tool）；
+        返回值是已注册内容的投影，供调用方日志与测试断言用。
         失败的 server 跳过并记录原因（不阻塞其它 server / 不阻塞启动）。"""
 
     def call_tool(self, tool_name: str, arguments: dict) -> str:
         """执行已注册的 mcp__<server>__<tool>：路由到对应 server 会话，
-        发 tools/call，content 数组拼 text 返回。任何失败返回错误文本（F8）。"""
+        发 tools/call，content 数组拼 text 返回。任何失败返回错误文本（F5）。"""
 ```
 
 - 超时常量定义在模块顶部：探测 `DISCOVER_TIMEOUT = 3` 秒；工具调用 `CALL_TIMEOUT = 120` 秒。
@@ -189,7 +190,9 @@ spawn 子进程（stdio 管道；stderr 捕获进环形缓冲 ~200 行，不刷�
   - modern 代：`server/discover` 响应 + `_meta` 校验 + echo 工具
   - 测试真 spawn、真 stdio 管道——双代状态机端到端可测，零网络零 Node 依赖
 - **纯单测**：配置解析 / 命名空间化 / annotations 映射三分支 / 请求-响应 id 配对 /
-  notification 行跳过 / 探测三分支回退 / 超时路径（夹具 server 提供「沉默模式」开关）
+  notification 行跳过 / 探测三分支回退 / 超时路径（夹具 server 提供「沉默模式」开关）/
+  `tools_for_soul` 的 `mcp__*` 剥离（无白名单 soul 不见 MCP 工具；白名单显式写
+  `mcp__` 名可见——本版新增默认拒绝行为的直接用例）
 - **live 冒烟清单**（真生态）：`uvx mcp-server-fetch`（Python 生态，legacy 代）与
   `npx @modelcontextprotocol/server-filesystem`（Node 生态）各连一次——实测协商、
   发现、经确认门执行。Windows 下两者皆为 .cmd shim，冒烟脚本同样走 `shutil.which`
