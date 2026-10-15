@@ -53,8 +53,8 @@ import commands                                  # v0.13.4：REPL 命令注册�
 import compaction                                # v0.8：预算 L3 上下文压缩
 import console                                   # v0.11：Spinner 与安静模式
 import extensions                                # v0.9：扩展机制
-import mcp                                       # v0.15：MCP 客户端（.mcp.json 多 server 工具接入）
 import lineedit                                  # v0.12：行编辑 + 双击 ESC
+import mcp                                       # v0.15：MCP 客户端（.mcp.json 多 server 工具接入）
 import memory                                    # v0.7：记忆层
 import provider                                  # v0.14：命名档案制（/model 运行时换档）
 import skills                                    # v0.13：Skills 能力层（发现/装载/安装器）
