@@ -350,7 +350,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I25 | 【v0.13】捆绑脚本无特权：skills/ 内脚本执行必经 bash 确认门与危险命令清单，安装不授予任何执行豁免——"安装放行知识，不放行执行" | 单测（skills/ 路径不出现在任何豁免清单 + 确认回调照触达） |
 | I26 | 【v0.13】install 只增不覆盖：目标目录已存在 → 拒绝并提示 --force；--force 是唯一覆盖通道，覆盖前不删除旧内容直至新内容就绪 | 单测（冲突拒绝文案 + --force 覆盖成功） |
 | I27 | 【v0.13】skills/ 前缀例外仅限 read 级：_ensure_in_workspace 的放行只作用于 read 级工具；write/execute 类目标路径校验不豁免 | 单测（read_file 读 skills/ 放行 + write_file 写 skills/ 拒绝 + 权限表核对） |
-| I28 | 【v0.15】管理面不静默：REPL 管理命令与连接失败必须有可见输出（/mcp 对空配置、failed server、未知名称都返回文案）——循环侧的 I4（终止必产出显式结果）不覆盖管理面，本版补位 | 单测（test_status_report_empty 空配置文案 + test_status_report_lists_failed_server failed 行与未协商详情 + test_status_report_lists_servers_and_tools 内 status_report("ghost") 未知名文案） |
+| I28 | 【v0.15】管理面不静默：本版新增的 /mcp 管理命令与连接失败必须有可见输出（对空配置、连接失败的 server、未知名称都返回文案）——循环侧的 I4（终止必产出显式结果）不覆盖管理面，本版补位 | 单测（test_status_report_empty 空配置文案 + test_status_report_lists_failed_server failed 行与未协商详情 + test_status_report_lists_servers_and_tools 内 status_report("ghost") 未知名文案） |
 
 
 ## 13. Acceptance Criteria
@@ -546,7 +546,7 @@ server 进程自己声明工具、client 运行时发现并调用：
 - **明确不做**：官方 SDK（对照素材不进代码）/ HTTP 传输与 OAuth
   （stdio only）/ Resources-Prompts 原语 / 断线重连（重启会话即可）/
   schema 固定税瘦身（素材库 5.9 挂账）/ server 工具变更跟随
-  （tools/list_changed 不订阅）
+  （tools/list_changed 不订阅）/ 自动分诊路由（v0.14 顺延，仍未排期）
 
 【v0.14 设计定稿】✅（2026-10-14 批准并当日实现）：用户有 GLM 与 MiniMax
 两个 token 计划，要求像 Claude Code 一样 /model 切换。范围决策：**先手动
@@ -853,7 +853,7 @@ v0.13.2 测试污染）全在组合路径，组合路径的厚度取决于依赖
 |----|------|------|
 | L0 纯基础设施 | console / lineedit / memory / skills / router | 零本地依赖——终端、存储、技能目录、脚手架 |
 | L1 基础能力 | provider / compaction / tools / soul | LLM 触点、预算口径、工具双注册表、角色 |
-| L2 组装与编排 | runtime / extensions / commands / react / agent / planner / executor / subagent | 环境注入、扩展机制、REPL 命令、两范式循环 |
+| L2 组装与编排 | runtime / extensions / commands / react / agent / planner / executor / subagent / mcp | 环境注入、扩展机制、REPL 命令、两范式循环、MCP 工具接入 |
 | L3 入口 | main | 组装与启动，依赖所有人，不设禁向 |
 
 断言三则：每个现役 .py 必须显式登记层级（新文件忘登记当场红）；
@@ -895,4 +895,6 @@ save/restore（tests/test_v13_3_offline.py 的 _capture_startup 是
 | 21 | _PROFILES | provider | init_profiles（启动建表，此后只读） | active()/profile_names()/profile_cfg() | 坏档案建表时警告剔除；无 LLM_PROFILES = 单档案 default（v0.14） |
 | 22 | _CURRENT | provider | init_profiles（定默认档）/switch_profile（/model、--model） | current_profile()/active()/启动面板/[done] 尾标 | 唯一运行时切档点；init 前占位 "default" 保面板可渲染（v0.14） |
 | 23 | _hk_client/_hk_cfg | compaction | set_housekeeping（main 启动绑定一次） | summarize_messages（LLM 调用去向） | 家务绑定：只换摘要调用，不碰触发口径（v0.14） |
+| 24 | manager（sessions/_routes） | mcp | load_tools 建 / call_tool 读 / shutdown 清（_reset_for_test 同款收口） | /mcp 投影、tools/call 路由 | 模块级单例 MCPManager（mcp.py:499）；failed server 留册供 /mcp 显示原因（v0.15） |
+| 25 | ext_api | mcp | 模块级建一次 ExtensionAPI("mcp")，load_tools 经其 register_tool 落笔三表 | /status 工具来源标签 | 门面与 manager 成对；写的即第 8 行三表（v0.15） |
 

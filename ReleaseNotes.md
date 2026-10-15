@@ -50,18 +50,18 @@
   真 stdio 管道，零网络零 Node 依赖）；全仓 **17 套 250 项全绿**
   （pytest + standalone 双跑）
 
-### 学习要点
+### 学习要点（素材库 7.3）
 - **探测-回退是协议时代协商的最小解**：不确定对端说哪代方言，先发
   便宜的探测再按响应形态选会话；超时不是故障是信号——规范的 server
   对未知方法回 -32601，沉默的 legacy server 靠超时识别（官方 Inspector
   默认 legacy 同因）
-- **信任边界永远在 Host**：server 自报的 annotations 只是"hint 不是
-  保证"，映射到的是确认档位不是信任本身；无标注从严 write、SubAgent
-  默认拒绝是同一哲学——放权必须显式
+- **信任边界永远在 Host（宿主 CLI，即本 Agent）**：server 自报的
+  annotations 只是"hint 不是保证"，映射到的是确认档位不是信任本身；
+  无标注从严 write、SubAgent 默认拒绝是同一哲学——放权必须显式
 - **Windows 管道阻塞 IO 的现实**：没有 select 就用线程+队列（读线程
   塞行、请求方按 id 配对取）；.cmd shim 坑两则——spawn 前 shutil.which
-  解析全路径，退出 taskkill /T 树杀（孤儿孙进程握着 stdout 写端能让
-  stop() 挂死）
+  解析全路径，退出 taskkill /T /F 树杀（孤儿孙进程握着 stdout 写端能
+  让 stop() 挂死）
 
 ---
 

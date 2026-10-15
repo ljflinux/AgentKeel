@@ -33,7 +33,7 @@ v0.14 起多模型一句话：
 > **思考档与流水账档分离**
 > `LLM_PROFILES` 配多组端点，`/model` 运行时切"思考档"（会话级，
 > 像转发邮件一样轻——只改一个字符串）；压缩摘要钉在启动默认档。
-> 手动切换先行，"什么活派什么档"的自动分诊留给 v0.15。
+> 手动切换先行，"什么活派什么档"的自动分诊顺延待排。
 
 v0.15 起工具一句话：
 
@@ -112,8 +112,8 @@ python main.py --install-skill ./某技能 --force              # 同名冲突�
 - 无此文件 = MCP 整体关闭，零开销；**`.mcp.json` 已被 `.gitignore`
   覆盖**（env 字段可能写 key，同 `.env` 不入库）
 - 工具名命名空间化 `mcp__<server>__<tool>`；server 自报的 annotations
-  映射三级安全门（destructive→恒确认 / readOnly→自动放行 / 其余→默认
-  确认）——hints 不是保证，信任边界在确认门与沙箱
+  映射三级安全门（destructiveHint→恒确认 / readOnlyHint→自动放行 /
+  其余→默认确认）——hints 不是保证，信任边界在确认门与沙箱
 - 单 server 连接失败只跳过不拦启动；对话里 `/mcp` 查看连接状态、协议
   时代（modern/legacy）与工具清单，`/mcp <名>` 看单 server 详情
 - **SubAgent 默认不见 MCP 工具**：无白名单 soul 自动剥离 `mcp__*`
@@ -135,9 +135,10 @@ python main.py --install-skill ./某技能 --force              # 同名冲突�
 main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会话延续 + 退出归档（v0.7）；
                    每轮派发前过 L3 历史压缩（v0.8）；
                    CLI 单发 + run_turn 派发收口（v0.12）；
-                   _print_startup 启动开关面板（v0.13.3）
+                   _print_startup 启动开关面板（v0.13.3）；
+                   MCP 启动接入 + 三出口 shutdown（v0.15）
 commands.py        REPL 命令层（v0.13.4 从 main 拆出）：COMMANDS 注册表 +
-                   九个斜杠命令处理器 + /archive 共用的 archive_session +
+                   十一个斜杠命令处理器 + /archive 共用的 archive_session +
                    当前会话状态——机制与内容分家
 lineedit.py        终端输入工程（v0.12）：行编辑（↑↓历史/←→光标）+ 双击 ESC
                    中断监听 + suspended() 让路原语；无终端环境降级 input()
@@ -160,6 +161,7 @@ console.py         输出工程（v0.11）：Spinner 等待动画（帧集随 st
 skills.py          Skills 能力层（v0.13）：SKILL.md 宽容解析 + 渐进式披露
                    （元数据常驻/load_skill 载正文）+ installer（目录/zip/
                    git URL 三通道，staging 原子落位）
+mcp.py             MCP 客户端（v0.15）：.mcp.json 双代协商 + 工具注册 + /mcp 投影
 skills/            技能库：release-notes（纯指导型 SOP）/
                    loc-report（带捆绑脚本，确定性统计活交给代码）
 data/              记忆库 agentkeel.db（运行时生成，已 gitignore）

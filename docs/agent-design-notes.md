@@ -1690,7 +1690,7 @@ check_dangerous 在确认门之前、任何档位都拦，guard 扩展降级为�
   6. 审计日志要不要独立于会话存档
   7. 图书叙事：用"给 Agent 加 sudo"作比喻吗
 
-### 7.3 MCP 与 Skills 能力设计 —— 全毕业 ✅（Skills v0.13 → 见 5.8；MCP v0.15 → 见下方落答与设计文档）
+### 7.3 MCP 与 Skills 能力设计 —— 全毕业 ✅（Skills v0.13 → 见 5.8；MCP v0.15 → 见下方已回答与设计文档）
 - **范围**：从本地双注册表演进到 MCP 协议接入外部工具服务器；Skills 作为
   程序性知识的载体
 - **接口点**：tools.py 双注册表是"硬编码注册表 → 协议化接入"的活教材
@@ -1704,10 +1704,10 @@ check_dangerous 在确认门之前、任何档位都拦，guard 扩展降级为�
 - **✅ 已回答（MCP，v0.15，2026-10-15）**：五问全部落答，完整设计与
   协议事实基线（自官方规范逐条核实、含来源清单）见
   `docs/superpowers/specs/2026-10-15-mcp-client-design.md`：
-  1. MCP client 最小方法集 → legacy 三步握手（initialize →
-     notifications/initialized）+ tools/list + tools/call；modern 代
-     换 server/discover 探测 + 每请求 _meta 盖章（protocolVersion/
-     客户端能力/客户端身份）
+  1. MCP client 最小方法集 → legacy 三步握手（initialize → 收
+     serverInfo/capabilities → notifications/initialized）+ tools/list
+     + tools/call；modern 换用 server/discover 探测 + 每请求 _meta
+     盖章（protocolVersion/客户端能力/客户端身份）
   2. 远程 schema 与本地 TOOL_SCHEMA 合并 → 命名空间化
      `mcp__<server>__<tool>`（防撞名 + 模型从名字知来源）+
      extensions.register_tool 全量并入三表——schema 固定税如实记
