@@ -1999,4 +1999,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
    2 条用例（4→6），下游全部累计 Expected（如 Task 13 的 239/28）整体 +2 偏移，且旧
    基线本身存在内部矛盾——不做批量平移。约定：各 Task 绿态步骤跑出的真实总数与计划
    Expected 不符时，在同一 commit 里顺手把该行计数改对（天然收敛到真实值）。
+6. **T4 终审非阻塞建议（挂账，T15 前可加固）**：shim 树杀测试只钉「stop() 快速返回」
+   未钉「树真死」（/T 误删时孤儿静默回归而测试仍绿）——T15 live 冒烟的 tasklist 残留
+   核查是天然终检；如需提前加固，补 marker 存活断言或以启动 flag 文件替代 0.5s 养树。
+   同族可选：taskkill 的 FileNotFoundError/TimeoutExpired 一行封口（Windows 上概率趋零）。
 
