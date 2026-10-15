@@ -528,7 +528,7 @@ def test_tools_for_soul_whitelist_mcp_survives_max_depth():
     # （v0.13 教训），mcp._reset_for_test 只摘 mcp__*，摘不动它。
     mcp._reset_for_test()
     saved = (list(tools.TOOL_SCHEMA), dict(tools.TOOL_FUNCTIONS),
-             dict(tools.TOOL_PERMISSION))
+             dict(tools.TOOL_PERMISSION), dict(tools._TOOL_ORIGIN))
     try:
         _register_fake_mcp_tool()
         subagent.register()
@@ -542,6 +542,8 @@ def test_tools_for_soul_whitelist_mcp_survives_max_depth():
         tools.TOOL_FUNCTIONS.update(saved[1])
         tools.TOOL_PERMISSION.clear()
         tools.TOOL_PERMISSION.update(saved[2])
+        tools._TOOL_ORIGIN.clear()
+        tools._TOOL_ORIGIN.update(saved[3])
         mcp._reset_for_test()
 
 
