@@ -384,6 +384,90 @@ def test_manager_config_error_disables_mcp():
     assert "警告" in buf.getvalue()          # 一行警告，不崩主程序
 
 
+# ── 工具执行路径（Task 9）──────────────────────────────────────
+
+def _load_legacy_manager():
+    """测试公共步：挂 legacy 夹具并断言连上（era=legacy）——连接失败
+    在这里就炸，不把错误带到下游断言里变成谜语。"""
+    mcp._reset_for_test()
+    p = _write_config({"t": {"command": sys.executable,
+                             "args": [str(FIXTURES / "mcp_legacy_server.py")]}})
+    mcp.manager.load_tools(path=p)
+    assert mcp.manager.sessions["t"].era == "legacy"
+
+
+def test_call_roundtrip_via_execute_tool():
+    _load_legacy_manager()
+    try:
+        # read 级免确认——execute_tool 走既有确认门管道（内核零改动）
+        out = tools.execute_tool("mcp__t__echo", {"text": "你好"},
+                                 allowed_tools={"mcp__t__echo"})
+        assert out == "你好"
+    finally:
+        mcp._reset_for_test()
+
+
+def test_call_is_error_returns_text():
+    _load_legacy_manager()
+    try:
+        # boom 无标注 → write 级需确认：显式传 confirm（pytest 无 stdin，
+        # 不传会落到 _default_confirm 的 input() 直接 ERROR）
+        out = tools.execute_tool("mcp__t__boom", {},
+                                 confirm=lambda _d: True,
+                                 allowed_tools={"mcp__t__boom"})
+        # F5：server 侧工具错误是模型要观察的事实——文本回填，不抛异常
+        assert out.startswith("[MCP 工具错误]") and "boom 炸了" in out
+    finally:
+        mcp._reset_for_test()
+
+
+def test_call_unknown_tool_returns_text():
+    mcp._reset_for_test()
+    out = mcp.manager.call_tool("mcp__ghost__x", {})
+    assert out.startswith("[MCP 错误]")
+
+
+def test_call_after_server_death_returns_text():
+    _load_legacy_manager()
+    try:
+        sess = mcp.manager.sessions["t"]
+        sess._proc.kill()
+        sess._proc.wait(timeout=3)
+        out = tools.execute_tool("mcp__t__echo", {"text": "hi"},
+                                 allowed_tools={"mcp__t__echo"})
+        assert out.startswith("[MCP 错误]") and "已退出" in out
+    finally:
+        mcp._reset_for_test()
+
+
+def test_modern_call_stamps_meta():
+    mcp._reset_for_test()
+    p = _write_config({"m": {"command": sys.executable,
+                             "args": [str(FIXTURES / "mcp_modern_server.py")]}})
+    mcp.manager.load_tools(path=p)
+    try:
+        assert mcp.manager.sessions["m"].era == "modern"
+        out = tools.execute_tool("mcp__m__echo", {"text": "hi"},
+                                 allowed_tools={"mcp__m__echo"})
+        # 夹具把请求 _meta 的 protocolVersion 戳回显——每请求盖章的端到端证明
+        assert out == "hi [meta.pv=2026-07-28]"
+    finally:
+        mcp._reset_for_test()
+
+
+def test_server_request_gets_32601_rejection():
+    # server→client 的请求原语（spec §9/§11 边界）：-32601 回绝且会话不受扰
+    # （夹具 probe_client 先发 sampling/createMessage 请求，再把收到的回绝码回显）
+    _load_legacy_manager()
+    try:
+        out = tools.execute_tool("mcp__t__probe_client", {},
+                                 confirm=lambda d: True,
+                                 allowed_tools={"mcp__t__probe_client"})
+        assert out == "probe=-32601"
+    finally:
+        mcp._reset_for_test()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

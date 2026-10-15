@@ -1334,8 +1334,12 @@ def _adapt_tool(server_name: str, tool: dict) -> tuple[dict, str]:
 
 def _executor(mgr: "MCPManager", full_name: str):
     """工具执行器闭包（注册进 TOOL_FUNCTIONS 的那一个）——内核
-    execute_tool 零改动（load_skill 同款：表内执行器委托外层）。"""
-    def _call(arguments: dict) -> str:
+    execute_tool 零改动（load_skill 同款：表内执行器委托外层）。
+    签名 **arguments 对齐内核 dispatch 约定（TOOL_FUNCTIONS[name]
+    (**arguments)，delegate/load_skill 均参数名匹配）——T9 首次贯通
+    执行路径时发现 dict 单参形式 TypeError，随 T9 修正（计划所有者
+    裁决）。"""
+    def _call(**arguments) -> str:
         return mgr.call_tool(full_name, arguments)
     return _call
 
@@ -1592,7 +1596,7 @@ Expected: 新 6 个 FAIL（`call_tool` 不存在）
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 29 个 PASS
+Expected: 31 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
 Expected: 全绿
 

@@ -316,6 +316,11 @@ class _Session:
                       .get("tools", []))
         return self.tools
 
+    def call(self, tool: str, arguments: dict) -> dict:
+        return self.request("tools/call",
+                            {"name": tool, "arguments": arguments},
+                            timeout=self.call_timeout)
+
     # ── 双代握手（spec §6 状态机）──
     def handshake(self) -> None:
         """双代 auto（Inspector 同款，spec §6）：探 server/discover
@@ -389,8 +394,12 @@ def _adapt_tool(server_name: str, tool: dict) -> tuple[dict, str]:
 
 def _executor(mgr: "MCPManager", full_name: str):
     """工具执行器闭包（注册进 TOOL_FUNCTIONS 的那一个）——内核
-    execute_tool 零改动（load_skill 同款：表内执行器委托外层）。"""
-    def _call(arguments: dict) -> str:
+    execute_tool 零改动（load_skill 同款：表内执行器委托外层）。
+    签名 **arguments 对齐内核 dispatch 约定（TOOL_FUNCTIONS[name]
+    (**arguments)，delegate/load_skill 均参数名匹配）——T9 首次贯通
+    执行路径时发现 dict 单参形式 TypeError，随 T9 修正（计划所有者
+    裁决）。"""
+    def _call(**arguments) -> str:
         return mgr.call_tool(full_name, arguments)
     return _call
 
@@ -442,6 +451,27 @@ class MCPManager:
                 self._routes[full] = (name, raw["name"])
                 registered.append(schema)
         return registered
+
+    def call_tool(self, full_name: str, arguments: dict) -> str:
+        """执行 mcp__<server>__<tool>：路由 → tools/call → content 拼
+        文本。isError 与一切故障都返回文本（F5：工具失败以错误字符串
+        给模型）；tool 消息配对由内核保证（I1），本方法从不断言崩循环。"""
+        route = self._routes.get(full_name)
+        if route is None:
+            return f"[MCP 错误] 工具 {full_name} 未注册"
+        server, raw_name = route
+        sess = self.sessions.get(server)
+        if sess is None or sess.error:
+            return f"[MCP 错误] server {server} 不可用"
+        try:
+            result = sess.call(raw_name, arguments)
+        except McpError as e:
+            return f"[MCP 错误] {e}"
+        text = "\n".join(c.get("text", "") for c in result.get("content", [])
+                         if isinstance(c, dict))
+        if result.get("isError"):
+            return f"[MCP 工具错误] {text}"
+        return text
 
     def shutdown(self) -> None:
         """杀全部 server 子进程并清路由（退出路径调用；幂等）。"""
