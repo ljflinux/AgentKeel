@@ -334,6 +334,13 @@ def test_adapt_tool_levels():
     assert lvl == "write"
 
 
+def test_adapt_tool_non_dict_annotations_tolerated():
+    # 畸形 server 把 annotations 发成字符串——按无标注从严 write，不炸整表
+    schema, level = mcp._adapt_tool("s", {"name": "x", "annotations": "oops"})
+    assert level == "write"
+    assert schema["function"]["name"] == "mcp__s__x"
+
+
 def test_manager_loads_legacy_tools():
     p = _write_config({"t": {"command": sys.executable,
                              "args": [str(FIXTURES / "mcp_legacy_server.py")]}})
@@ -346,6 +353,7 @@ def test_manager_loads_legacy_tools():
         assert tools.TOOL_PERMISSION["mcp__t__echo"] == "read"    # readOnlyHint
         assert tools.TOOL_PERMISSION["mcp__t__boom"] == "write"   # 无标注从严
         assert tools._TOOL_ORIGIN["mcp__t__echo"] == "mcp"
+        assert mcp.manager._routes["mcp__t__echo"] == ("t", "echo")   # 路由表：T9 call_tool 的命脉
         sess = mcp.manager.sessions["t"]
         assert sess.era == "legacy" and sess.error is None
     finally:

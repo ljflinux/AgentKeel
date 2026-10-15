@@ -1245,6 +1245,13 @@ def test_adapt_tool_levels():
     assert lvl == "write"
 
 
+def test_adapt_tool_non_dict_annotations_tolerated():
+    # 畸形 server 把 annotations 发成字符串——按无标注从严 write，不炸整表
+    schema, level = mcp._adapt_tool("s", {"name": "x", "annotations": "oops"})
+    assert level == "write"
+    assert schema["function"]["name"] == "mcp__s__x"
+
+
 def test_manager_loads_legacy_tools():
     p = _write_config({"t": {"command": sys.executable,
                              "args": [str(FIXTURES / "mcp_legacy_server.py")]}})
@@ -1257,6 +1264,7 @@ def test_manager_loads_legacy_tools():
         assert tools.TOOL_PERMISSION["mcp__t__echo"] == "read"    # readOnlyHint
         assert tools.TOOL_PERMISSION["mcp__t__boom"] == "write"   # 无标注从严
         assert tools._TOOL_ORIGIN["mcp__t__echo"] == "mcp"
+        assert mcp.manager._routes["mcp__t__echo"] == ("t", "echo")   # 路由表：T9 call_tool 的命脉
         sess = mcp.manager.sessions["t"]
         assert sess.era == "legacy" and sess.error is None
     finally:
@@ -1306,7 +1314,9 @@ def _adapt_tool(server_name: str, tool: dict) -> tuple[dict, str]:
     只是确认档位，信任边界永远在 Host 的确认门与沙箱。
     """
     name = f"mcp__{server_name}__{tool.get('name', '')}"
-    ann = tool.get("annotations") or {}
+    ann = tool.get("annotations")
+    if not isinstance(ann, dict):
+        ann = {}                 # 畸形 server 的字符串标注：按无标注从严
     if ann.get("destructiveHint") is True:
         level = "execute"
     elif ann.get("readOnlyHint") is True:
@@ -1343,7 +1353,8 @@ class MCPManager:
 
     def load_tools(self, path: Path | None = None) -> list[dict]:
         """读配置 → 逐 server 连接+握手+发现+注册。返回已注册 schema 的
-        投影（供启动横幅与测试断言）。幂等：重复调用先清场。"""
+        投影（供启动横幅与测试断言）。重复调用先清会话与路由（核心三表不动
+        ——v0.15 无重载路径，改配置需重启）。"""
         self.shutdown()
         try:
             cfg_all = load_config(path or CONFIG_PATH)
@@ -1370,7 +1381,7 @@ class MCPManager:
                 schema, level = _adapt_tool(name, raw)
                 full = schema["function"]["name"]
                 if full in self._routes:
-                    continue                    # 防御：理论不可达（名含 server）
+                    continue                    # 同表重复 / 极端名撞车：先到先得
                 ext_api.register_tool(schema, _executor(self, full),
                                       permission=level)
                 self._routes[full] = (name, raw["name"])
@@ -1433,7 +1444,7 @@ def _reset_for_test() -> None:
 - [ ] **Step 4: 跑测试确认通过 + 全套件回归**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 24 个 PASS
+Expected: 25 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
 Expected: 全绿
 
