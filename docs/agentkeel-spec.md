@@ -350,6 +350,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I25 | 【v0.13】捆绑脚本无特权：skills/ 内脚本执行必经 bash 确认门与危险命令清单，安装不授予任何执行豁免——"安装放行知识，不放行执行" | 单测（skills/ 路径不出现在任何豁免清单 + 确认回调照触达） |
 | I26 | 【v0.13】install 只增不覆盖：目标目录已存在 → 拒绝并提示 --force；--force 是唯一覆盖通道，覆盖前不删除旧内容直至新内容就绪 | 单测（冲突拒绝文案 + --force 覆盖成功） |
 | I27 | 【v0.13】skills/ 前缀例外仅限 read 级：_ensure_in_workspace 的放行只作用于 read 级工具；write/execute 类目标路径校验不豁免 | 单测（read_file 读 skills/ 放行 + write_file 写 skills/ 拒绝 + 权限表核对） |
+| I28 | 【v0.15】管理面不静默：REPL 管理命令与连接失败必须有可见输出（/mcp 对空配置、failed server、未知名称都返回文案）——循环侧的 I4（终止必产出显式结果）不覆盖管理面，本版补位 | 单测（test_status_report_empty 空配置文案 + test_status_report_lists_failed_server failed 行与未协商详情 + test_status_report_lists_servers_and_tools 内 status_report("ghost") 未知名文案） |
 
 
 ## 13. Acceptance Criteria
@@ -501,7 +502,51 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 【v0.14】命名档案制：多 LLM 配置 + /model 运行时切换 ✅（2026-10-14
 批准并当日实现——LLM_PROFILES 多组端点 + /model、--model 切换"思考档"
 + 压缩摘要固定启动默认档（家务绑定）+ delegate 轮边界跟随；详见下方
-设计定稿；离线单测全仓 16 套 211 项全绿，pytest + standalone 双跑）。
+设计定稿；离线单测全仓 16 套 211 项全绿，pytest + standalone 双跑）→
+【v0.15】MCP 双代 stdio 客户端：.mcp.json 多 server 工具接入 ✅
+（2026-10-15 设计批准并当日实现——探测-回退双代协商 + annotations
+映射三级安全门 + /mcp 管理命令 + SubAgent 默认拒绝 MCP 工具；详见
+下方设计定稿与设计文档；离线单测全仓 17 套 250 项全绿，pytest +
+standalone 双跑）。
+
+【v0.15 设计定稿】✅（2026-10-15 批准并当日实现）：完整设计见
+docs/superpowers/specs/2026-10-15-mcp-client-design.md（协议事实
+基线 2026-10-15 自官方规范逐条核实，含来源清单）。教学定位与 v0.13
+对仗：**Skills 讲知识无限，MCP 讲工具无限**——工具表不再硬编码，
+server 进程自己声明工具、client 运行时发现并调用：
+- **mcp.py 单模块，组装层 L2**：手写最小客户端不引入官方 SDK（D1，
+  协议机制亲手写才讲得清）；load_tools 内部经 extensions.register_tool
+  三表原子注册（与 subagent 同款：内置功能走扩展通道），execute_tool
+  内核零改动（load_skill 同款先例：表内执行器委托外层）
+- **双代 auto 三分支（D2，官方 Inspector 同款）**：每 server 独立协商
+  ——探 server/discover（modern 盖章，3s 短超时）→ ①正常响应 =
+  modern 会话（此后每请求 _meta 携带 protocolVersion/客户端能力/身份）；
+  ②JSON-RPC 错误（规范旧 server 的 -32601）→ 回退 legacy；③超时
+  （沉默的旧 server）→ 同②。legacy = initialize 三步握手
+  （protocolVersion 报 2025-06-18 → 收 serverInfo/capabilities → 发
+  notifications/initialized）；回退路径上迟到的 discover 响应由请求
+  id 配对天然丢弃，无需对账
+- **annotations 映射三级安全门（D5，从严默认）**：destructiveHint:
+  true → execute（恒确认）、readOnlyHint:true → read（自动放行）、
+  其余/无标注 → write（默认确认）——hints 不是保证，映射到的是确认
+  档位不是信任本身，信任边界永远在 Host 的确认门与沙箱；无标注按
+  write 而非未登记工具的缺省 execute：生态工具全不可豁免会废掉白名单
+  语义。工具名命名空间化 `mcp__<server>__<tool>`（防撞名 + 模型从
+  名字知来源）
+- **tools-only 边界（D4）**：Resources / Prompts 不做——知识注入已有
+  Skills 承担，Resources 与其重叠；server→client 的全部请求原语
+  （sampling/roots/elicitation 等）一律 -32601 回绝
+- **/mcp 管理命令 + 管理面不静默（I28 本版新增）**：无参 = server
+  列表（协议时代/状态/工具数 + 每工具安全级别）；带名 = 单 server
+  详情（握手结果/能力/stderr 环形缓冲尾部）；空配置、失败原因、未知
+  名称都返回文案——循环侧 I4 不覆盖管理面，本版补位
+- **SubAgent 默认拒绝 MCP 工具**：无白名单 soul 剥离 mcp__*（外部
+  server 的工具面不可预知，放权必须显式）；soul 白名单显式写 mcp__
+  名才放开（allowed_tools 硬校验天然兼容，幻觉调用照拒）
+- **明确不做**：官方 SDK（对照素材不进代码）/ HTTP 传输与 OAuth
+  （stdio only）/ Resources-Prompts 原语 / 断线重连（重启会话即可）/
+  schema 固定税瘦身（素材库 5.9 挂账）/ server 工具变更跟随
+  （tools/list_changed 不订阅）
 
 【v0.14 设计定稿】✅（2026-10-14 批准并当日实现）：用户有 GLM 与 MiniMax
 两个 token 计划，要求像 Claude Code 一样 /model 切换。范围决策：**先手动

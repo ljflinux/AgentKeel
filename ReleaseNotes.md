@@ -9,6 +9,62 @@
 
 ---
 
+## v0.15 — MCP 双代 stdio 客户端：工具无限（2026-10-15）
+
+主题一句话：**MCP 双代 stdio 客户端——工具无限，与 Skills 的"知识无限"
+对仗**。工具表不再硬编码：server 进程自己声明工具，client 运行时发现
+并调用。v0.13 拍板"只做 Skills（MCP 顺延）"、v0.14 让位于 /model，
+本版立项并当日实现。不引入官方 SDK，mcp.py 单模块手写最小客户端；
+协议事实基线自官方规范逐条核实，完整设计见
+`docs/superpowers/specs/2026-10-15-mcp-client-design.md`。
+
+### 变更
+- **① `.mcp.json` 配置多 server**：项目根一份配置（与 Claude Code
+  同构），字段 command（必填）/ args / env / cwd；多 server 是 map
+  天然支持 N 个；无此文件 = MCP 整体关闭零开销（等价 v0.14 行为）；
+  单 server 连接失败跳过不拦启动，原因在 /mcp 可见；.gitignore 已含
+  .mcp.json（env 字段可能写 key）
+- **② 双代 auto 协商（官方 Inspector 同款）**：每 server 独立——探
+  server/discover（modern 盖章，3s 短超时），正常响应 = modern 会话
+  （此后每请求 _meta 携带 protocolVersion/客户端能力/身份）；JSON-RPC
+  错误或超时（沉默的旧 server）回退 legacy initialize 三步握手；迟到
+  的 discover 响应由请求 id 配对天然丢弃。stdio 传输显式 UTF-8，
+  server 的 stderr 进环形缓冲不刷屏（/mcp 详情可看）
+- **③ annotations 映射三级安全门（从严默认）**：destructiveHint:true→
+  execute（恒确认）、readOnlyHint:true→read（自动放行）、其余/无标注
+  →write（默认确认）——hints 不是保证，映射到的是确认档位不是信任
+  本身；工具名命名空间化 `mcp__<server>__<tool>` 经
+  extensions.register_tool 三表注册（mcp.py 是 L2 组装层，
+  execute_tool 内核零改动）
+- **④ /mcp 管理命令**：无参 = server 列表（协议时代/状态/工具数 +
+  每工具安全级别）；带名 = 单 server 详情（握手结果/能力/stderr
+  尾部）；空配置、失败原因、未知名称都返回文案——管理面不静默
+  （SPEC 新增不变量 I28）
+- **⑤ SubAgent 默认拒绝 MCP 工具**：无白名单 soul 自动剥离 mcp__*
+  （外部 server 的工具面不可预知，放权必须显式）；soul 白名单显式写
+  mcp__ 名才放开；main 三个出口统一 mcp.shutdown() 树杀子进程
+- **⑥ 测试**：tests/test_mcp_offline.py 39 项（配置解析/双代握手
+  三分支/超时/notification 跳过/annotations 映射/命名空间注册/
+  tools_for_soul 剥离与白名单放开/status_report 三态/tools/call
+  错误回填），配自写双代夹具 server（tests/fixtures/ ×2，真 spawn
+  真 stdio 管道，零网络零 Node 依赖）；全仓 **17 套 250 项全绿**
+  （pytest + standalone 双跑）
+
+### 学习要点
+- **探测-回退是协议时代协商的最小解**：不确定对端说哪代方言，先发
+  便宜的探测再按响应形态选会话；超时不是故障是信号——规范的 server
+  对未知方法回 -32601，沉默的 legacy server 靠超时识别（官方 Inspector
+  默认 legacy 同因）
+- **信任边界永远在 Host**：server 自报的 annotations 只是"hint 不是
+  保证"，映射到的是确认档位不是信任本身；无标注从严 write、SubAgent
+  默认拒绝是同一哲学——放权必须显式
+- **Windows 管道阻塞 IO 的现实**：没有 select 就用线程+队列（读线程
+  塞行、请求方按 id 配对取）；.cmd shim 坑两则——spawn 前 shutil.which
+  解析全路径，退出 taskkill /T 树杀（孤儿孙进程握着 stdout 写端能让
+  stop() 挂死）
+
+---
+
 ## v0.14 — 命名档案制：多 LLM 配置 + /model 切换（2026-10-14）
 
 用户之问：有 GLM 与 MiniMax 两个 token 计划，能不能像 Claude Code 一样

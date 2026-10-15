@@ -1690,7 +1690,7 @@ check_dangerous 在确认门之前、任何档位都拦，guard 扩展降级为�
   6. 审计日志要不要独立于会话存档
   7. 图书叙事：用"给 Agent 加 sudo"作比喻吗
 
-### 7.3 MCP 与 Skills 能力设计 —— Skills 半毕业 ✅（v0.13）→ 见 5.8 完整实现记录
+### 7.3 MCP 与 Skills 能力设计 —— 全毕业 ✅（Skills v0.13 → 见 5.8；MCP v0.15 → 见下方落答与设计文档）
 - **范围**：从本地双注册表演进到 MCP 协议接入外部工具服务器；Skills 作为
   程序性知识的载体
 - **接口点**：tools.py 双注册表是"硬编码注册表 → 协议化接入"的活教材
@@ -1701,14 +1701,51 @@ check_dangerous 在确认门之前、任何档位都拦，guard 扩展降级为�
   格式 = Anthropic 开放标准 SKILL.md（frontmatter 元数据 + Markdown SOP
   正文 + 可选捆绑资源），触发 = 元数据常驻 + load_skill 按需装载，
   完整设计与实现纪要见 5.8
-- **待 brainstorm（MCP，v0.14）**：
-  1. MCP client 最小实现要哪些方法（initialize / tools/list / tools/call）
-  2. 远程工具的 schema 与本地 TOOL_SCHEMA 怎么合并
-  3. 远程工具失败/超时的容错与本地工具有什么不同
-  4. 安全：接入第三方 MCP server 的信任边界（衔接 7.2；skills 的
-     "安装即信任声明"是现成参照系）
-  5. 图书叙事："从 5 个工具到无限工具"的扩张故事线（skills 讲知识
-     无限，MCP 讲工具无限——两章对仗）
+- **✅ 已回答（MCP，v0.15，2026-10-15）**：五问全部落答，完整设计与
+  协议事实基线（自官方规范逐条核实、含来源清单）见
+  `docs/superpowers/specs/2026-10-15-mcp-client-design.md`：
+  1. MCP client 最小方法集 → legacy 三步握手（initialize →
+     notifications/initialized）+ tools/list + tools/call；modern 代
+     换 server/discover 探测 + 每请求 _meta 盖章（protocolVersion/
+     客户端能力/客户端身份）
+  2. 远程 schema 与本地 TOOL_SCHEMA 合并 → 命名空间化
+     `mcp__<server>__<tool>`（防撞名 + 模型从名字知来源）+
+     extensions.register_tool 全量并入三表——schema 固定税如实记
+     边界（挂载 server 的全部工具定义每轮都背），瘦身仍挂账 5.9
+  3. 容错差异 → 超时是协议的一部分（探测超时即回退信号——沉默的旧
+     server 不回 -32601）；请求按 id 配对，陈旧响应天然丢弃；一切
+     故障以错误文本回模型（F5），tool 配对不断（I1）
+  4. 信任边界 → annotations 映射三级安全门（destructiveHint→execute /
+     readOnlyHint→read / 其余→write）+ 从严默认；hints 不是保证——
+     映射到的是确认档位不是信任本身，边界永远在 Host 的确认门与沙箱
+     （7.2 的"确认门"原样复用，MCP 不新增信任面）
+  5. 图书叙事 → "从 5 个工具到无限工具"与 Skills 的"知识无限"对仗
+     成章：Skills 接住的是整个知识生态（含 SKILL.md 的文件夹），MCP
+     接住的是整个工具生态（任何语言写的 server），两章对仗成立
+
+#### v0.15 教材点（素材向，2026-10-15）
+
+1. **探测-回退模式（probe-and-fallback）**：不确定对端说哪代方言，
+   先发一个便宜的探测再按响应形态选会话——探 `server/discover` 得
+   正常响应走 modern，JSON-RPC 错误或超时回退 legacy initialize
+   （官方 Inspector 的 Protocol Era "auto" 同款）。
+2. **超时是协议的一部分**：规范的 server 对未知方法必须回 -32601，
+   不规范的 server 沉默——3s 探测超时是识别沉默 legacy server 的
+   唯一信号（官方 Inspector 默认 legacy 同因：discover 探测对沉默的
+   legacy stdio server 会卡死）。
+3. **线程 + 队列是 Windows 管道阻塞 IO 的唯一跨平台解**：Windows
+   管道没有 select——读线程把 stdout 每行塞进队列，请求方带超时取
+   队列按 id 配对；请求严格串行（ReAct 本就串行调工具），最简实现
+   就是诚实实现。
+4. **npx/uvx 的 .cmd shim 坑**：Windows 的 CreateProcess 不解析
+   .cmd shim——spawn 前 shutil.which 解析全路径再入参数列表；退出要
+   taskkill /T /F 树杀（真 server 是 shim 的孙进程，terminate 只杀
+   中间层，孤儿握着 stdout 写端能让 stop() 挂死）。
+5. **两代协议并存的生态现实（Inspector protocol eras）**：MCP 规范
+   按日期版本化，2026-07-28 是代际分界（无状态化，server/discover
+   取代 initialize 握手）；官方 Inspector 有一等设置 Protocol Era
+   （legacy/auto/modern）且默认 legacy——"client 必须双代兼容"不是
+   过度设计，是官方承认的生态现实。
 
 ### 7.4 Prompt 资产化（从代码中独立）
 - **范围**：把硬编码在 .py 里的 prompt 字符串常量抽到独立文件（如 `prompts/*.md`），

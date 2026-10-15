@@ -35,6 +35,13 @@ v0.14 起多模型一句话：
 > 像转发邮件一样轻——只改一个字符串）；压缩摘要钉在启动默认档。
 > 手动切换先行，"什么活派什么档"的自动分诊留给 v0.15。
 
+v0.15 起工具一句话：
+
+> **Skills 讲知识无限，MCP 讲工具无限**
+> 项目根一份 `.mcp.json` 接入整个 MCP 生态——server 进程自己声明
+> 工具，client 运行时发现并调用；`mcp__<server>__<tool>` 命名空间化
+> 经三级安全门入表，SubAgent 默认不见、白名单显式放开。
+
 ## 快速开始
 
 ```bash
@@ -85,6 +92,33 @@ python main.py --install-skill ./某技能 --force              # 同名冲突�
 装完下一轮对话即生效（`/skills` 看清单与装载计数；对话里也可以
 `/skill install <来源>`）。技能是指令+代码，首次使用前建议先读一遍
 `skills/<名字>/` 的内容确认来源可信。
+
+**接入 MCP server**（v0.15）：Skills 讲"知识无限"，MCP 讲"工具无限"。
+项目根放一份 `.mcp.json`（与 Claude Code 配置同构），启动时逐 server
+连接（双代协议自动协商）并把工具并入工具表：
+
+```json
+{
+  "mcpServers": {
+    "fetch": { "command": "uvx", "args": ["mcp-server-fetch"] },
+    "fs":    { "command": "npx",
+               "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:/somewhere"] }
+  }
+}
+```
+
+- 字段：`command`（必填）/ `args` / `env`（追加环境变量，可能写 key）/
+  `cwd`（可选）；多 server 是 map，天然支持 N 个
+- 无此文件 = MCP 整体关闭，零开销；**`.mcp.json` 已被 `.gitignore`
+  覆盖**（env 字段可能写 key，同 `.env` 不入库）
+- 工具名命名空间化 `mcp__<server>__<tool>`；server 自报的 annotations
+  映射三级安全门（destructive→恒确认 / readOnly→自动放行 / 其余→默认
+  确认）——hints 不是保证，信任边界在确认门与沙箱
+- 单 server 连接失败只跳过不拦启动；对话里 `/mcp` 查看连接状态、协议
+  时代（modern/legacy）与工具清单，`/mcp <名>` 看单 server 详情
+- **SubAgent 默认不见 MCP 工具**：无白名单 soul 自动剥离 `mcp__*`
+  （外部 server 的工具面不可预知，放权必须显式）；soul 白名单显式写
+  `mcp__` 名才放开
 
 ## 运行入口
 
@@ -170,6 +204,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.13.3 | 启动开关面板——[switches] 七项变量开关（沙箱/审批/输出/迭代/压缩/技能/扩展）启动一次看清 |
 | v0.13.4 | 结构审计轮——依赖方向断言（L0-L3 分层）+ 可变状态登记表 + main.py 拆出 commands.py |
 | v0.14 | 命名档案制——LLM_PROFILES 多组端点、/model 与 --model 运行时切换、压缩摘要固定启动默认档 |
+| v0.15 | MCP 双代 stdio 客户端——.mcp.json 多 server 工具接入、探测-回退双代协商、annotations 三级安全门、/mcp 管理命令 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 
