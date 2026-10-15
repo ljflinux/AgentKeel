@@ -506,7 +506,7 @@ delegate 派活，深度 1，register() = 7.6 Extensions 原型位；open questi
 【v0.15】MCP 双代 stdio 客户端：.mcp.json 多 server 工具接入 ✅
 （2026-10-15 设计批准并当日实现——探测-回退双代协商 + annotations
 映射三级安全门 + /mcp 管理命令 + SubAgent 默认拒绝 MCP 工具；详见
-下方设计定稿与设计文档；离线单测全仓 17 套 250 项全绿，pytest +
+下方设计定稿与设计文档；离线单测全仓 17 套 251 项全绿，pytest +
 standalone 双跑）。
 
 【v0.15 设计定稿】✅（2026-10-15 批准并当日实现）：完整设计见

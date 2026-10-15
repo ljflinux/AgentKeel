@@ -1914,12 +1914,12 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - [ ] **Step 1: pytest 全套件**
 
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
-Expected: 全绿（v0.14 收官时 16 套 211 用例 + 本版新增 39 = 250，如有出入查明再继续）
+Expected: 全绿（v0.14 收官时 16 套 211 用例 + 本版新增 40 = 251，含终审修复回归 1 项，如有出入查明再继续）
 
 - [ ] **Step 2: 新测试文件 standalone 双跑**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 39 个 PASS，退出码 0
+Expected: 40 个 PASS，退出码 0
 
 - [ ] **Step 3: 结构闸门 standalone**
 

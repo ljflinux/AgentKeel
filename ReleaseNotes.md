@@ -43,11 +43,11 @@
 - **⑤ SubAgent 默认拒绝 MCP 工具**：无白名单 soul 自动剥离 mcp__*
   （外部 server 的工具面不可预知，放权必须显式）；soul 白名单显式写
   mcp__ 名才放开；main 三个出口统一 mcp.shutdown() 树杀子进程
-- **⑥ 测试**：tests/test_mcp_offline.py 39 项（配置解析/双代握手
+- **⑥ 测试**：tests/test_mcp_offline.py 40 项，含终审修复回归 1 项（配置解析/双代握手
   三分支/超时/notification 跳过/annotations 映射/命名空间注册/
   tools_for_soul 剥离与白名单放开/status_report 三态/tools/call
   错误回填），配自写双代夹具 server（tests/fixtures/ ×2，真 spawn
-  真 stdio 管道，零网络零 Node 依赖）；全仓 **17 套 250 项全绿**
+  真 stdio 管道，零网络零 Node 依赖）；全仓 **17 套 251 项全绿**
   （pytest + standalone 双跑）
 
 ### 学习要点（素材库 7.3）
