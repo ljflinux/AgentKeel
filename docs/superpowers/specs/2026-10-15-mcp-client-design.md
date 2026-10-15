@@ -8,7 +8,7 @@
 
 ## 1. 背景与目标
 
-AgentKeel 的工具表至今是硬编码三表（`TOOL_SCHEMA` / `TOOL_FUNCTIONS` / allowed 校验），
+AgentKeel 的工具表至今是硬编码三表（`TOOL_SCHEMA` / `TOOL_FUNCTIONS` / `TOOL_PERMISSION`），
 加一个工具就要改一行代码。MCP（Model Context Protocol）是「工具无限」的行业事实标准协议：
 server 进程自己声明工具、client 在运行时发现并调用。v0.15 让 AgentKeel 成为 MCP client，
 教学定位与 v0.13 Skills 对仗——**Skills 讲知识无限，MCP 讲工具无限**。
@@ -58,7 +58,7 @@ MCP 规范在 2026-07-28 发生代际更替，野外新旧两代 server 并存�
 | D2 | **双代 auto**：探 `server/discover`，非 modern 结果回退 `initialize`（Inspector auto 同款） | 兼容面最大（野外主流是 legacy），「协议时代协商」本身是教材 |
 | D3 | **UX 蓝本 = Claude Code**：`.mcp.json` 配置 + 单命令 `/mcp` 管理 + 工具自动并入工具表 | 与 /model 对标 Claude Code 的既有方法论一致；读者迁移零成本 |
 | D4 | **tools-only**：Resources / Prompts 不做 | 知识注入已有 Skills 承担，Resources 与其重叠；克制延续 v0.13 拍板 |
-| D5 | **annotations 映射 + 默认最严**：`readOnlyHint:true`→read；`destructiveHint:true`→execute；其余/无标注→write | 协议原生信任信号；hints 不是保证——映射到的是「确认档位」不是信任本身，信任边界永远在 Host |
+| D5 | **annotations 映射 + 从严默认**：`readOnlyHint:true`→read；`destructiveHint:true`→execute；其余/无标注→write（从严需确认档） | 协议原生信任信号；hints 不是保证——映射到的是「确认档位」不是信任本身，信任边界永远在 Host。无标注按 write 而非未登记工具的缺省 execute：生态工具全不可豁免会废掉白名单语义 |
 
 ## 4. 架构：`mcp.py` 单模块
 
@@ -82,6 +82,10 @@ class MCPManager:
 - 超时常量定义在模块顶部：探测 `DISCOVER_TIMEOUT = 3` 秒；工具调用 `CALL_TIMEOUT = 120` 秒。
 - 响应行长度上限（如 10 MB）防失控 server 撑爆内存——超限按协议错误处理。
 - `shutdown()`：terminate 全部子进程，REPL / CLI 退出路径调用。
+- **接线点**：`load_tools()` 在 main.py 启动序列 `extensions.load_all` 之后、REPL
+  循环之前调用；`shutdown()` 挂 REPL quit 与 CLI 单发任务两个出口。
+- **结构闸门**：`mcp.py` 须在 `tests/test_structure_offline.py` 的 `LAYERS` 登记为
+  L1（与 tools 同层；commands L2 → mcp L1 依赖方向合法）——新根级 .py 忘登记当场红。
 
 ## 5. 配置面：`.mcp.json`（项目根）
 
@@ -116,12 +120,15 @@ spawn 子进程（stdio 管道；stderr 捕获进环形缓冲 ~200 行，不刷�
         legacy 握手: initialize(protocolVersion="2025-06-18",
                     capabilities={}, clientInfo={name:"agentkeel", version:"0.15.0"})
         → 收 serverInfo/capabilities → 发通知 notifications/initialized
-        → 若 initialize 也超时/失败 → 标记 failed，原因进 /mcp（I4 不静默）
+        → 若 initialize 也超时/失败 → 标记 failed，原因进 /mcp（管理面不静默）
 ```
 
 - **传输层两代一份**：逐行读，跳过 notification 行（无 `id` 的消息），请求-响应按
   `id` 配对；同步阻塞式——ReAct 本就串行调工具，不需要并发会话。
-- **编码**：子进程 stdin/stdout 显式 UTF-8（Windows 默认编码不可信，PYTHONUTF8 同款教训）。
+- **编码**：子进程 stdin/stdout 显式 UTF-8（Windows 默认编码不可信，PYTHONUTF8 同款
+  教训）；stdout 字节解码 `errors="replace"`（server 侧输出不可控）。
+- **Windows spawn 注意**：`npx`/`uvx` 是 .cmd shim，spawn 前用 `shutil.which`
+  解析全路径再入参数列表。
 - **教材点**：探测-回退模式（probe-and-fallback）、超时是协议协商的一部分、
   -32601 的语义（规范 server 对未知方法必须回错——不规范的沉默 server 靠超时兜底）。
 
@@ -138,12 +145,20 @@ spawn 子进程（stdio 管道；stderr 捕获进环形缓冲 ~200 行，不刷�
   | 其余 / 无标注 | write | 默认确认（AGENT_AUTO_APPROVE 白名单可免） |
 
   危险命令黑名单针对 bash 命令串，对 MCP 工具不适用（诚实边界）。
-- **并入管道**：走三表原子注册的现成落点——schema 进 `TOOL_SCHEMA`、执行器进
-  `TOOL_FUNCTIONS`、allowed 校验同步；`execute_tool` 加 MCP 分支调
-  `MCPManager.call_tool`。`tools/call` 结果 `isError: true` 或任何协议错误
-  一律作为**错误文本**回填 tool 消息（F8：错误给模型不给异常，I1 配对不断）。
-- **SubAgent 可见性**：Lead 默认全量可见；SubAgent 默认**不见** MCP 工具，soul 配置
-  显式写 `mcp__` 前缀名才放开（allowed_tools 硬校验天然兼容，幻觉调用照拒）。
+- **并入管道**：走 v0.9 `extensions.register_tool`（I17）三表原子注册的现成通道——
+  schema 转 OpenAI 格式后进 `TOOL_SCHEMA`、**执行器闭包**（内部委托
+  `MCPManager.call_tool`）进 `TOOL_FUNCTIONS`、安全级别进 `TOOL_PERMISSION`；
+  来源登记 `ExtensionAPI("mcp")`（`/status` 显示来源为 mcp）。
+  **`execute_tool` 内核零改动**（v0.13 load_skill 同款先例：表内执行器委托外层）。
+  schema 适配：MCP `tools/list` 返回 `{name, description, inputSchema}`，转
+  OpenAI 格式 `{"type":"function","function":{name, description, parameters}}`。
+  `tools/call` 结果 `isError: true` 或任何协议错误一律作为**错误文本**回填
+  tool 消息（F5：工具失败以错误字符串给模型，I1 配对不断）。
+- **SubAgent 可见性**：Lead 默认全量可见；SubAgent 默认**不见** MCP 工具。现机制下
+  `tools_for_soul` 对无白名单 soul（`allowed_tools is None`）返回全量双表，因此本版
+  需一处配套小改：`allowed_tools is None` 时剥离 `mcp__*` 前缀的工具（默认拒绝
+  MCP）；soul 白名单显式写 `mcp__` 名才放开（allowed_tools 硬校验天然兼容，幻觉
+  调用照拒）。
 - **schema 固定税**：MCP 工具 schema 全量进每轮请求——v0.15 不做瘦身（素材库 5.9
   已记录对策候选，本版只诚实记边界）。
 
@@ -152,15 +167,17 @@ spawn 子进程（stdio 管道；stderr 捕获进环形缓冲 ~200 行，不刷�
 - 无参：server 列表——`名称 · 协议时代(modern/legacy) · 状态(connected/failed+原因) ·
   工具数`，每个工具一行 `名字 · 安全级别`。
 - `/mcp <name>`：单 server 详情——握手结果、能力、工具 schema 摘要、stderr 环形缓冲尾部。
-- 未配置时：提示「未找到 .mcp.json」——命令永远有响应（I4）。
+- 未配置时：提示「未找到 .mcp.json」——管理命令不静默（本版新增不变量，随本版
+  补登工程 SPEC 不变量表；现表 I1-I27 无此条，不误引 I4）。
 - 断线重连不做（重启会话即可）。
 
 ## 9. 错误处理汇总
 
 | 故障 | 行为 |
 |---|---|
-| 单 server 连接失败（spawn 失败 / 双代握手全败） | 跳过该 server，其余照常；原因在 `/mcp` 可见（I4） |
-| 工具调用时 server 已死 / 超时 / 响应超大 | 错误文本作为 tool 消息回模型（F8），循环不断（I1） |
+| 单 server 连接失败（spawn 失败 / 双代握手全败） | 跳过该 server，其余照常；原因在 `/mcp` 可见（管理面不静默） |
+| server 主动发来的请求（sampling / roots / elicitation 等 client 原语） | 一律回 -32601 方法不存在错误（本版不实现任何 client 原语） |
+| 工具调用时 server 已死 / 超时 / 响应超大 | 错误文本作为 tool 消息回模型（F5），循环不断（I1） |
 | `tools/call` 返回 `isError: true` | content text 原样回模型（server 侧工具错误是模型要观察的事实） |
 | `.mcp.json` 畸形 / 字段缺失 | 启动警告 + MCP 关闭，不崩主程序 |
 | server 发畸形 JSON 行 | 该请求按协议错误返回，会话保留（下一请求仍可试） |
@@ -175,15 +192,16 @@ spawn 子进程（stdio 管道；stderr 捕获进环形缓冲 ~200 行，不刷�
   notification 行跳过 / 探测三分支回退 / 超时路径（夹具 server 提供「沉默模式」开关）
 - **live 冒烟清单**（真生态）：`uvx mcp-server-fetch`（Python 生态，legacy 代）与
   `npx @modelcontextprotocol/server-filesystem`（Node 生态）各连一次——实测协商、
-  发现、经确认门执行。
+  发现、经确认门执行。Windows 下两者皆为 .cmd shim，冒烟脚本同样走 `shutil.which`
+  全路径解析。
 - 惯例照旧：pytest 套件 + standalone 双跑、`PYTHONUTF8=1`、不动 `data/agentkeel.db`。
 
 ## 11. 诚实边界（v0.15 不做，全部记档）
 
 Resources / Prompts 原语；schema 固定税瘦身（5.9 挂账）；HTTP 传输与 OAuth（stdio only）；
 `subscriptions/listen` 通知（`tools/list_changed` 不跟，server 工具变更需重启）；
-Elicitation（收到 `elicitation/create` 请求→返回错误文本）；断线重连；
-per-profile 额外采样参数（M3.1 挂账，另一条线）。
+server→client 的全部请求原语（sampling / roots / elicitation 等，一律 -32601 拒绝，
+见 §9）；断线重连；per-profile 额外采样参数（M3.1 挂账，另一条线）。
 
 ## 12. 官方规范来源（2026-10-15 核实）
 
