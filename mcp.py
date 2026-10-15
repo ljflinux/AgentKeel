@@ -100,3 +100,185 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, dict]:
             "cwd": entry.get("cwd"),
         }
     return out
+
+
+# ── stdio 会话：传输 + 双代握手 ─────────────────────────────────
+class _Session:
+    """一个 MCP server 的子进程会话：spawn、JSON-RPC 读写、双代握手。
+
+    并发模型：读线程把 stdout 每行塞进队列，请求方带超时取队列并按 id
+    配对——Windows 管道没有 select，线程+队列是同步阻塞式的唯一跨平台
+    解。请求严格串行（ReAct 串行调工具），不做并发会话——最简实现是
+    诚实实现。无 id 的行是 notification：跳过（v0.15 不订阅任何通知）。
+    id 不匹配的陈旧响应同样跳过——探测超时后迟到的那份 discover 响应
+    就这样被天然丢弃，不需要额外的对账代码。
+    """
+
+    def __init__(self, name: str, cfg: dict,
+                 discover_timeout: float = DISCOVER_TIMEOUT,
+                 init_timeout: float = INIT_TIMEOUT,
+                 call_timeout: float = CALL_TIMEOUT):
+        self.name = name
+        self.cfg = cfg
+        self.discover_timeout = discover_timeout
+        self.init_timeout = init_timeout
+        self.call_timeout = call_timeout
+        self.era: str | None = None          # "modern" / "legacy" / None=未握手
+        self.protocol_version: str | None = None
+        self.server_info: dict = {}
+        self.capabilities: dict = {}
+        self.error: str | None = None        # failed 状态的原因（/mcp 投影）
+        self._proc: subprocess.Popen | None = None
+        self._inbox: queue.Queue = queue.Queue()
+        self._stderr: deque[str] = deque(maxlen=200)   # 环形缓冲，/mcp 详情可见
+        self._next_id = 0
+        self._wlock = threading.Lock()   # 读线程回 -32601 与请求线程并发写
+
+    # ── 进程生命周期 ──
+    def start(self) -> None:
+        """spawn server 子进程并起读线程。
+
+        Windows 注意：npx/uvx 是 .cmd shim，必须 shutil.which 解析全路径
+        再入参数列表（CreateProcess 不解析 shim）。stdin/stdout 显式
+        UTF-8（Windows 默认编码不可信，PYTHONUTF8 同款教训）；解码
+        errors="replace"（server 侧输出不可控）。
+        """
+        exe = shutil.which(self.cfg["command"]) or self.cfg["command"]
+        env = {**os.environ, **self.cfg["env"]}
+        try:
+            self._proc = subprocess.Popen(
+                [exe, *self.cfg["args"]],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env, cwd=self.cfg["cwd"],
+                encoding="utf-8", errors="replace",
+            )
+        except OSError as e:
+            raise McpError(f"无法启动 {self.cfg['command']!r}：{e}") from e
+        threading.Thread(target=self._read_loop, daemon=True).start()
+        threading.Thread(target=self._stderr_loop, daemon=True).start()
+
+    def stop(self) -> None:
+        """terminate → 等 3s → kill 兜底；关闭三根管道（被 kill 进程的
+        stdin wrapper 若不关，解释器退出时 flush 会打 OSError 噪音）。
+        幂等，可重复调用。"""
+        p, self._proc = self._proc, None
+        if p is None:
+            return
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        for f in (p.stdin, p.stdout, p.stderr):
+            try:
+                if f:
+                    f.close()
+            except OSError:
+                pass
+
+    # ── 读线程 ──
+    def _read_loop(self) -> None:
+        """读线程：stdout 每行 → 队列。EOF/异常 → None 哨兵（请求方据此
+        报进程退出而不是傻等到超时）。行长超上限按坏行入队。"""
+        try:
+            for raw in self._proc.stdout:
+                if len(raw.encode("utf-8", "replace")) > MAX_LINE_BYTES:
+                    self._inbox.put({"__bad_line__": True})
+                    continue
+                try:
+                    item = json.loads(raw)
+                except json.JSONDecodeError:
+                    self._inbox.put({"__bad_line__": True})
+                    continue
+                if not isinstance(item, dict):
+                    self._inbox.put({"__bad_line__": True})
+                    continue          # 合法 JSON 但非对象（如裸 123）：按坏行处理
+                # server→client 的请求（sampling/roots/elicitation 等 client
+                # 原语——spec §11 边界）：一律 -32601 回绝（spec §9 承诺），
+                # 绝不入队冒充响应
+                if "method" in item and "id" in item:
+                    try:
+                        self._write({"jsonrpc": "2.0", "id": item["id"],
+                                     "error": {"code": -32601,
+                                               "message": "agentkeel: no client primitives"}})
+                    except Exception:
+                        pass          # stop() 已撤管道：回绝赶不上退场，静默即可
+                    continue
+                self._inbox.put(item)
+        finally:
+            self._inbox.put(None)
+
+    def _stderr_loop(self) -> None:
+        """server 的 stderr 是它的日志出口（规范明文），环形缓冲留底，
+        /mcp 详情可看——不刷屏（F38 时代的刷屏教训）。"""
+        try:
+            for raw in self._proc.stderr:
+                self._stderr.append(raw.rstrip("\n"))
+        except Exception:
+            pass                            # 进程退出时 stderr 关闭是常态
+
+    # ── JSON-RPC 收发 ──
+    def _modern_meta(self) -> dict:
+        """modern 代每请求的 _meta 盖章（2026-07-28 无状态化：请求自带
+        协议版本+客户端能力+客户端身份，server 不靠连接记忆任何东西）。"""
+        return {_META_PV: MODERN_VERSION,
+                _META_CLIENT_CAPS: {},
+                _META_CLIENT_INFO: CLIENT_INFO}
+
+    def _write(self, payload: dict) -> None:
+        with self._wlock:                     # 管道写非原子，双线程收口于此
+            self._proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            self._proc.stdin.flush()
+
+    def request(self, method: str, params: dict | None = None,
+                timeout: float | None = None, *, modern_stamp: bool = False) -> dict:
+        """发请求 → 阻塞等匹配 id 的响应。
+
+        超时抛 McpTimeout；JSON-RPC error 响应 / 坏行 / 进程退出抛
+        McpProtocolError。modern_stamp=True 按 modern 规格盖章（探测期
+        era 还没定，显式传）；era 定为 modern 后自动盖章。
+        """
+        self._next_id += 1
+        rid = self._next_id
+        p = dict(params or {})
+        if modern_stamp or self.era == "modern":
+            p["_meta"] = self._modern_meta()
+        try:
+            self._write({"jsonrpc": "2.0", "id": rid, "method": method,
+                         "params": p})
+        except OSError as e:
+            # 进程已死时向断管道写入，Windows 抛裸 OSError——必须翻译成
+            # McpError 家族（spec §9"错误文本回模型"F5 的前提：故障一律
+            # 以 McpError 形态离开会话层）
+            raise McpProtocolError(
+                f"{self.name}: server 进程已退出（写入失败：{e}）") from e
+        limit = timeout if timeout is not None else self.call_timeout
+        while True:
+            try:
+                item = self._inbox.get(timeout=limit)
+            except queue.Empty:
+                raise McpTimeout(
+                    f"{self.name}: {method} 在 {limit}s 内无响应") from None
+            if item is None:
+                tail = " | ".join(list(self._stderr)[-3:]) or "（空）"
+                raise McpProtocolError(
+                    f"{self.name}: server 进程已退出；stderr 尾部：{tail}")
+            if item.get("__bad_line__"):
+                raise McpProtocolError(f"{self.name}: 响应行非法（超长或非 JSON）")
+            if item.get("id") != rid:
+                continue                  # notification / 陈旧响应：跳过
+            if "error" in item:
+                err = item["error"]
+                raise McpProtocolError(
+                    f"{self.name}: {method} 被拒（{err.get('code')} "
+                    f"{err.get('message', '')}）")
+            return item.get("result") or {}
+
+    def notify(self, method: str, params: dict | None = None) -> None:
+        """发 notification（不期待响应）。modern 代同样盖章。"""
+        p = dict(params or {})
+        if self.era == "modern":
+            p["_meta"] = self._modern_meta()
+        self._write({"jsonrpc": "2.0", "method": method, "params": p})

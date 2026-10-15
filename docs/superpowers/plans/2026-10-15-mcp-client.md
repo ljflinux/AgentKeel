@@ -751,9 +751,9 @@ class _Session:
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 8 个 PASS
+Expected: 10 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/test_mcp_offline.py -q`
-Expected: 8 passed
+Expected: 10 passed
 
 - [ ] **Step 5: Commit**
 

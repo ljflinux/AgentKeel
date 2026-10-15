@@ -97,6 +97,70 @@ def test_load_config_args_null():
         pass
 
 
+# ── stdio 会话（Task 4）────────────────────────────────────────
+
+def _session(cmd: list, **kw) -> "mcp._Session":
+    """起一个指向夹具 server 的会话（cfg 用 load_config 的规范化形状）。"""
+    s = mcp._Session("t", {"command": cmd[0], "args": cmd[1:],
+                           "env": {}, "cwd": None}, **kw)
+    s.start()
+    return s
+
+
+def test_transport_roundtrip_and_notification_skip():
+    s = _session(LEGACY_SERVER)
+    try:
+        result = s.request("initialize", {"protocolVersion": "2025-06-18",
+                                          "capabilities": {},
+                                          "clientInfo": {"name": "x", "version": "1"}},
+                           timeout=5.0)
+        assert result["serverInfo"]["name"] == "legacy-fixture"
+        # tools/list 故意先插一条 notification——id 配对必须跳过它不炸
+        t = s.request("tools/list", timeout=5.0)
+        assert any(x["name"] == "echo" for x in t["tools"])
+    finally:
+        s.stop()
+
+
+def test_timeout_on_silence():
+    # 注意打的是 server/discover——夹具只在 discover 分支沉默（这是
+    # spec §6 分支③的靶子）；tools/list 在沉默模式照常响应
+    s = _session(SILENT_SERVER)
+    try:
+        try:
+            s.request("server/discover", timeout=0.5)
+            assert False, "沉默 server 必须超时"
+        except mcp.McpTimeout:
+            pass
+    finally:
+        s.stop()
+
+
+def test_jsonrpc_error_raises_protocol_error():
+    s = _session(LEGACY_SERVER)
+    try:
+        try:
+            s.request("no_such_method", timeout=5.0)
+            assert False, "-32601 必须抛 McpProtocolError"
+        except mcp.McpProtocolError as e:
+            assert "-32601" in str(e)
+    finally:
+        s.stop()
+
+
+def test_process_death_raises_protocol_error():
+    s = _session(LEGACY_SERVER)
+    s._proc.kill()
+    s._proc.wait(timeout=3)
+    try:
+        s.request("initialize", {}, timeout=5.0)
+        assert False, "进程已死必须抛 McpProtocolError 而非傻等超时"
+    except mcp.McpProtocolError:
+        pass
+    finally:
+        s.stop()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
