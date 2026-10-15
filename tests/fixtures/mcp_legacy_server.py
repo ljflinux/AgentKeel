@@ -6,6 +6,7 @@
 
 --silence 开关：对 server/discover 探测保持沉默——模拟不规范的旧 server
 （不回 -32601 也不响应），逼 client 走超时回退路径（spec §6 分支③）。
+--bad-result 开关：对 initialize 回字符串 result——逼 client 的 request 以 McpProtocolError 拒收（M4 的靶子）。
 """
 import json
 import sys
@@ -62,6 +63,7 @@ def main() -> None:
     flood = "--flood" in sys.argv
     garbage = "--garbage" in sys.argv
     bad_error = "--bad-error" in sys.argv
+    bad_result = "--bad-result" in sys.argv
     garbage_done = False
     for line in sys.stdin:
         line = line.strip()
@@ -96,6 +98,13 @@ def main() -> None:
             sys.stdout.flush()
             garbage_done = True
         if method == "initialize":
+            if bad_result:
+                # M4 的靶子：result 是字符串不是对象——client 的 request
+                # 必须以 McpProtocolError 收场而非把裸 str 传给调用方
+                sys.stdout.write(json.dumps(
+                    {"jsonrpc": "2.0", "id": msg_id, "result": "boom-string"}) + "\n")
+                sys.stdout.flush()
+                continue
             if bad_error:
                 # M2 的靶子：error 是字符串不是对象——client 必须以
                 # McpProtocolError 收场而非裸 AttributeError

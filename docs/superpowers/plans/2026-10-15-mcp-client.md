@@ -365,6 +365,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 
 --silence 开关：对 server/discover 探测保持沉默——模拟不规范的旧 server
 （不回 -32601 也不响应），逼 client 走超时回退路径（spec §6 分支③）。
+--bad-result 开关：对 initialize 回字符串 result——逼 client 的 request 以 McpProtocolError 拒收（M4 的靶子）。
 """
 import json
 import sys
@@ -421,6 +422,7 @@ def main() -> None:
     flood = "--flood" in sys.argv
     garbage = "--garbage" in sys.argv
     bad_error = "--bad-error" in sys.argv
+    bad_result = "--bad-result" in sys.argv
     garbage_done = False
     for line in sys.stdin:
         line = line.strip()
@@ -455,6 +457,13 @@ def main() -> None:
             sys.stdout.flush()
             garbage_done = True
         if method == "initialize":
+            if bad_result:
+                # M4 的靶子：result 是字符串不是对象——client 的 request
+                # 必须以 McpProtocolError 收场而非把裸 str 传给调用方
+                sys.stdout.write(json.dumps(
+                    {"jsonrpc": "2.0", "id": msg_id, "result": "boom-string"}) + "\n")
+                sys.stdout.flush()
+                continue
             if bad_error:
                 # M2 的靶子：error 是字符串不是对象——client 必须以
                 # McpProtocolError 收场而非裸 AttributeError
@@ -881,7 +890,11 @@ class _Session:
                 raise McpProtocolError(
                     f"{self.name}: {method} 被拒（{err.get('code')} "
                     f"{err.get('message', '')}{data}）")
-            return item.get("result") or {}
+            result = item.get("result") or {}
+            if not isinstance(result, dict):
+                raise McpProtocolError(
+                    f"{self.name}: {method} 响应 result 非对象（{result!r}）")
+            return result
 
     def notify(self, method: str, params: dict | None = None) -> None:
         """发 notification（不期待响应）。modern 代同样盖章。"""
@@ -1182,6 +1195,25 @@ git add mcp.py tests/test_mcp_offline.py
 git commit -m "feat(v0.15): dual-era handshake - discover probe with fallback
 
 Co-Authored-By: Claude <noreply@anthropic.com>"
+```
+
+**T7 终审加固（quality 裁决，两 commit 落地）**
+
+- A1：`test_handshake_modern_direct` 补 `assert s.protocol_version == mcp.MODERN_VERSION`——era 字符串不是协议版本的证明（Step 2 块已同步）。
+- A2：`test_handshake_error_falls_back_to_legacy` 钉 `time.monotonic() - t0 < 1.0`——「即败回退」从一次性手工计时升级为常驻断言（Step 2 块已同步）。
+- B1-B3：`request()` 对非 dict result 抛 `McpProtocolError`（文案锁「非对象」，防裸 AttributeError 逃出 T8 的 `except McpError`；Task 3/4 块已同步）；夹具加 `--bad-result` 第五模式；新钉子（mutation 已验证：去守卫必红）：
+
+```python
+def test_request_rejects_non_dict_result():
+    s = _session(BAD_RESULT_SERVER)
+    try:
+        try:
+            s.request("initialize", timeout=5.0)
+            assert False, "非 dict result 必须抛 McpProtocolError"
+        except mcp.McpProtocolError as e:
+            assert "非对象" in str(e)          # 锁路径专属文案
+    finally:
+        s.stop()
 ```
 
 ### Task 8: 工具发现与三表注册

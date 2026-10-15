@@ -32,6 +32,7 @@ SILENT_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--sile
 GARBAGE_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--garbage"]
 FLOOD_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--flood"]
 BAD_ERROR_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--bad-error"]
+BAD_RESULT_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--bad-result"]
 MODERN_SERVER = [sys.executable, str(FIXTURES / "mcp_modern_server.py")]
 
 
@@ -247,6 +248,18 @@ def test_stop_with_shim_tree_returns_promptly():
         s.stop()
         elapsed = time.monotonic() - t0
         assert elapsed < 10.0, f"stop() 耗时 {elapsed:.1f}s——树杀未生效"
+    finally:
+        s.stop()
+
+
+def test_request_rejects_non_dict_result():
+    s = _session(BAD_RESULT_SERVER)
+    try:
+        try:
+            s.request("initialize", timeout=5.0)
+            assert False, "非 dict result 必须抛 McpProtocolError"
+        except mcp.McpProtocolError as e:
+            assert "非对象" in str(e)          # 锁路径专属文案
     finally:
         s.stop()
 

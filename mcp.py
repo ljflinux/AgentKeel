@@ -297,7 +297,11 @@ class _Session:
                 raise McpProtocolError(
                     f"{self.name}: {method} 被拒（{err.get('code')} "
                     f"{err.get('message', '')}{data}）")
-            return item.get("result") or {}
+            result = item.get("result") or {}
+            if not isinstance(result, dict):
+                raise McpProtocolError(
+                    f"{self.name}: {method} 响应 result 非对象（{result!r}）")
+            return result
 
     def notify(self, method: str, params: dict | None = None) -> None:
         """发 notification（不期待响应）。modern 代同样盖章。"""
