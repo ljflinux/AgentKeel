@@ -50,7 +50,8 @@ def _send(msg_id, result):
 
 def _send_error(msg_id, code, message):
     sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id,
-                                 "error": {"code": code, "message": message}}) + "\n")
+                                 "error": {"code": code, "message": message}},
+                                ensure_ascii=False) + "\n")
     sys.stdout.flush()
 
 
@@ -64,6 +65,8 @@ def main() -> None:
             msg = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(msg, dict):
+            continue                  # 非 object 行跳过（str 的 in 是子串匹配，会误判）
         if "method" not in msg:
             continue                      # 响应不会出现在 server 侧
         if msg.get("id") is None:
