@@ -53,6 +53,7 @@ import commands                                  # v0.13.4：REPL 命令注册�
 import compaction                                # v0.8：预算 L3 上下文压缩
 import console                                   # v0.11：Spinner 与安静模式
 import extensions                                # v0.9：扩展机制
+import mcp                                       # v0.15：MCP 客户端（.mcp.json 多 server 工具接入）
 import lineedit                                  # v0.12：行编辑 + 双击 ESC
 import memory                                    # v0.7：记忆层
 import provider                                  # v0.14：命名档案制（/model 运行时换档）
@@ -355,6 +356,14 @@ def main():
     # （REPL 命令注册表是扩展的合法落点）；I16 保证坏扩展只跳过不拦启动
     extensions.load_all(commands=commands.COMMANDS)
 
+    # v0.15：MCP server 接入——扩展装载后、启动横幅前；失败 server 不拦
+    # 启动（/mcp 可见原因）；无 .mcp.json = 零开销（一行都不打）
+    mcp_tools = mcp.load_tools()
+    if mcp_tools:
+        n_servers = sum(1 for s in mcp.manager.sessions.values() if not s.error)
+        print(f"[mcp] 已接入 {n_servers} 个 server，{len(mcp_tools)} 个工具"
+              f"并入工具表（/mcp 查看详情）")
+
     _print_startup(cfg, session_id, max_iter)
 
     # M1 会话延续：--resume 时把历史 QA 重放进内核上下文。react 逐条
@@ -379,6 +388,7 @@ def main():
         args.question = sys.stdin.read().strip()
         if not args.question:
             print("[Agent] 管道输入为空，未执行任何任务。")
+            mcp.shutdown()                   # v0.15：MCP 子进程随会话退场
             return
     if args.question is not None:
         commands._current_session = session_id
@@ -390,6 +400,7 @@ def main():
             if answer is not None and args.archive:
                 commands.archive_session(client, cfg, session_id)
         finally:
+            mcp.shutdown()                   # v0.15：MCP 子进程随会话退场
             # 出口钩子的取消信号只取消动作（F20 同款纪律）
             try:
                 extensions.emit("session_end")
@@ -468,6 +479,8 @@ def main():
         resume_key = memory.session_alias(session_id) or session_id
         print(f"[Agent] 会话 {session_id} 骨架已存档；摘要未生成"
               f"（--resume {resume_key} 后 /archive 可补）。")
+    # v0.15：MCP 子进程随会话退场（terminate→kill 兜底，幂等）
+    mcp.shutdown()
     # v0.9：session_end 钩子——扩展看到的是最终完整状态。
     # Ctrl+C 纪律与 F20 同款：出口动作的取消信号只取消动作，不裸崩
     try:
