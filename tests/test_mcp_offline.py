@@ -104,6 +104,18 @@ def test_load_config_args_null():
         pass
 
 
+def test_load_config_cwd_not_string():
+    # "cwd": 123 若不设防会原样透传给 Popen(cwd=...)——spawn 阶段裸抛
+    # TypeError，既非传输层 OSError 也非 McpError，两层兜底都接不住，
+    # 异常穿出 load_tools 崩启动（同 args null 的教训）。
+    p = _write_config({"x": {"command": "uvx", "cwd": 123}})
+    try:
+        mcp.load_config(p)
+        assert False, "cwd 为非字符串必须抛 McpConfigError"
+    except mcp.McpConfigError:
+        pass
+
+
 # ── stdio 会话（Task 4）────────────────────────────────────────
 
 def _session(cmd: list, **kw) -> "mcp._Session":

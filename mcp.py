@@ -33,7 +33,7 @@ CONFIG_PATH = ROOT / ".mcp.json"
 
 LEGACY_VERSION = "2025-06-18"    # 有状态代最后一版（initialize 握手）
 MODERN_VERSION = "2026-07-28"    # 无状态现行版（server/discover）
-CLIENT_INFO = {"name": "agentkeel", "version": "0.15.0"}
+CLIENT_INFO = {"name": "agentkeel", "version": "0.15.0"}    # 版本与 main.VERSION 双源维护：升版时一并更新
 
 DISCOVER_TIMEOUT = 3.0    # 探测超时：沉默的 legacy server 靠它回退（spec §6）
 INIT_TIMEOUT = 10.0       # legacy initialize 比探测宽（server 启动可能慢）
@@ -95,11 +95,14 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, dict]:
         args = entry.get("args", [])
         if not isinstance(args, list):
             raise McpConfigError(f"server {name!r}：args 必须是数组")
+        cwd = entry.get("cwd")
+        if cwd is not None and not isinstance(cwd, str):
+            raise McpConfigError(f"server {name!r}：cwd 必须是字符串")
         out[str(name)] = {
             "command": entry["command"],
             "args": [str(a) for a in args],
             "env": {str(k): str(v) for k, v in env.items()},
-            "cwd": entry.get("cwd"),
+            "cwd": cwd,
         }
     return out
 
