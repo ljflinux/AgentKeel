@@ -117,13 +117,18 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
          或 PYTHONUTF8=1 python tests/test_mcp_offline.py
 （__main__ 块逐个跑全部 test_ 函数，PASS/FAIL 汇总，非零退出码表失败。
 因此本文件刻意不用 pytest 专属设施——fixture/tmp_path/capsys 一概不用，
-隔离用显式调用 mcp._reset_for_test()，临时目录用 tempfile。）
+隔离用显式调用 mcp._reset_for_test()，临时目录用 tempfile。
+顶部的 commands/extensions/soul/tools import 与 FIXTURES/LEGACY_SERVER/
+SILENT_SERVER/MODERN_SERVER/GARBAGE_SERVER/FLOOD_SERVER/BAD_ERROR_SERVER
+常量为 Task 3+（夹具 server 与会话联测）预留，Task 2 阶段未用到，勿当死
+代码清理。）
 """
 import contextlib
 import io
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))   # standalone 双跑的 import 路径
@@ -137,6 +142,9 @@ import tools
 FIXTURES = Path(__file__).parent / "fixtures"
 LEGACY_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py")]
 SILENT_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--silence"]
+GARBAGE_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--garbage"]
+FLOOD_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--flood"]
+BAD_ERROR_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--bad-error"]
 MODERN_SERVER = [sys.executable, str(FIXTURES / "mcp_modern_server.py")]
 
 
@@ -239,7 +247,9 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import threading
+import time
 from collections import deque
 from pathlib import Path
 
@@ -358,6 +368,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 """
 import json
 import sys
+import threading
+import time
 
 # 钉死管道编码：中文 Windows 裸跑（无 PYTHONUTF8）时管道默认 GBK，
 # 不钉死的话中文会两头乱码（stdout 出去的是 GBK 字节，进来的 UTF-8
@@ -406,6 +418,9 @@ def _send_error(msg_id, code, message):
 
 def main() -> None:
     silence = "--silence" in sys.argv
+    flood = "--flood" in sys.argv
+    garbage = "--garbage" in sys.argv
+    bad_error = "--bad-error" in sys.argv
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -422,7 +437,30 @@ def main() -> None:
             continue                      # notification：默默消化
         method = msg["method"]
         msg_id = msg["id"]
+        if flood:
+            def _flood() -> None:
+                # 灌 3s notification（0.05s × 60 条）后闭嘴——client 的
+                # 超时窗口若被非匹配项反复重置就永远等不到头（I1 的靶子）
+                for _ in range(60):
+                    sys.stdout.write(json.dumps(
+                        {"jsonrpc": "2.0", "method": "notifications/flood"}) + "\n")
+                    sys.stdout.flush()
+                    time.sleep(0.05)
+            threading.Thread(target=_flood, daemon=True).start()
+            continue                      # 请求本身永不回答
+        if garbage and not garbage_done:
+            # 首个请求先吐一行非 JSON——client 读线程坏行分类的钉子（M3）
+            sys.stdout.write("this line is not json\n")
+            sys.stdout.flush()
+            garbage_done = True
         if method == "initialize":
+            if bad_error:
+                # M2 的靶子：error 是字符串不是对象——client 必须以
+                # McpProtocolError 收场而非裸 AttributeError
+                sys.stdout.write(json.dumps(
+                    {"jsonrpc": "2.0", "id": msg_id, "error": "boom-string"}) + "\n")
+                sys.stdout.flush()
+                continue
             _send(msg_id, {"protocolVersion": "2025-06-18",
                            "capabilities": {"tools": {}},
                            "serverInfo": SERVER_INFO})
@@ -554,6 +592,87 @@ def test_process_death_raises_protocol_error():
         pass
     finally:
         s.stop()
+
+
+def test_notification_flood_cannot_starve_timeout():
+    # I1 的靶子：queue.get 超时是单次调用级，非匹配项 continue 重置整窗——
+    # 修前 --flood 连灌 3s，1.0s 预算被反复重置（探针实测可无限饥饿）；
+    # 修后单调 deadline，1s 必须超时。夹具灌 3s 后闭嘴，红态也能自然收敛。
+    s = _session(FLOOD_SERVER)
+    try:
+        t0 = time.monotonic()
+        try:
+            s.request("tools/list", timeout=1.0)
+            assert False, "灌 notification 的 server 必须超时"
+        except mcp.McpTimeout:
+            pass
+        assert time.monotonic() - t0 < 2.0, "超时窗口被 notification 重置了"
+    finally:
+        s.stop()
+
+
+def test_bad_line_raises_protocol_error():
+    # --garbage：首条响应前先吐一行非 JSON——读线程按坏行入队，request()
+    # 必须以 McpProtocolError 收场（读线程分类学的钉子；现行代码已具备，
+    # 本条是特征测试，红态预期 PASS）
+    s = _session(GARBAGE_SERVER)
+    try:
+        try:
+            s.request("initialize", {"protocolVersion": "2025-06-18",
+                                     "capabilities": {},
+                                     "clientInfo": {"name": "x", "version": "1"}},
+                      timeout=5.0)
+            assert False, "坏行必须抛 McpProtocolError"
+        except mcp.McpProtocolError:
+            pass
+    finally:
+        s.stop()
+
+
+def test_malformed_error_payload_raises_protocol_error():
+    # --bad-error：error 载荷是字符串——修前 err.get 裸 AttributeError 逃逸
+    s = _session(BAD_ERROR_SERVER)
+    try:
+        try:
+            s.request("initialize", {"protocolVersion": "2025-06-18",
+                                     "capabilities": {},
+                                     "clientInfo": {"name": "x", "version": "1"}},
+                      timeout=5.0)
+            assert False, "畸形 error 载荷必须抛 McpProtocolError"
+        except mcp.McpProtocolError as e:
+            assert "boom-string" in str(e)
+    finally:
+        s.stop()
+
+
+def test_request_after_stop_raises_protocol_error():
+    # M1：stop() 置空 _proc 后再 request——修前裸 AttributeError 逃逸 F5
+    s = _session(LEGACY_SERVER)
+    s.stop()
+    try:
+        s.request("initialize", {}, timeout=1.0)
+        assert False, "会话已关闭必须抛 McpProtocolError"
+    except mcp.McpProtocolError:
+        pass
+
+
+def test_stop_with_shim_tree_returns_promptly():
+    # C1 的钉子：npx/uvx 是 .cmd shim，进程树三层——修前 terminate 只杀
+    # shim 层，孙进程活着持写端，读线程堵在 ReadFile，本线程 close(p.stdout)
+    # 等同一把锁 → stop() 挂到孙进程退场（实测 >60s）。修后树杀秒回。
+    # 孙进程睡 20s：红态本用例 ~17-20s 后 FAIL，绿态 <2s。
+    td = tempfile.mkdtemp(prefix="mcp_shim_")
+    shim = Path(td) / "shim.cmd"
+    shim.write_text(f'@"{sys.executable}" -c "import time; time.sleep(20)"\r\n',
+                    encoding="utf-8")
+    s = _session([str(shim)])
+    try:
+        t0 = time.monotonic()
+        s.stop()
+        elapsed = time.monotonic() - t0
+        assert elapsed < 10.0, f"stop() 耗时 {elapsed:.1f}s——树杀未生效"
+    finally:
+        s.stop()
 ```
 
 - [ ] **Step 2: 跑测试确认失败**
@@ -621,24 +740,38 @@ class _Session:
         threading.Thread(target=self._stderr_loop, daemon=True).start()
 
     def stop(self) -> None:
-        """terminate → 等 3s → kill 兜底；关闭三根管道（被 kill 进程的
-        stdin wrapper 若不关，解释器退出时 flush 会打 OSError 噪音）。
-        幂等，可重复调用。"""
+        """树杀（含 shim 孙进程）→ 收尸 → 只关 stdin。
+
+        Windows 现实：uvx/npx 是 .cmd shim，进程树是 client→cmd.exe→真
+        server 三层，p.terminate() 只杀中间层——真 server 存活持着 stdout
+        写端，读线程就永远堵在 ReadFile，此刻在本线程 close(p.stdout) 又
+        会等同一把 io 锁，stop() 整体挂死（实测 shim 场景 >60s 不返回）。
+        所以：① taskkill /T /F 树杀（POSIX 退回 terminate/kill）；
+        ② stdout/stderr 不在本线程关——树死后读线程自然 EOF 收场（在
+        自己的 finally），stdin 是唯一要本线程关的（解释器退出时 flush
+        噪音只来自写端）。幂等，可重复调用。"""
         p, self._proc = self._proc, None
         if p is None:
             return
         if p.poll() is None:
-            p.terminate()
-            try:
-                p.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                p.kill()
-        for f in (p.stdin, p.stdout, p.stderr):
-            try:
-                if f:
-                    f.close()
-            except OSError:
-                pass
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                               capture_output=True, timeout=5)
+            else:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+        try:
+            p.wait(timeout=3)                     # 收尸，防 ResourceWarning
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            if p.stdin:
+                p.stdin.close()
+        except OSError:
+            pass
 
     # ── 读线程 ──
     def _read_loop(self) -> None:
@@ -690,9 +823,12 @@ class _Session:
                 _META_CLIENT_INFO: CLIENT_INFO}
 
     def _write(self, payload: dict) -> None:
+        p = self._proc
+        if p is None:
+            raise McpProtocolError(f"{self.name}: server 会话已关闭")
         with self._wlock:                     # 管道写非原子，双线程收口于此
-            self._proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            self._proc.stdin.flush()
+            p.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            p.stdin.flush()
 
     def request(self, method: str, params: dict | None = None,
                 timeout: float | None = None, *, modern_stamp: bool = False) -> dict:
@@ -711,15 +847,15 @@ class _Session:
             self._write({"jsonrpc": "2.0", "id": rid, "method": method,
                          "params": p})
         except OSError as e:
-            # 进程已死时向断管道写入，Windows 抛裸 OSError——必须翻译成
-            # McpError 家族（spec §9"错误文本回模型"F5 的前提：故障一律
-            # 以 McpError 形态离开会话层）
+            tail = " | ".join(list(self._stderr)[-3:]) or "（空）"
             raise McpProtocolError(
-                f"{self.name}: server 进程已退出（写入失败：{e}）") from e
+                f"{self.name}: server 进程已退出（写入失败：{e}）；"
+                f"stderr 尾部：{tail}") from e
         limit = timeout if timeout is not None else self.call_timeout
+        deadline = time.monotonic() + limit
         while True:
             try:
-                item = self._inbox.get(timeout=limit)
+                item = self._inbox.get(timeout=max(0.0, deadline - time.monotonic()))
             except queue.Empty:
                 raise McpTimeout(
                     f"{self.name}: {method} 在 {limit}s 内无响应") from None
@@ -733,9 +869,13 @@ class _Session:
                 continue                  # notification / 陈旧响应：跳过
             if "error" in item:
                 err = item["error"]
+                if not isinstance(err, dict):
+                    raise McpProtocolError(
+                        f"{self.name}: {method} 被拒（畸形 error 载荷：{err!r}）")
+                data = f" {err['data']}" if "data" in err else ""
                 raise McpProtocolError(
                     f"{self.name}: {method} 被拒（{err.get('code')} "
-                    f"{err.get('message', '')}）")
+                    f"{err.get('message', '')}{data}）")
             return item.get("result") or {}
 
     def notify(self, method: str, params: dict | None = None) -> None:
@@ -746,14 +886,14 @@ class _Session:
         self._write({"jsonrpc": "2.0", "method": method, "params": p})
 ```
 
-注意：`_Session.stop()` 把 `self._proc` 置 None，读线程的 `for raw in self._proc.stdout` 若恰在迭代中会因管道关闭自然退出并放哨兵——daemon 线程不做 join（进程组销毁时一并回收）。
+注意：stop() 树杀后子进程死亡 → 管道 EOF，读线程的 `for raw in self._proc.stdout` 自然退出并在 finally 放哨兵——daemon 线程不做 join。直连子进程与 shim 树都成立：树根死绝则所有写端关闭，EOF 是唯一真相。（旧表述「管道关闭收场」不成立：本线程 close(p.stdout) 会等读线程手里的 io 锁——shim 场景就是 stop() 挂死，树杀是唯一正解。）
 
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 10 个 PASS
+Expected: 15 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/test_mcp_offline.py -q`
-Expected: 10 passed
+Expected: 15 passed
 
 - [ ] **Step 5: Commit**
 

@@ -9,6 +9,8 @@
 """
 import json
 import sys
+import threading
+import time
 
 # 钉死管道编码：中文 Windows 裸跑（无 PYTHONUTF8）时管道默认 GBK，
 # 不钉死的话中文会两头乱码（stdout 出去的是 GBK 字节，进来的 UTF-8
@@ -57,6 +59,9 @@ def _send_error(msg_id, code, message):
 
 def main() -> None:
     silence = "--silence" in sys.argv
+    flood = "--flood" in sys.argv
+    garbage = "--garbage" in sys.argv
+    bad_error = "--bad-error" in sys.argv
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -73,7 +78,30 @@ def main() -> None:
             continue                      # notification：默默消化
         method = msg["method"]
         msg_id = msg["id"]
+        if flood:
+            def _flood() -> None:
+                # 灌 3s notification（0.05s × 60 条）后闭嘴——client 的
+                # 超时窗口若被非匹配项反复重置就永远等不到头（I1 的靶子）
+                for _ in range(60):
+                    sys.stdout.write(json.dumps(
+                        {"jsonrpc": "2.0", "method": "notifications/flood"}) + "\n")
+                    sys.stdout.flush()
+                    time.sleep(0.05)
+            threading.Thread(target=_flood, daemon=True).start()
+            continue                      # 请求本身永不回答
+        if garbage and not garbage_done:
+            # 首个请求先吐一行非 JSON——client 读线程坏行分类的钉子（M3）
+            sys.stdout.write("this line is not json\n")
+            sys.stdout.flush()
+            garbage_done = True
         if method == "initialize":
+            if bad_error:
+                # M2 的靶子：error 是字符串不是对象——client 必须以
+                # McpProtocolError 收场而非裸 AttributeError
+                sys.stdout.write(json.dumps(
+                    {"jsonrpc": "2.0", "id": msg_id, "error": "boom-string"}) + "\n")
+                sys.stdout.flush()
+                continue
             _send(msg_id, {"protocolVersion": "2025-06-18",
                            "capabilities": {"tools": {}},
                            "serverInfo": SERVER_INFO})

@@ -18,7 +18,9 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import threading
+import time
 from collections import deque
 from pathlib import Path
 
@@ -159,24 +161,38 @@ class _Session:
         threading.Thread(target=self._stderr_loop, daemon=True).start()
 
     def stop(self) -> None:
-        """terminate → 等 3s → kill 兜底；关闭三根管道（被 kill 进程的
-        stdin wrapper 若不关，解释器退出时 flush 会打 OSError 噪音）。
-        幂等，可重复调用。"""
+        """树杀（含 shim 孙进程）→ 收尸 → 只关 stdin。
+
+        Windows 现实：uvx/npx 是 .cmd shim，进程树是 client→cmd.exe→真
+        server 三层，p.terminate() 只杀中间层——真 server 存活持着 stdout
+        写端，读线程就永远堵在 ReadFile，此刻在本线程 close(p.stdout) 又
+        会等同一把 io 锁，stop() 整体挂死（实测 shim 场景 >60s 不返回）。
+        所以：① taskkill /T /F 树杀（POSIX 退回 terminate/kill）；
+        ② stdout/stderr 不在本线程关——树死后读线程自然 EOF 收场（在
+        自己的 finally），stdin 是唯一要本线程关的（解释器退出时 flush
+        噪音只来自写端）。幂等，可重复调用。"""
         p, self._proc = self._proc, None
         if p is None:
             return
         if p.poll() is None:
-            p.terminate()
-            try:
-                p.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                p.kill()
-        for f in (p.stdin, p.stdout, p.stderr):
-            try:
-                if f:
-                    f.close()
-            except OSError:
-                pass
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                               capture_output=True, timeout=5)
+            else:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+        try:
+            p.wait(timeout=3)                     # 收尸，防 ResourceWarning
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            if p.stdin:
+                p.stdin.close()
+        except OSError:
+            pass
 
     # ── 读线程 ──
     def _read_loop(self) -> None:
@@ -228,9 +244,13 @@ class _Session:
                 _META_CLIENT_INFO: CLIENT_INFO}
 
     def _write(self, payload: dict) -> None:
+        p = self._proc
+        if p is None:
+            raise McpProtocolError(f"{self.name}: server 会话已关闭")
         with self._wlock:                     # 管道写非原子，双线程收口于此
-            self._proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            self._proc.stdin.flush()
+            p.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            p.stdin.flush()
+
 
     def request(self, method: str, params: dict | None = None,
                 timeout: float | None = None, *, modern_stamp: bool = False) -> dict:
@@ -249,15 +269,15 @@ class _Session:
             self._write({"jsonrpc": "2.0", "id": rid, "method": method,
                          "params": p})
         except OSError as e:
-            # 进程已死时向断管道写入，Windows 抛裸 OSError——必须翻译成
-            # McpError 家族（spec §9"错误文本回模型"F5 的前提：故障一律
-            # 以 McpError 形态离开会话层）
+            tail = " | ".join(list(self._stderr)[-3:]) or "（空）"
             raise McpProtocolError(
-                f"{self.name}: server 进程已退出（写入失败：{e}）") from e
+                f"{self.name}: server 进程已退出（写入失败：{e}）；"
+                f"stderr 尾部：{tail}") from e
         limit = timeout if timeout is not None else self.call_timeout
+        deadline = time.monotonic() + limit
         while True:
             try:
-                item = self._inbox.get(timeout=limit)
+                item = self._inbox.get(timeout=max(0.0, deadline - time.monotonic()))
             except queue.Empty:
                 raise McpTimeout(
                     f"{self.name}: {method} 在 {limit}s 内无响应") from None
@@ -271,9 +291,13 @@ class _Session:
                 continue                  # notification / 陈旧响应：跳过
             if "error" in item:
                 err = item["error"]
+                if not isinstance(err, dict):
+                    raise McpProtocolError(
+                        f"{self.name}: {method} 被拒（畸形 error 载荷：{err!r}）")
+                data = f" {err['data']}" if "data" in err else ""
                 raise McpProtocolError(
                     f"{self.name}: {method} 被拒（{err.get('code')} "
-                    f"{err.get('message', '')}）")
+                    f"{err.get('message', '')}{data}）")
             return item.get("result") or {}
 
     def notify(self, method: str, params: dict | None = None) -> None:

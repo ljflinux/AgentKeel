@@ -6,14 +6,16 @@
 因此本文件刻意不用 pytest 专属设施——fixture/tmp_path/capsys 一概不用，
 隔离用显式调用 mcp._reset_for_test()，临时目录用 tempfile。
 顶部的 commands/extensions/soul/tools import 与 FIXTURES/LEGACY_SERVER/
-SILENT_SERVER/MODERN_SERVER 常量为 Task 3+（夹具 server 与会话联测）预留，
-Task 2 阶段未用到，勿当死代码清理。）
+SILENT_SERVER/MODERN_SERVER/GARBAGE_SERVER/FLOOD_SERVER/BAD_ERROR_SERVER
+常量为 Task 3+（夹具 server 与会话联测）预留，Task 2 阶段未用到，勿当死
+代码清理。）
 """
 import contextlib
 import io
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))   # standalone 双跑的 import 路径
@@ -27,6 +29,9 @@ import tools
 FIXTURES = Path(__file__).parent / "fixtures"
 LEGACY_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py")]
 SILENT_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--silence"]
+GARBAGE_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--garbage"]
+FLOOD_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--flood"]
+BAD_ERROR_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--bad-error"]
 MODERN_SERVER = [sys.executable, str(FIXTURES / "mcp_modern_server.py")]
 
 
@@ -157,6 +162,87 @@ def test_process_death_raises_protocol_error():
         assert False, "进程已死必须抛 McpProtocolError 而非傻等超时"
     except mcp.McpProtocolError:
         pass
+    finally:
+        s.stop()
+
+
+def test_notification_flood_cannot_starve_timeout():
+    # I1 的靶子：queue.get 超时是单次调用级，非匹配项 continue 重置整窗——
+    # 修前 --flood 连灌 3s，1.0s 预算被反复重置（探针实测可无限饥饿）；
+    # 修后单调 deadline，1s 必须超时。夹具灌 3s 后闭嘴，红态也能自然收敛。
+    s = _session(FLOOD_SERVER)
+    try:
+        t0 = time.monotonic()
+        try:
+            s.request("tools/list", timeout=1.0)
+            assert False, "灌 notification 的 server 必须超时"
+        except mcp.McpTimeout:
+            pass
+        assert time.monotonic() - t0 < 2.0, "超时窗口被 notification 重置了"
+    finally:
+        s.stop()
+
+
+def test_bad_line_raises_protocol_error():
+    # --garbage：首条响应前先吐一行非 JSON——读线程按坏行入队，request()
+    # 必须以 McpProtocolError 收场（读线程分类学的钉子；现行代码已具备，
+    # 本条是特征测试，红态预期 PASS）
+    s = _session(GARBAGE_SERVER)
+    try:
+        try:
+            s.request("initialize", {"protocolVersion": "2025-06-18",
+                                     "capabilities": {},
+                                     "clientInfo": {"name": "x", "version": "1"}},
+                      timeout=5.0)
+            assert False, "坏行必须抛 McpProtocolError"
+        except mcp.McpProtocolError:
+            pass
+    finally:
+        s.stop()
+
+
+def test_malformed_error_payload_raises_protocol_error():
+    # --bad-error：error 载荷是字符串——修前 err.get 裸 AttributeError 逃逸
+    s = _session(BAD_ERROR_SERVER)
+    try:
+        try:
+            s.request("initialize", {"protocolVersion": "2025-06-18",
+                                     "capabilities": {},
+                                     "clientInfo": {"name": "x", "version": "1"}},
+                      timeout=5.0)
+            assert False, "畸形 error 载荷必须抛 McpProtocolError"
+        except mcp.McpProtocolError as e:
+            assert "boom-string" in str(e)
+    finally:
+        s.stop()
+
+
+def test_request_after_stop_raises_protocol_error():
+    # M1：stop() 置空 _proc 后再 request——修前裸 AttributeError 逃逸 F5
+    s = _session(LEGACY_SERVER)
+    s.stop()
+    try:
+        s.request("initialize", {}, timeout=1.0)
+        assert False, "会话已关闭必须抛 McpProtocolError"
+    except mcp.McpProtocolError:
+        pass
+
+
+def test_stop_with_shim_tree_returns_promptly():
+    # C1 的钉子：npx/uvx 是 .cmd shim，进程树三层——修前 terminate 只杀
+    # shim 层，孙进程活着持写端，读线程堵在 ReadFile，本线程 close(p.stdout)
+    # 等同一把锁 → stop() 挂到孙进程退场（实测 >60s）。修后树杀秒回。
+    # 孙进程睡 20s：红态本用例 ~17-20s 后 FAIL，绿态 <2s。
+    td = tempfile.mkdtemp(prefix="mcp_shim_")
+    shim = Path(td) / "shim.cmd"
+    shim.write_text(f'@"{sys.executable}" -c "import time; time.sleep(20)"\r\n',
+                    encoding="utf-8")
+    s = _session([str(shim)])
+    try:
+        t0 = time.monotonic()
+        s.stop()
+        elapsed = time.monotonic() - t0
+        assert elapsed < 10.0, f"stop() 耗时 {elapsed:.1f}s——树杀未生效"
     finally:
         s.stop()
 
