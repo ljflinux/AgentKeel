@@ -992,8 +992,10 @@ protocolVersion 戳回显进结果文本——client 是否每请求盖章，一
 import json
 import sys
 
-# 钉死 stdout 编码（理由同 legacy 夹具）
+# 钉死管道编码（理由同 legacy 夹具）：不钉死中文两头乱码——
+# stdout 出去的编码、stdin 进来的解码，两个方向都要钉
 sys.stdout.reconfigure(encoding="utf-8")
+sys.stdin.reconfigure(encoding="utf-8")
 
 SERVER_INFO = {"name": "modern-fixture", "version": "1.0.0"}
 PV = "io.modelcontextprotocol/protocolVersion"
@@ -1027,6 +1029,8 @@ def main() -> None:
             msg = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(msg, dict):
+            continue                  # 非 object 行跳过（str 的 in 是子串匹配，会误判）
         if "method" not in msg or msg.get("id") is None:
             continue
         method = msg["method"]
