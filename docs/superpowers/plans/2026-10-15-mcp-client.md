@@ -1522,6 +1522,7 @@ def test_call_after_server_death_returns_text():
         out = tools.execute_tool("mcp__t__echo", {"text": "hi"},
                                  allowed_tools={"mcp__t__echo"})
         assert out.startswith("[MCP 错误]") and "已退出" in out
+        assert sess.error                       # 死亡回填：/mcp 必须能看到真相
     finally:
         mcp._reset_for_test()
 
@@ -1585,8 +1586,11 @@ Expected: 新 6 个 FAIL（`call_tool` 不存在）
         try:
             result = sess.call(raw_name, arguments)
         except McpError as e:
+            p = sess._proc
+            if p is not None and p.poll() is not None:
+                sess.error = str(e)      # 进程真死才标 failed——超时/协议错不算（活 server 不能被一次坏调用永久锁死）
             return f"[MCP 错误] {e}"
-        text = "\n".join(c.get("text", "") for c in result.get("content", [])
+        text = "\n".join(c.get("text", "") for c in (result.get("content") or [])
                          if isinstance(c, dict))
         if result.get("isError"):
             return f"[MCP 工具错误] {text}"

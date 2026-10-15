@@ -466,8 +466,11 @@ class MCPManager:
         try:
             result = sess.call(raw_name, arguments)
         except McpError as e:
+            p = sess._proc
+            if p is not None and p.poll() is not None:
+                sess.error = str(e)      # 进程真死才标 failed——超时/协议错不算（活 server 不能被一次坏调用永久锁死）
             return f"[MCP 错误] {e}"
-        text = "\n".join(c.get("text", "") for c in result.get("content", [])
+        text = "\n".join(c.get("text", "") for c in (result.get("content") or [])
                          if isinstance(c, dict))
         if result.get("isError"):
             return f"[MCP 工具错误] {text}"

@@ -436,6 +436,7 @@ def test_call_after_server_death_returns_text():
         out = tools.execute_tool("mcp__t__echo", {"text": "hi"},
                                  allowed_tools={"mcp__t__echo"})
         assert out.startswith("[MCP 错误]") and "已退出" in out
+        assert sess.error                       # 死亡回填：/mcp 必须能看到真相
     finally:
         mcp._reset_for_test()
 
