@@ -12,9 +12,9 @@ v0.13.2 测试写脏真实库）：真 bug 全在组合路径，而组合路径�
                   ——零本地依赖：终端、存储、技能目录、脚手架
   L1 基础能力层   provider / compaction / tools / soul
                   ——LLM 触点、预算口径、工具双注册表、角色
-  L2 组装与编排   runtime / extensions / commands / react / agent /
+  L2 组装与编排   runtime / extensions / commands / react / mcp / agent /
                   planner / executor / subagent
-                  ——环境注入、扩展机制、REPL 命令、两范式循环
+                  ——环境注入、扩展机制、REPL 命令、两范式循环、MCP 客户端
   L3 入口         main——组装与启动，依赖所有人，不设禁向
 
 另有两条注册表纪律：
