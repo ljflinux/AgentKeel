@@ -123,8 +123,10 @@ def tools_for_soul(soul: Soul, depth: int) -> tuple[list, dict]:
     注意对 allowed_tools=None（不限工具）与白名单显式写了 delegate 的
     情形同样生效——到顶就裁，没有例外。
     """
+    # v0.15：无白名单 soul 剥离 mcp__*（SubAgent 默认拒绝 MCP——外部
+    # server 的工具面不可预知，放权必须显式）；白名单写了 mcp__ 名才放开
     names = set(soul.allowed_tools) if soul.allowed_tools is not None \
-        else set(TOOL_FUNCTIONS)
+        else {n for n in TOOL_FUNCTIONS if not n.startswith("mcp__")}
     if depth >= max_subagent_depth():
         names.discard("delegate")   # 深度到顶：白名单里写了也不给
     schema = [t for t in TOOL_SCHEMA if t["function"]["name"] in names]

@@ -1689,7 +1689,7 @@ mcp 工具混入全量表；whitelist 用例修复前后都过，它验证的是
 - [ ] **Step 4: 跑测试确认通过 + 全套件回归**
 
 Run: `PYTHONUTF8=1 python tests/test_mcp_offline.py`
-Expected: 31 个 PASS
+Expected: 33 个 PASS
 Run: `PYTHONUTF8=1 python -m pytest tests/ -q`
 Expected: 全绿（既有 soul 深度矩阵用例不受影响——现役 5 个 soul 都是白名单型）
 

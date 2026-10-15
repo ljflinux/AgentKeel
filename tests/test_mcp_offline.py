@@ -468,6 +468,45 @@ def test_server_request_gets_32601_rejection():
     finally:
         mcp._reset_for_test()
 
+# ── SubAgent 默认拒绝 MCP（Task 10，spec §7）──────────────────
+
+class _NoWhitelist:
+    allowed_tools = None            # 无白名单 soul（frontmatter 不写 tools:）
+
+
+class _Whitelist:
+    allowed_tools = ["mcp__t__echo", "read_file"]
+
+
+def _register_fake_mcp_tool():
+    schema = {"type": "function", "function": {
+        "name": "mcp__t__echo", "description": "x",
+        "parameters": {"type": "object", "properties": {}}}}
+    extensions.ExtensionAPI("mcp").register_tool(schema, lambda a: "ok",
+                                                 permission="read")
+
+
+def test_tools_for_soul_default_denies_mcp():
+    mcp._reset_for_test()
+    try:
+        _register_fake_mcp_tool()
+        schema_out, funcs_out = soul.tools_for_soul(_NoWhitelist(), depth=0)
+        # 现机制对无白名单 soul 返回全量双表——v0.15 起剥离 mcp__*（默认拒绝）
+        assert not any(n.startswith("mcp__") for n in funcs_out)
+        assert "bash" in funcs_out               # 其余工具照旧全量
+    finally:
+        mcp._reset_for_test()   # 假工具不过夜——下游套件对三表精确数数
+
+
+def test_tools_for_soul_whitelist_opts_in_mcp():
+    mcp._reset_for_test()
+    try:
+        _register_fake_mcp_tool()
+        _, funcs_out = soul.tools_for_soul(_Whitelist(), depth=1)
+        assert "mcp__t__echo" in funcs_out       # 白名单显式写 mcp__ 名 → 放开
+    finally:
+        mcp._reset_for_test()
+
 
 if __name__ == "__main__":
     failed = 0
