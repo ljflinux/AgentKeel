@@ -1847,4 +1847,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
    属预期。
 4. **mcp.py 模块名与 pip 的 mcp SDK 重名**：本地文件在 sys.path 前列，遮蔽同名第三方包，
    无冲突（本项目不装该 SDK）。
+5. **测试累计计数已漂移，绿态以实际输出为准**：T2 评审修复（d048538）给 Task 2 加了
+   2 条用例（4→6），下游全部累计 Expected（如 Task 13 的 239/28）整体 +2 偏移，且旧
+   基线本身存在内部矛盾——不做批量平移。约定：各 Task 绿态步骤跑出的真实总数与计划
+   Expected 不符时，在同一 commit 里顺手把该行计数改对（天然收敛到真实值）。
 
