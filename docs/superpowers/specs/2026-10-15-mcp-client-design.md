@@ -86,7 +86,9 @@ class MCPManager:
 - **接线点**：`load_tools()` 在 main.py 启动序列 `extensions.load_all` 之后、REPL
   循环之前调用；`shutdown()` 挂 REPL quit 与 CLI 单发任务两个出口。
 - **结构闸门**：`mcp.py` 须在 `tests/test_structure_offline.py` 的 `LAYERS` 登记为
-  L1（与 tools 同层；commands L2 → mcp L1 依赖方向合法）——新根级 .py 忘登记当场红。
+  **L2**（组装层——load_tools 内部要调 `extensions.register_tool`，L1 禁依赖 L2 的
+  extensions；与 subagent 同款先例：内置功能经扩展通道注册。commands → mcp 为
+  L2 层内互依，合法）——新根级 .py 忘登记当场红。
 
 ## 5. 配置面：`.mcp.json`（项目根）
 
