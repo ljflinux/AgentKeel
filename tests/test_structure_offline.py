@@ -50,7 +50,7 @@ LAYERS = {
     # L1 基础能力层：只许依赖更低层
     "provider": 1, "compaction": 1, "tools": 1, "soul": 1,
     # L2 组装与编排：可依赖 L0/L1，层内互依合法，禁 import 入口层
-    "runtime": 2, "extensions": 2, "commands": 2, "react": 2,
+    "runtime": 2, "extensions": 2, "commands": 2, "react": 2, "mcp": 2,
     "agent": 2, "planner": 2, "executor": 2, "subagent": 2,
     # L3 入口
     "main": 3,

@@ -13,6 +13,9 @@ __pycache__/
 .venv/
 venv/
 
+# MCP server 配置（v0.15）——env 字段里可能写 key，同 .env 不入库
+.mcp.json
+
 # 编辑器
 .vscode/
 .idea/
