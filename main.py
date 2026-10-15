@@ -242,12 +242,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _print_startup(cfg, session_id: str, max_iter: int) -> None:
-    """启动横幅 + 开关状态面板（v0.13.3 建立，v0.14 增第八项"模型"）。
+    """启动 LOGO + 横幅 + 开关状态面板（v0.13.3 建立，v0.14 增第八项"模型"）。
 
     v0.15.1：渲染收拢到 commands.startup_panel——/banner 与启动共用
     同一投影（改一处两处同步），本壳只负责在启动时机打印。投影哲学、
     八项开关的取舍说明见 startup_panel 的 docstring。
+    v0.15.2：LOGO 先于面板打印。LOGO 是启动仪式，一次性的；面板是
+    状态投影，/banner 随时重看时不带 LOGO（重看为了查状态，不是重演
+    仪式）——分流就在本壳，startup_panel 不感知 LOGO。
     """
+    print(commands.STARTUP_LOGO)
     print(commands.startup_panel(cfg, session_id, max_iter))
 
 

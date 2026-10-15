@@ -135,7 +135,7 @@ python main.py --install-skill ./某技能 --force              # 同名冲突�
 main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会话延续 + 退出归档（v0.7）；
                    每轮派发前过 L3 历史压缩（v0.8）；
                    CLI 单发 + run_turn 派发收口（v0.12）；
-                   _print_startup 启动开关面板（v0.13.3）；
+                   _print_startup 启动 LOGO + 开关面板（v0.13.3 / v0.15.2）；
                    MCP 启动接入 + 三出口 shutdown（v0.15）
 commands.py        REPL 命令层（v0.13.4 从 main 拆出）：COMMANDS 注册表 +
                    十二个斜杠命令处理器 + /archive 共用的 archive_session +
@@ -208,6 +208,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.14 | 命名档案制——LLM_PROFILES 多组端点、/model 与 --model 运行时切换、压缩摘要固定启动默认档 |
 | v0.15 | MCP 双代 stdio 客户端——.mcp.json 多 server 工具接入、探测-回退双代协商、annotations 三级安全门、/mcp 管理命令 |
 | v0.15.1 | /banner 随时重看启动面板——startup_panel 共享渲染器、MAX_ITERATIONS 解析收拢、版本事实源迁 commands.py |
+| v0.15.2 | 启动 LOGO——ANSI Shadow "AGENTKEEL" 纯常量（GBK 可编码），仪式与投影分流：/banner 重看不带大字 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 
