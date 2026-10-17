@@ -80,6 +80,34 @@ python main.py --archive "总结这个项目的技术栈"      # 单发后顺手
 单发退出时只存对话骨架（瞬时退出）；事后想补摘要，
 `python main.py --resume <session_id>` 进对话模式输 `/archive` 即可。
 
+**审批与换档速查**（免确认 / 模型档，各有三个入口）：
+
+```bash
+# ── 免确认三档：off=非 read 全确认 / write=仅写文件免 / all=全免 ──
+/approve all                            # REPL 内切换，本会话有效
+AGENT_AUTO_APPROVE=all python main.py "任务"   # 单发一次性（内联 env 优先于 .env）
+# .env 写 AGENT_AUTO_APPROVE=all = 每次启动的默认（面板显示 审批=all(.env)）
+# 安全底线：rm -rf / 等危险清单在确认门之前恒拦，任何档位都免不了
+
+# ── 模型档三入口（v0.14 命名档案制）──
+python main.py --model mini "任务"      # 单发/REPL 指定启动档，非法档名列出可用档
+/model mini                             # REPL 会话内切换，重启回默认
+# .env 的 LLM_DEFAULT_PROFILE=mini = 启动默认档
+# 压缩摘要/退出归档固定走启动默认档（不跟 --model、/model——"思考档/流水账档"分离）
+```
+
+临时环境变量的跨 shell 写法（以单发免确认为例，换档同理替换变量名）：
+
+| Shell | 写法 |
+|-------|------|
+| cmd.exe | `set "AGENT_AUTO_APPROVE=all" && python main.py "任务"` |
+| PowerShell | `$env:AGENT_AUTO_APPROVE='all'; python main.py "任务"` |
+| Git Bash / Linux | `AGENT_AUTO_APPROVE=all python main.py "任务"` |
+
+两个坑：① cmd 的 `set VAR=value && …` 会把尾部空格一起存进值里，习惯
+`set "VAR=value"` 带引号形式（本项目读取侧已 strip 防御，别处未必）；
+② 内联环境变量总是赢过 .env（python-dotenv 默认不覆盖已有变量）。
+
 **安装技能**（v0.13）：从任何渠道拿到"含 SKILL.md 的文件夹"都能装——
 
 ```bash
