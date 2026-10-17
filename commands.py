@@ -40,7 +40,7 @@ _current_session: str | None = None
 # 版本单一事实源（v0.15.1 从 main 迁入）：横幅渲染在下面的 startup_panel，
 # 版本跟着展示走——升版只改这一处（改名轮发现横幅还印着 v0.7 的老问题：
 # 同一件事只写一份）。mcp.CLIENT_INFO 的 semver 与它双源，升版一并动
-VERSION = "v0.16"
+VERSION = "v0.17"
 
 # 启动 LOGO（v0.15.2）：ANSI Shadow 字体 "AGENTKEEL"，6 行大字 + 76 列
 # 底边横线（"幕布"一个整体：横线是大字的收边，也把大字与下面的信息区
@@ -393,7 +393,7 @@ def startup_panel(cfg, session_id, max_iter: int, *, hint: bool = True) -> str:
     """
     alias = memory.session_alias(session_id)
     session_tag = f"{session_id}({alias})" if alias else session_id
-    lines = [f"[AgentKeel {VERSION} — Router] provider={cfg.provider} | model={cfg.model} "
+    lines = [f"[AgentKeel {VERSION} — Prompts] provider={cfg.provider} | model={cfg.model} "
              f"| context_window={cfg.context_window} | timeout={cfg.timeout or 600}s "
              f"| session={session_tag} "
              f"| memdb={memory.db_path()}"]

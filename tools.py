@@ -507,7 +507,7 @@ TOOL_SCHEMA = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "读取文本文件的内容（只读，不能写）。默认最多返回 400 行，避免误读超大文件。可以指定 start_line 从某行开始读。",
+            "description": "读取文本文件的内容（只读，不能写）。默认最多返回 400 行，避免误读超大文件。可以指定 start_line 从某行开始读。编辑文件前必先用本工具读取最新内容——write_file 有写前冲突检测，凭记忆直接写会被拒绝。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -553,7 +553,7 @@ TOOL_SCHEMA = [
         "type": "function",
         "function": {
             "name": "bash",
-            "description": "执行一条 shell 命令并返回输出。在工作区目录内执行，超过 30 秒会被终止。适合运行程序、安装依赖、文件批处理等。执行前通常需要用户确认（会话内可用 /approve 调整确认档位）；危险命令（如删除根目录、格式化磁盘）任何情况都会被拦截。",
+            "description": "执行一条 shell 命令并返回输出。在工作区目录内执行，超过 30 秒会被终止。适合运行程序、安装依赖、文件批处理等。执行前通常需要用户确认（会话内可用 /approve 调整确认档位）；危险命令（如删除根目录、格式化磁盘）任何情况都会被拦截。多行脚本（尤其跨行的 python -c）在某些 shell（如 Windows cmd）下会被静默吞掉且退出码为 0——多行脚本请先用 write_file 写成脚本文件再执行。",
             "parameters": {
                 "type": "object",
                 "properties": {

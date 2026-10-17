@@ -76,6 +76,13 @@ def effective_route_mode() -> tuple[str, str, str | None]:
 _SEQUENCE_WORDS = ("先", "再", "然后", "接着", "最后", "其次", "依次", "步骤", "分步")
 # 交付物名词：出现说明用户要的是"中间产物 + 最终成品"，而非一问一答
 _DELIVERABLES = ("报告", "清单", "方案", "总结", "文档", "表格", "调研", "计划", "对比")
+# 执行动词（v0.17 任务类型学）：命中说明任务反馈密集/路径未知——执行中
+# 会出现"硬反馈改写计划"（报错、测试失败、输出不对导致下一步要变）。
+# 序列词只说明"有先后"，说明不了"计划可预先冻结"：编程任务曾说三个
+# 序列词被 M0 直判 plan，而反馈密集恰是 plan 的最差场景（素材库 5.5）。
+# 用途：与 plan 信号冲突时否决 M0 的 plan 短路，交 M1 按类型学复判。
+_REACT_VERBS = ("写", "改", "修", "调试", "排查", "重构", "实现",
+                "部署", "安装", "报错", "异常")
 # 输入长度阈值：超过视为"描述了一个复杂任务"的弱信号
 _LONG_INPUT = 50
 
@@ -114,12 +121,18 @@ def route(user_input: str, client=None, cfg=None) -> Decision:
 
 
 def _route_heuristic(user_input: str) -> Decision:
-    """M0：规则打分。≥2 个 plan 信号→plan；0 信号且短输入→react；其余→待定。"""
+    """M0：规则打分。≥2 个 plan 信号且无执行动词→plan；0 信号且短输入
+    →react；其余→待定（含 v0.17 的执行动词×规划信号冲突）。
+
+    v0.17 任务类型学（素材库 5.5）：分野不是步骤多少，是反馈是否改写
+    计划。执行动词命中时否决 plan 短路——降级"拿不准"交 M1 复判
+    （无 client 时自然落 I6 兜底 react，代价不对称方向不变）。"""
     seq_hits = [w for w in _SEQUENCE_WORDS if w in user_input]
     deliv_hits = [w for w in _DELIVERABLES if w in user_input]
+    react_hits = [w for w in _REACT_VERBS if w in user_input]
     score = len(seq_hits) + len(deliv_hits) + (1 if len(user_input) > _LONG_INPUT else 0)
 
-    if score >= 2:
+    if score >= 2 and not react_hits:
         return Decision(
             mode="plan",
             reason=f"M0: 检出多步信号 seq={seq_hits} deliverable={deliv_hits} "
@@ -128,9 +141,42 @@ def _route_heuristic(user_input: str) -> Decision:
         return Decision(
             mode="react",
             reason=f"M0: 无序列/交付物信号且输入较短（{len(user_input)} 字）→ react")
+    if score >= 2 and react_hits:
+        return Decision(
+            mode="react",
+            reason=f"M0 拿不准: score={score} seq={seq_hits} deliv={deliv_hits} "
+                   f"react_verbs={react_hits}，执行类与规划信号冲突，待 M1 复判")
     return Decision(
         mode="react",
         reason=f"M0 拿不准: score={score} seq={seq_hits} deliv={deliv_hits}，待 M1 复判")
+
+
+# M1 判别提示词（v0.17 提为模块常量：可 pin 可审——提示词面审计 5.10 面 4
+# 的载体）。三问判据做主干（泛化到没见过的任务），两栏典型任务类型做示例，
+# 序列词陷阱明写；few-shot 只在 M0 拿不准时随这一次调用付 token（system
+# 前缀固定吃缓存）。
+_ROUTER_SYSTEM = (
+    "你是范式路由器。判断用户输入适合哪种执行范式，先按三条判据想，再给结论：\n"
+    '1. 执行中会出现"硬反馈改写计划"吗（报错/测试失败/输出不对，导致下一步要变）？→ react\n'
+    "2. 子任务能预先拆成互不依赖的独立块吗（拆完各干各的，不需要彼此的中间结果）？→ plan\n"
+    "3. 用户明确要成品交付物吗（报告/清单/对比表/方案）？→ 倾向 plan\n"
+    "典型 react：一问一答、单点查询（0-1 次工具调用）、代码修改类（写/改/修/调试/重构"
+    "——反馈密集需边做边修正）、诊断排查类（看报错/析日志——路径未知）、创作生成类。"
+    "注意：含先/再/然后的代码修改类指令也是 react——序列词说明有先后，"
+    "不说明计划可以预先冻结。\n"
+    "典型 plan：调研汇总类（分头查再汇成报告）、批量同类改动（按清单改多处）、"
+    "多阶段流水线（抓取→清洗→统计→出图）、多专家协作派工。\n"
+    "拿不准一律 react——react 判错只多绕几步，plan 判错每题都交规划税。\n"
+    '只输出严格 JSON：{"mode": "react或plan", "reason": "一句话判断依据"}\n'
+    "示例：\n"
+    '用户输入"查北京今天天气" → {"mode": "react", "reason": "单点查询，一次工具调用"}\n'
+    '用户输入"修复 login.py 的空指针异常" → '
+    '{"mode": "react", "reason": "代码修改类，反馈密集需边做边修正"}\n'
+    '用户输入"先读 config 再改路由然后跑测试" → '
+    '{"mode": "react", "reason": "代码修改类，序列词不代表计划可预先冻结"}\n'
+    '用户输入"调研三款向量数据库，输出选型对比报告" → '
+    '{"mode": "plan", "reason": "调研汇总类，子任务独立且要成品交付物"}'
+)
 
 
 def _route_llm(user_input: str, client, cfg, m0_reason: str) -> Decision:
@@ -139,12 +185,7 @@ def _route_llm(user_input: str, client, cfg, m0_reason: str) -> Decision:
     解析策略仿 planner._parse_plan 的降级风格，但更简：先按标准 JSON 解析，
     失败则正则直接抠 mode 字段，再失败兜底——三级递减，永远有返回值。
     """
-    router_system = (
-        "你是范式路由器。判断用户输入适合哪种执行范式：\n"
-        '- "react"：一问一答、单点查询、0-1 次工具调用可完成\n'
-        '- "plan"：多步骤且有依赖、需要多种工具组合、要产出清单/报告等成品\n'
-        '只输出严格 JSON：{"mode": "react或plan", "reason": "一句话判断依据"}'
-    )
+    router_system = _ROUTER_SYSTEM
     # 豁免说明：这里是全项目 provider 收口之外唯一一处裸 SDK 调用——
     # 刻意的。路由判别消息短小固定、结果无重试价值（失败就该立刻兜底
     # react，而不是让用户等重试）；走 chat_completion 反而引入进度打印

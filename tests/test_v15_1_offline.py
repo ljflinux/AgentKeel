@@ -122,7 +122,7 @@ def test_banner_renders_panel_without_onboarding_hint():
     升版一并动），且不带开机引导尾行；MAX_ITERATIONS 摘掉后迭代显示
     默认 20（与启动同一份解析）。"""
     with _memdb(), _unset_env("MAX_ITERATIONS"), _capture(verbose=True) as out:
-        assert "[AgentKeel v0.16 — Router]" in out, out
+        assert "[AgentKeel v0.17 — Prompts]" in out, out
         assert "model=fake" in out, out           # 横幅参数行
         assert "memdb=" in out, out
         assert "[switches]" in out, out
