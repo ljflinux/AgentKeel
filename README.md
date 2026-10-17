@@ -55,7 +55,7 @@ pip install -r requirements.txt
 #    TAVILY_API_KEY=...         # 联网搜索工具需要
 #    QWEATHER_API_KEY=...       # 天气工具需要
 
-# 3. 跑起来（推荐入口：Router 自动选范式）
+# 3. 跑起来（推荐入口：Router 自动选范式；/route react|plan 可固定内核）
 python main.py
 
 # 4. 离线单测（不消耗 API）
@@ -144,7 +144,8 @@ lineedit.py        终端输入工程（v0.12）：行编辑（↑↓历史/←�
                    中断监听 + suspended() 让路原语；无终端环境降级 input()
 react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化；
                    v0.8 起循环内先压缩后滑窗）
-router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react
+router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react；
+                   /route 手动挡（v0.16：_override > ROUTE_MODE > auto）
 runtime.py         环境注入：启动快照（日期/工作目录/可用专家/热记忆）写入 system prompt；
                    可用技能元数据段 + refresh_skills_snapshot（v0.13）
 memory.py          记忆层（v0.7）：长期记忆 + 会话存档 + 退出归档（纯 sqlite3）
@@ -209,6 +210,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.15 | MCP 双代 stdio 客户端——.mcp.json 多 server 工具接入、探测-回退双代协商、annotations 三级安全门、/mcp 管理命令 |
 | v0.15.1 | /banner 随时重看启动面板——startup_panel 共享渲染器、MAX_ITERATIONS 解析收拢、版本事实源迁 commands.py |
 | v0.15.2 | 启动 LOGO——ANSI Shadow "AGENTKEEL" 纯常量（GBK 可编码），仪式与投影分流：/banner 重看不带大字、幕布收边横线、退出告别语 Goodbye!、复审加固退出清理（SPEC F39） |
+| v0.16 | /route 路由手动挡——auto/react/plan 三档 + ROUTE_MODE 环境默认 + 面板第 9 项，范式选择权交还用户（I6 精确化：兜底只属于 auto 档） |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 

@@ -12,14 +12,64 @@ LLM 调用（规划税）；多步任务走 ReAct 容易绕路。与其让用户
 mode="react"。理由：日常输入以短任务为主，react 的先验命中率最高；且它
 判错的代价（多绕几步）远小于 plan 判错（每题都交固定规划税）。
 
+手动挡（v0.16）：/route react|plan 跳过判别直达内核（会话级），ROUTE_MODE
+环境变量设默认挡，auto 恢复上面的自动行为。自动是默认，手动是例外——
+路由器替人判断是便利，不是垄断。
+
 reason 字段不是装饰：它随每次决策打印/持久化，是后续路由准确率评测的
 标注素材（素材库 7.7 eval 的数据源）。
 
 深层连接：Router 是 5.4 Subagent 编排的最简形——只做"派给谁"一个决策。
 """
 import json
+import os
 import re
 from dataclasses import dataclass
+
+# ── 手动挡（v0.16）：/route 命令与 ROUTE_MODE 环境变量的生效逻辑 ──────
+# 优先级：_override（/route 手动指定，会话级）> ROUTE_MODE 环境变量 >
+# auto（v0.4 起的原行为，自动判别）。None = 未手动指定。与
+# tools._approve_override 同一款传递方式（REPL 单会话进程，模块级变量
+# 就是会话级状态）。
+_override: str | None = None
+
+# ROUTE_MODE 非法值的告警文案全项目只此一份（F37 同款：坏值告警回退，
+# 不静默放行）；由 startup_panel 转述给用户（router 自身无 print）。
+_BAD_ENV_TMPL = ("[警告] ROUTE_MODE='{raw}' 不是 auto/react/plan，"
+                 "用自动路由。")
+
+
+def set_mode(mode: str | None) -> None:
+    """设置手动挡（v0.16，/route 处理器调用）。
+
+    只认 "react"/"plan"/None（None = 清挡恢复自动）；"auto" 由处理器
+    映射为 None 传入。其余值 ValueError——程序化误用当场炸，不静默吞。
+    """
+    global _override
+    if mode in ("react", "plan", None):
+        _override = mode
+        return
+    raise ValueError(f"mode 必须是 'react'/'plan'/None，收到 {mode!r}；"
+                     f"'auto' 请传 None（处理器负责映射）")
+
+
+def effective_route_mode() -> tuple[str, str, str | None]:
+    """生效路由模式（v0.16）：返回 (模式, 来源, 坏值警告|None)。
+
+    模式 ∈ {"auto", "react", "plan"}；来源 ∈ {"手动", "环境", "默认"}
+    （面板显示 plan(手动) / plan(环境) / 自动 用）。route() 与面板同源
+    ——面板说 plan(手动)、实际跑 plan 内核，漂移在这里就拦住。
+    ROUTE_MODE 坏值告警回退 auto（F37/F39 同款纪律），告警随三元组上交
+    ——本层无 print，展示归面板/启动。
+    """
+    if _override is not None:
+        return _override, "手动", None
+    raw = os.getenv("ROUTE_MODE", "auto").strip().lower()
+    if raw in ("react", "plan"):
+        return raw, "环境", None
+    if raw == "auto":
+        return "auto", "默认", None
+    return "auto", "默认", _BAD_ENV_TMPL.format(raw=os.getenv("ROUTE_MODE"))
 
 # ── M0 启发式的信号词表 ────────────────────────────────────────────────
 # 序列连接词：出现说明用户在描述"有先后依赖的多步骤"
@@ -38,10 +88,18 @@ class Decision:
 
 
 def route(user_input: str, client=None, cfg=None) -> Decision:
-    """路由入口：M0 启发式先行，拿不准且有 client 时升级 M1 LLM 判别。
+    """路由入口：手动挡/环境变量指定时直接返回，否则 M0 启发式先行，
+    拿不准且有 client 时升级 M1 LLM 判别。
 
     client/cfg 不传（或为 None）时只跑 M0——单测离线可用，不依赖真实 LLM。
+    手动挡（v0.16）：非 auto 生效模式跳过全部判别零开销直达——/route
+    的价值就在"我知道我要什么，别替我判断"。I6 的兜底语义只属于 auto
+    档：解析失败/不可用/拿不准才轮得到它。
     """
+    mode, source, _warn = effective_route_mode()
+    if mode != "auto":
+        origin = "手动指定（/route）" if source == "手动" else "环境指定（ROUTE_MODE）"
+        return Decision(mode=mode, reason=f"{origin}，跳过判别直达 {mode} 内核")
     decision = _route_heuristic(user_input)
 
     # M0 有明确结论（置信信号 ≥2 或明确无信号）→ 直接用，省一次 LLM 调用

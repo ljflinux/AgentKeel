@@ -331,7 +331,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | I3 | 单条消息超预算必须 fail-fast（ContextWindowExceededError），不得静默截断 | 单测 T3 |
 | I4 | 循环终止必产出显式结果：最终回答或"已达最大迭代次数"，不得静默 None | 代码审查 + AC2 |
 | I5 | planner 对任何输入返回合法 plan（≥1 子任务） | _parse_plan 单测 |
-| I6 | 【v0.4】Router 任何解析失败兜底 mode=react，reason 说明兜底原因 | 单测 |
+| I6 | 【v0.4】Router 任何解析失败兜底 mode=react，reason 说明兜底原因（v0.16 精确化：兜底语义只属于 auto 档——/route 或 ROUTE_MODE 固定内核时跳过判别，解析失败/拿不准轮不到兜底） | 单测 |
 | I7 | 【v0.4】两内核对任何输入的最终回答必须是非空字符串 | AC6 |
 | I8 | 【v0.5】沙箱逃逸不得发生：文件写/执行类操作的目标必须在工作区内（校验失败直接拒绝，不产生部分写入） | 单测（越界路径拒绝） |
 | I9 | 【v0.5】危险操作未经确认不得执行：execute 级恒需人工确认，AUTO_APPROVE 对其无效；拒绝路径不得执行、不得抛异常。【v0.10 精确化】（先例同 I12 改写）execute 不可被**静默**免确认——豁免三要件：显式命令（/approve all）+ 醒目警告 + 仅本会话有效（重启回 .env 默认）；.env 白名单永远豁免不了 execute；危险命令清单（内核 check_dangerous）在确认门之前生效、任何档位都拦 | 单测（四态档位矩阵 × read/write/execute；危险命令确认门前拦截、confirm 不触达；/approve all 下 rm -rf / 仍拦） |
@@ -395,6 +395,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC33 | 【v0.14】.env LLM_PROFILES=glm,mini（各档案键齐备） | /model 无参 / /model mini / /model ghost / `--model ghost` 启动 / 不设 LLM_PROFILES 启动 | 无参列表 * 标当前档（只显模型名，绝不显 key）；/model mini 后下一轮 [done] 尾标 mini、面板模型项同步；ghost 在 REPL 列出可用清单后回提示符、在 CLI 打印后退出（不静默回退）；压缩摘要始终走启动默认档（/model 不改变摘要调用去向）；不设 LLM_PROFILES 时行为与 v0.13 完全一致（单档案 default） |
 | AC34 | 【v0.15.1】REPL 中 /banner（先 /quiet on 再调） | 调用 | 输出横幅行 + [switches] 八项 + 沙箱警告（如有），与启动输出同一渲染（startup_panel 单一投影）；输出档显示"安静"——现场投影非启动快照；无开机引导尾行 |
 | AC35 | 【v0.15.2】启动观察启动画面（REPL/单发通用） | 启动 | 输出以 STARTUP_LOGO 幕布开头（ANSI Shadow "AGENTKEEL"，6 行大字 + 76 列底边横线），启动信息与横幅/面板全部在其后；/banner 重看不带 LOGO；LOGO 全串 GBK 可编码（回归测试钉住） |
+| AC36 | 【v0.16】REPL 中 /route plan 后提交任务 | 调用 | [router] 行 mode=plan 且 reason 标注手动来源；跳过 M0/M1 判别零 LLM 判别开销（哨兵 client 反证）；面板 路由=plan(手动)、hint 提示 /route auto 恢复；/route auto 恢复后行为与 v0.15 逐字节一致（M0 格式 reason）；ROUTE_MODE 坏值回退 auto 且面板出警告行 |
 
 
 ## 14. SLO
@@ -519,7 +520,11 @@ standalone 双跑）→
 ANSI Shadow "AGENTKEEL" 幕布（仪式与投影分流，/banner 不带大字）+
 Goodbye! 三出口汇合告别语 + F39 退出汇合点三层防线（当版复审
 Important）；详见下方设计定稿；离线单测全仓 19 套 262 项全绿，
-pytest + standalone 双跑）。
+pytest + standalone 双跑）→
+【v0.16】/route 路由手动挡：范式选择权交还用户 ✅（2026-10-17 当日——
+auto/react/plan 三档 + ROUTE_MODE 环境默认 + 面板第 9 项 + I6 精确化
+（兜底只属于 auto 档）+ 附 C 第 26 行；详见下方设计定稿；离线单测
+全仓 20 套 270 项全绿，pytest + standalone 双跑）。
 
 【v0.15 设计定稿】✅（2026-10-15 批准并当日实现）：完整设计见
 docs/superpowers/specs/2026-10-15-mcp-client-design.md（协议事实
@@ -597,6 +602,31 @@ AGENTKEEL 全拼一行版；ANSI Shadow 无小号，"小一点"靠减字母或�
   MAX_ITERATIONS 非正整数告警回退（F37 同款）；版本双源一致性测试
 - 测试：test_v15_2_offline.py 6 项（后三项复审加固）；全仓 19 套 262 项
   全绿
+
+【v0.16 设计定稿】✅（2026-10-17 批准并当日实现，小补丁捷径）：范式选择
+完全由 Router 说了算 → /route 手动挡交还选择权（用户按任务性质选：
+短任务不付 M1 判别往返，明确多步直接 plan）：
+- **三档与会话级**：auto（默认，v0.4 起行为零漂移）/ react / plan；
+  /route 无参查看（模式+来源），带参设置，非法值列出合法档且状态不动；
+  重启回 ROUTE_MODE/auto（/approve /quiet /model 同款会话级哲学）
+- **事实源与优先级**：router._override（手动）> ROUTE_MODE 环境变量
+  （环境）> auto（默认），收拢为 effective_route_mode() (模式, 来源,
+  坏值警告) 三元组——route() 与启动面板同源消费（面板说 plan(手动)、
+  下一轮就真跑 plan 内核，漂移在源头拦住）；set_mode 严格校验
+  （react/plan/None 之外 ValueError，"auto" 由处理器映射为 None）
+- **挂接零侵入**：route() 开头查生效模式、非 auto 直接返回 Decision
+  （reason 标注 手动指定/环境指定）——main.run_turn 零改动，[router]
+  行照打；强制挡全程不触 client（M1 判别往返是 auto 的钱）；L0 零新
+  依赖（commands→router 合法，L2→L0）
+- **面板第 9 项**：路由=自动 / plan(手动) / plan(环境)；hint 尾行
+  动态化（固定时提示 /route auto 恢复）；ROUTE_MODE 坏值告警回退 auto
+  （F37/F39 同款），警告走沙箱警告同款槽位（router 无 print，展示归
+  面板）
+- **I6 精确化**：兜底 react 只属于 auto 档——手动挡绕过判别，解析
+  失败/拿不准轮不到兜底
+- **明确不做**：--route CLI flag（单发用 ROUTE_MODE 环境变量）/
+  持久化写盘 / SubAgent 跟随（delegate 直走 react 不经 run_turn）
+- 测试：test_v16_offline.py 8 项（红态实证先行）；全仓 20 套 270 项全绿
 
 【v0.14 设计定稿】✅（2026-10-14 批准并当日实现）：用户有 GLM 与 MiniMax
 两个 token 计划，要求像 Claude Code 一样 /model 切换。范围决策：**先手动
@@ -947,4 +977,5 @@ save/restore（tests/test_v13_3_offline.py 的 _capture_startup 是
 | 23 | _hk_client/_hk_cfg | compaction | set_housekeeping（main 启动绑定一次） | summarize_messages（LLM 调用去向） | 家务绑定：只换摘要调用，不碰触发口径（v0.14） |
 | 24 | manager（sessions/_routes） | mcp | load_tools 建 / call_tool 读 / shutdown 清（_reset_for_test 同款收口） | /mcp 投影、tools/call 路由 | 模块级单例 MCPManager（mcp.py:499）；failed server 留册供 /mcp 显示原因（v0.15） |
 | 25 | ext_api | mcp | 模块级建一次 ExtensionAPI("mcp")，load_tools 经其 register_tool 落笔三表 | /status 工具来源标签 | 门面与 manager 成对；写的即第 8 行三表（v0.15） |
+| 26 | _override | router | set_mode（/route 处理器；"auto" 由处理器映射为 None 清挡） | effective_route_mode()（route() 与启动面板同源消费） | 手动挡：None=未指定（env/auto 决定）；优先级 _override > ROUTE_MODE > auto（v0.16） |
 

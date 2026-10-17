@@ -9,6 +9,43 @@
 
 ---
 
+## v0.16 — /route 路由手动挡：范式选择权交还用户（2026-10-17）
+
+主题一句话：**路由器替人判断是便利，不是垄断——auto 是默认，手动是例外**。
+
+**回答的问题**：范式选择完全由 Router 说了算（M0 启发式 → 拿不准升级
+M1 LLM 判别），用户想按任务性质自己选：短任务不想付 M1 的判别往返，
+明确的多步任务想直接走 plan。
+
+- **变更**：① `/route` 命令（/model 同款交互）——无参查看当前模式与
+  来源，`/route auto|react|plan` 三档设置（react/plan 固定内核跳过判别、
+  auto 恢复自动），非法值列出合法档且现状态不动；会话级，重启回
+  ROUTE_MODE/auto（/approve /quiet 同款）；② 手动挡事实源在 router
+  （L0 零新依赖）：模块级 `_override` > `ROUTE_MODE` 环境变量 > auto，
+  收拢为 `effective_route_mode() -> (模式, 来源, 坏值警告)` 三元组；
+  `route()` 开头查生效模式、非 auto 直接返回 Decision——**main.run_turn
+  零改动**，`[router] mode=... | 手动指定（/route），跳过判别直达 plan
+  内核` 照打，强制挡全程不触 client（M1 判别往返是 auto 的钱，手动挡
+  一分不付）；③ 面板第 9 项 `路由=自动 / plan(手动) / plan(环境)`——
+  与 route() 同源（面板说 plan(手动)、下一轮就真跑 plan 内核）；hint
+  尾行动态化（固定时提示 /route auto 恢复）；ROUTE_MODE 坏值告警回退
+  auto（F37/F39 同款），警告走沙箱警告同款槽位；④ .env.example 登记
+  ROUTE_MODE（注释档，默认 auto = 现行为零漂移）
+- **I6 精确化**：兜底 react 的语义只属于 auto 档——手动挡本就绕过
+  路由判别，解析失败/拿不准轮不到它说话
+- **明确不做**：`--route` CLI flag（单发用 ROUTE_MODE 环境变量）/
+  持久化写盘（重启回 env 默认，与全部会话级开关一致）/ SubAgent 跟随
+  （delegate 直走 react 不经 run_turn，路由只管 Lead 的范式选择）
+- **测试**：tests/test_v16_offline.py 8 项（手动挡契约含哨兵 client
+  反证零触碰 / auto 零漂移 / 三元组优先级与坏值 / set_mode 严格校验 /
+  命令四态 / 面板第 9 项 + hint 动态 + 坏值警告槽位；红态实证：首跑
+  `router has no attribute '_override'` 后转绿）；全仓 **20 套 270 项
+  全绿**（pytest + standalone 双跑）
+- **学习要点（素材库 5.5）**：自动化与手动控制的分界——默认自动化
+  （省心），随时可手动（可控），手动挡的实现成本可以低到"查一个变量
+  提前 return"（router.py 40 行，main 零改动）；开关进面板不进文档
+  ——投影哲学的第 9 个受益者
+
 ## v0.15.2 — 启动 LOGO：ANSI Shadow "AGENTKEEL"（2026-10-16）
 
 主题一句话：**启动画面有龙骨的仪式感，面板保持状态投影的本分**。

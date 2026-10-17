@@ -23,6 +23,7 @@ import os
 import memory
 import tools
 import console
+import router     # v0.16：/route 的生效模式查询与手动挡设置（router 属纯基础层）
 import skills
 import runtime
 import extensions
@@ -39,7 +40,7 @@ _current_session: str | None = None
 # 版本单一事实源（v0.15.1 从 main 迁入）：横幅渲染在下面的 startup_panel，
 # 版本跟着展示走——升版只改这一处（改名轮发现横幅还印着 v0.7 的老问题：
 # 同一件事只写一份）。mcp.CLIENT_INFO 的 semver 与它双源，升版一并动
-VERSION = "v0.15.2"
+VERSION = "v0.16"
 
 # 启动 LOGO（v0.15.2）：ANSI Shadow 字体 "AGENTKEEL"，6 行大字 + 76 列
 # 底边横线（"幕布"一个整体：横线是大字的收边，也把大字与下面的信息区
@@ -316,6 +317,33 @@ def _run_mcp(client, cfg, history, arg: str = ""):
     print(mcp.status_report(arg.strip()))
 
 
+def _run_route(client, cfg, history, arg: str = ""):
+    """/route 处理器（v0.16）：路由模式手动挡——无参查看，带参设置。
+
+    auto|react|plan 三档（/model 同款交互）：react/plan 固定内核跳过
+    Router 判别（下一轮 run_turn 生效），auto 恢复自动判别；非法值列出
+    合法档、现状态不动。会话级——重启回 ROUTE_MODE 环境变量/auto，
+    与 /model /approve 同款。事实源在 router（_override + env），本处
+    理器只做参数校验与转述。"""
+    val = arg.strip().lower()
+    if not val:
+        mode, source, _warn = router.effective_route_mode()
+        print(f"[route] 当前 {mode}（{source}）"
+              f" | 设置：/route auto|react|plan（会话级，重启回默认）")
+        return
+    if val == "auto":
+        router.set_mode(None)
+        print("[route] 已恢复自动路由——Router 每轮判别范式（/route 无参可查）。")
+        return
+    if val in ("react", "plan"):
+        router.set_mode(val)
+        print(f"[route] 已固定 {val}——后续任务全部走 {val} 内核，"
+              f"/route auto 恢复自动。")
+        return
+    print(f"[route] 未知模式 '{arg.strip()}'；可用：auto（自动判别）/ "
+          f"react（固定 ReAct）/ plan（固定 Plan-and-Execute）。")
+
+
 def effective_max_iterations() -> tuple[int, str | None]:
     """MAX_ITERATIONS 解析收拢（v0.15.1）：返回 (轮数, 坏值警告|None)。
 
@@ -341,8 +369,9 @@ def startup_panel(cfg, session_id, max_iter: int, *, hint: bool = True) -> str:
     """启动横幅 + 开关状态面板渲染（v0.13.3 建立于 main._print_startup，
     v0.15.1 收拢到本模块——/banner 与启动共用同一投影，改一处两处同步）。
 
-    面板八项全部是**变量开关**（运行中可能被改：/model 换档、/approve
-    换审批、/quiet 切输出、/skill install 加技能…），所以每次渲染现场
+    面板九项全部是**变量开关**（运行中可能被改：/model 换档、/approve
+    换审批、/quiet 切输出、/route 固定内核、/skill install 加技能…），
+    所以每次渲染现场
     从各自事实源读值——面板是投影不是缓存，与 /sessions、/status 同一
     哲学。/banner 的价值正在这里：屏幕被冲掉之后，重打的面板反映的是
     **现在**的开关状态，不是启动那一刻的快照。
@@ -354,7 +383,7 @@ def startup_panel(cfg, session_id, max_iter: int, *, hint: bool = True) -> str:
     与补救——前者是仪表盘，后者是说明书，职责不同不互替。hint=False 供
     /banner 使用：尾行"输入任务开始"是开机引导，重看时是噪音。
 
-    独立成函数的动机（v0.13.3 起）：单测直接调它断言八项渲染，不必伪造
+    独立成函数的动机（v0.13.3 起）：单测直接调它断言九项渲染，不必伪造
     整个 main() 流程。模型项读 provider.current_profile()——init_profiles
     之前是占位 "default"，未初始化也能安全渲染。
 
@@ -371,6 +400,11 @@ def startup_panel(cfg, session_id, max_iter: int, *, hint: bool = True) -> str:
 
     ws = tools.WORKSPACE_ROOT
     approve, source = tools.approve_state()
+    # v0.16：路由模式上面板（第 9 项）——与 run_turn 的 route() 同一
+    # 事实源（router.effective_route_mode），面板说 plan(手动)、下一轮
+    # 就真跑 plan 内核
+    route_mode, route_source, route_warn = router.effective_route_mode()
+    route_label = "自动" if route_mode == "auto" else f"{route_mode}({route_source})"
     lines.append(f"[switches] 沙箱={ws or '未设!'}"
                  f" | 模型={provider.current_profile()}({cfg.model})"
                  f" | 审批={approve}({source})"
@@ -378,14 +412,22 @@ def startup_panel(cfg, session_id, max_iter: int, *, hint: bool = True) -> str:
                  f" | 迭代={max_iter}轮"
                  f" | 压缩={compaction.threshold():g}"
                  f" | 技能={len(skills.list_skills())}"
-                 f" | 扩展={len(extensions.loaded_names())}")
+                 f" | 扩展={len(extensions.loaded_names())}"
+                 f" | 路由={route_label}")
     if not ws:
         # 沙箱缺失警告：write_file 将可写任意路径（tools.py 的
         # _ensure_in_workspace 在 WORKSPACE_ROOT 为空时直接放行）
         lines.append("[警告] 未设置 AGENT_WORKSPACE：文件工具没有沙箱边界，"
                      "建议在 .env 中配置（示例见 .env.example）。")
+    if route_warn:
+        # ROUTE_MODE 坏值警告（v0.16）：回退 auto 已生效，这里解释后果
+        lines.append(route_warn)
     if hint:
-        lines.append("[Agent] 输入任务开始；/help 查看命令，/q 退出。范式由 Router 自动选择。")
+        if route_mode == "auto":
+            tail = "范式由 Router 自动选择。"
+        else:
+            tail = f"范式已固定为 {route_mode}（/route auto 恢复自动）。"
+        lines.append(f"[Agent] 输入任务开始；/help 查看命令，/q 退出。{tail}")
         return "\n".join(lines) + "\n"
     return "\n".join(lines)
 
@@ -428,6 +470,8 @@ COMMANDS = {
     "/rename": ("给当前会话起别名：/rename <别名>（--resume 认别名）",
                 _run_rename),
     "/mcp": ("查看 MCP server 连接状态与工具清单", _run_mcp),
+    "/route": ("查看/设置路由模式：/route auto|react|plan（自动判别或固定内核）",
+               _run_route),
     "/q": ("快速退出（骨架已存档；要摘要先 /archive）",
            lambda c, g, h, a="": "quit"),
 }
