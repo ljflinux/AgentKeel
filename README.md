@@ -211,6 +211,7 @@ tests/             离线单测
 docs/
   agent-design-notes.md   图书素材库（机制解析 + 演进设计，8 章）
   agentkeel-spec.md       项目 SPEC（SDD V2.0 方法论，含不变量/验收标准）
+  architecture.md         执行与调用架构（分层图 + 启动/派发管线 + ReAct 引擎室 + delegate 链）
 ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号）
 ```
 
