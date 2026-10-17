@@ -628,6 +628,33 @@ AGENTKEEL 全拼一行版；ANSI Shadow 无小号，"小一点"靠减字母或�
   持久化写盘 / SubAgent 跟随（delegate 直走 react 不经 run_turn）
 - 测试：test_v16_offline.py 8 项（红态实证先行）；全仓 20 套 270 项全绿
 
+【v0.17 设计定稿】✅（2026-10-17 批准并当日实现，小补丁捷径）：提示词
+面审计——素材库 5.10 七面账本的兑现（面 5 已是强项、面 6 已有实例，
+本轮不动）：
+- **面 1 工具描述即教程（tools.py）**：bash 描述前移 v0.13.1 环境坑
+  （多行 python -c 被吞且 exit 0 → 先 write_file 脚本再执行）；
+  read_file 描述教"编辑前必先读"并点名 write_file 写前冲突检测——
+  教训从失败后的恢复提示前移到调用前
+- **面 2 工作纪律（runtime.py）**：_WORK_DISCIPLINE 3 条环境纪律扩成
+  6 条，补开发纪律（改前先 read_file / 收尾总结实际改动 / 不确定先确认）
+- **面 4 路由任务类型学（router.py）**：M0 新增 _REACT_VERBS 执行动词
+  表——命中否决 plan 短路、降级"拿不准"交 M1（无 client 落 I6 兜底
+  react）；plan 甜区零漂移（无执行动词的规划任务仍直判 plan）；M1
+  提示词提为模块常量 _ROUTER_SYSTEM：三问判据（硬反馈改写计划→react /
+  子任务独立→plan / 成品交付→倾向 plan）+ 类型学两栏 + 4 条 few-shot
+  （含序列词陷阱样本）；planner.py 刻意不动（类型学是选择器的知识，
+  不是被选者的知识）
+- **面 7 摘要提示（compaction.py）**：SUMMARIZER_SYSTEM 补排除项
+  （省略对话过程与寒暄；决定/事实 v0.8 起已有）
+- **面 3 Soul 三件套（souls/*.md）**：architect（只读架构）/ dev
+  （全动作开发，白名单同 sre）/ reviewer（只读评审）——零代码自动
+  入花名册，均带 load_skill（v13 工具契约）、均无 delegate（I12）
+- **版本**：VERSION v0.17、CLIENT_INFO 0.17、面板代号 Router→Prompts
+- **明确不做**：新工具（search_files/project_map 挂账）/ reviewer
+  第二次 LLM 调用 / prompt 文件外置（7.4 另立版本）/ planner 提示词
+- 测试：test_v17_offline.py 10 项（红态先行：首跑 8 红 2 绿，绿是
+  零漂移守卫）；全仓 21 套 280 项全绿（pytest + standalone 双跑）
+
 【v0.14 设计定稿】✅（2026-10-14 批准并当日实现）：用户有 GLM 与 MiniMax
 两个 token 计划，要求像 Claude Code 一样 /model 切换。范围决策：**先手动
 切换**——自动分诊（复杂任务强模型/简单任务便宜模型）留 v0.15，本轮先
