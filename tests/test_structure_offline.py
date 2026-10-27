@@ -39,9 +39,12 @@ ROOT = Path(__file__).resolve().parent.parent
 # 历史标本：教学对照物，冻结不演进，不参与分层断言
 _EXHIBITS = {"agent-v0.1", "agent-v0.2", "demo"}
 
-# 未跟踪的一次性 scratch 脚本（weread 冒烟的解析工具，从未入版本库）
-# ——同样不参与分层；scratch 清理后应从本名单移除，名单只减不增
-_SCRATCH = {"parse_agent_shelf", "wr_parse"}
+# 不参与分层的根目录脚本，两类：
+# · 一次性 scratch（weread 冒烟的解析工具，从未入版本库）：清理后从名单
+#   移除——这部分只减不增
+# · 常驻测试靶子（demo_bug：故意埋 bug 的修复实测素材，untracked 不入库，
+#   留盘供反复重埋复测）：非生产模块不占 LAYERS，但长期在盘
+_SCRATCH = {"parse_agent_shelf", "wr_parse", "demo_bug"}
 
 # 层级登记表：模块名 → 层级（0 最底层）。新文件必须在此显式选层。
 LAYERS = {
