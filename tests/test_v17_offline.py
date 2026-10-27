@@ -112,6 +112,8 @@ def test_work_discipline_six_rules():
     assert "read_file" in s, "缺改前先读"
     assert "总结" in s, "缺收尾总结改动"
     assert "确认" in s, "缺不确定先问"
+    # v0.17 patch：失败纪律类分——write/execute 失败禁变招，read 类换法自由
+    assert "写文件与执行命令" in s, "缺失败纪律类分"
 
 
 # ── 面 4a：M0 执行动词否决 plan 短路（任务类型学的启发式半边）─────────
