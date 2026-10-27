@@ -54,6 +54,16 @@ def test_stocks_workspace_hygiene():
     assert "analysis/" in s.system, "缺工作区卫生约定（scratch 放 analysis/）"
 
 
+def test_stocks_report_location_and_staged_delivery():
+    """v0.17 patch（冒烟复跑实测）：① 报告落 reports/ 目录——两代产物
+    位置要对齐（Lead 找子任务交付物靠约定：复跑时 SubAgent 数据放
+    analysis/ 而 Lead 只查了 reports/，重复取数仍发生）；② 分阶段交付
+    策略——先落骨架再充实，被迭代上限杀死也留半成品。"""
+    s = load_soul("stocks")
+    assert "reports/" in s.system, "缺报告落盘目录约定（reports/）"
+    assert "骨架" in s.system, "缺分阶段交付策略（先落骨架再充实）"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items())
            if k.startswith("test_") and callable(v)]
