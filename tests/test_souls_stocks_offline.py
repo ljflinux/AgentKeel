@@ -46,6 +46,14 @@ def test_stocks_body_redlines():
         "缺数据纪律（禁凭记忆报行情数字）"
 
 
+def test_stocks_workspace_hygiene():
+    """v0.17 patch（stocks 冒烟实测）：scratch 脚本与中间产物落
+    analysis/ 子目录——首次 live 冒烟把 6 个脚本甩在仓库根，把结构测试
+    顶红。纪律写进 soul 正文（模型每次都看得到的地方）。"""
+    s = load_soul("stocks")
+    assert "analysis/" in s.system, "缺工作区卫生约定（scratch 放 analysis/）"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items())
            if k.startswith("test_") and callable(v)]

@@ -262,6 +262,12 @@ def test_budget_nudge_injected_once_at_remaining_three():
                 assert _has_nudge(call["messages"]), \
                     "第 18 次请求（剩 3 轮）必须看到预算提示"
         assert buf.getvalue().count("[budget]") == 1, "只注入一次、只打一行"
+        # v0.17 patch（stocks 冒烟实测）：抽象的"不要开启大动作"压不住
+        # 12k-token 的脚本写作——收尾提示必须点名具体禁止动词
+        nudge = next(c for _, c in _message_texts(client.calls[-1]["messages"])
+                     if c and "预算提示" in c)
+        assert "写文件" in nudge and "脚本" in nudge, nudge
+        assert "文字" in nudge, nudge
 
 
 def test_budget_nudge_skipped_for_small_caps():

@@ -58,6 +58,11 @@ def _progress_bar(done: int, total: int, width: int = 10) -> str:
     return "█" * filled + "·" * (width - filled)
 
 
+# 兜底出口的显式失败占位（I4：不静默）。提为常量供 delegate 分流文案——
+# subagent 需要区分"真结论"与"触顶占位"，屏幕投影不许比回传事实更乐观
+BUDGET_EXHAUSTED = "已达最大迭代次数，Agent 未给出最终回答。"
+
+
 def run_react(user_input: str, client, cfg, max_iterations: int,
               soul: Soul | None = None,
               history: list[dict] | None = None,
@@ -130,12 +135,16 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
         # 腰斩（写完脚本没来得及跑）。放在 fit_context 之后注入，保证
         # 本轮不被裁掉。只对 >=6 的真实预算生效——单测惯用的 3/5 轮小
         # cap 不注入，免得改写全部既有用例的 messages 形状
+        # v0.17 patch（stocks 冒烟实测）：抽象的"不要大动作"压不住 12k-token
+        # 的脚本写作——必须点名具体禁止动词（写文件/跑脚本/新检索）
         if (not nudged and max_iterations > 5
                 and max_iterations - iteration + 1 <= 3):
             messages.append({
                 "role": "user",
-                "content": "〔预算提示〕迭代预算只剩 3 轮：请不要再开启新的"
-                           "探索或大动作，汇总已有信息，直接给出最终回答。",
+                "content": "〔预算提示〕迭代预算只剩 3 轮（每一步都可能是"
+                           "最后一步）：不要再写文件、不要再跑新脚本、不要"
+                           "开启新检索；把已获取的信息直接整理成文字结论"
+                           "输出——宁可结论简短，不要半途而废。",
             })
             nudged = True
             print("  [budget] 迭代预算剩 3 轮，已注入收尾提示")
@@ -218,4 +227,4 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
     # 兜底出口：给显式失败文案而不是静默返回 None（不变量 I4）
     print(f"  [done] 达到 {max_iterations} 轮上限 · "
           f"耗时 {fmt_elapsed(time.monotonic() - started)}")
-    return "已达最大迭代次数，Agent 未给出最终回答。"
+    return BUDGET_EXHAUSTED

@@ -19,6 +19,8 @@ tools: [bash, write_file, read_file, list_dir, tavily_search, remember, recall, 
   接口，如东方财富 push2、新浪 hq.sinajs，零第三方依赖）再 bash 执行；
   脚本自带超时、异常处理与明确退出码
 - 资讯/公告/研报观点：tavily_search（检索词带日期，注意信息时效）
+- 工作区卫生：脚本与中间产物（.py/.json/缓存目录）一律放 analysis/
+  子目录，不落工作区根目录——报告是正式交付物，脚本是脚手架，分开放
 - 接口失败先换源（东财↔新浪↔腾讯）——查询类失败换法自由；但同一个
   脚本反复调试失败两次即停，如实报告卡点，不要无限改写重试
 - Windows 本机注意编码：脚本内显式 encoding="utf-8"，避免特殊字符

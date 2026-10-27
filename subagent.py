@@ -24,7 +24,7 @@
    溯源到完整派生路径。
 """
 from soul import list_souls, load_soul
-from react import fmt_elapsed, run_react
+from react import BUDGET_EXHAUSTED, fmt_elapsed, run_react
 import extensions
 import memory
 import time
@@ -115,9 +115,16 @@ def delegate(soul: str, task: str) -> str:
         except Exception as e:
             print(f"  [delegate] 警告：SubAgent 过程落库失败（{e}），结论照常回传")
 
-    print(f"  [delegate] SubAgent<{s.name}> 完成"
-          f"（子任务耗时 {fmt_elapsed(time.monotonic() - sub_started)}），"
-          f"结论已回传上层的{'>'.join(_current_chain) or 'Lead'}")
+    # v0.17 patch（stocks 冒烟实测）：文案按回传事实分流——触顶占位不是
+    # "结论"，屏幕投影不得比事实更乐观（I4 的投影面）
+    if answer == BUDGET_EXHAUSTED:
+        print(f"  [delegate] SubAgent<{s.name}> 未完成（达迭代上限，"
+              f"子任务耗时 {fmt_elapsed(time.monotonic() - sub_started)}），"
+              f"失败状态已回传上层的{'>'.join(_current_chain) or 'Lead'}")
+    else:
+        print(f"  [delegate] SubAgent<{s.name}> 完成"
+              f"（子任务耗时 {fmt_elapsed(time.monotonic() - sub_started)}），"
+              f"结论已回传上层的{'>'.join(_current_chain) or 'Lead'}")
     return answer
 
 

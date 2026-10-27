@@ -10,9 +10,11 @@
 约定：钩子注册表是模块级全局——每个钩子类用例开头 extensions._reset()，
 不依赖 pytest fixture（本套件保持 pytest / 裸脚本双可跑）。
 """
+import io
 import os
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -391,6 +393,37 @@ def test_depth_context_restored_after_nested():
     assert subagent._current_depth == 0
     assert subagent._current_chain == []
     assert tools._CURRENT_AUTHOR == "lead"
+
+
+def test_delegate_reports_incomplete_at_budget_cap():
+    """v0.17 patch（stocks 冒烟实测）：SubAgent 撞迭代上限时，delegate 的
+    控制台文案必须说"未完成"，不得谎报"完成…结论已回传"——失败占位文案
+    本来就如实回传 Lead（I4），撒谎的只是屏幕投影，骗的是人不是模型。
+    cap 错位制造触顶：子代理 cap=1 第一轮耗尽，Lead cap=2 还能消化回传。"""
+    _fresh_db()
+    extensions._reset()
+    saved_tables = _save_tables()   # 快照先于注册（注册本身也是要还原的变更）
+    subagent.register()
+    saved_ctx = (subagent._client, subagent._cfg, subagent._max_iterations)
+    script = [
+        _tool_call_msg("delegate", '{"soul": "analyst", "task": "调研X"}'),
+        # 子代理（cap=1）第 1 轮产出工具调用即耗尽 → 兜底出口
+        _tool_call_msg("list_dir", '{"path": "."}'),
+        _final("Lead 收到失败状态"),
+    ]
+    subagent.set_context(_fake_client(script), CFG, 1)
+    buf = io.StringIO()
+    try:
+        with redirect_stdout(buf):
+            answer = run_react("帮我调研X", subagent._client, CFG, 2)
+    finally:
+        subagent.set_context(*saved_ctx)
+        _restore_tables(saved_tables)
+        extensions._reset()
+    assert answer == "Lead 收到失败状态", answer
+    out = buf.getvalue()
+    assert "未完成" in out and "迭代上限" in out, out
+    assert "结论已回传" not in out, "触顶时谎报完成"
 
 
 def test_pm_soul_whitelist():

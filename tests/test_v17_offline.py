@@ -102,18 +102,22 @@ def test_read_file_description_teaches_read_before_edit():
 
 # ── 面 2：工作纪律从环境扩到开发 ─────────────────────────────────────
 
-def test_work_discipline_six_rules():
-    """_WORK_DISCIPLINE 六条：原三条环境纪律 + 三条开发纪律（改前先读 /
-    收尾总结改动 / 不确定先问）——每行一个策略，不是形容词。"""
+def test_work_discipline_rules():
+    """_WORK_DISCIPLINE 七条：三条环境纪律 + 三条开发纪律 + v0.17 patch
+    Lead 收尾纪律——每行一个策略，不是形容词。"""
     s = runtime._WORK_DISCIPLINE
     numbered = [ln for ln in s.splitlines() if ln[:2] in ("1.", "2.", "3.",
-                                                          "4.", "5.", "6.")]
-    assert len(numbered) == 6, s
+                                                          "4.", "5.", "6.",
+                                                          "7.")]
+    assert len(numbered) == 7, s
     assert "read_file" in s, "缺改前先读"
     assert "总结" in s, "缺收尾总结改动"
     assert "确认" in s, "缺不确定先问"
     # v0.17 patch：失败纪律类分——write/execute 失败禁变招，read 类换法自由
     assert "写文件与执行命令" in s, "缺失败纪律类分"
+    # v0.17 patch（stocks 冒烟实测）：子任务触顶回传失败状态时，Lead 不得
+    # 无说明地默默重做全程（时长/成本翻倍，还撞同一堵墙）
+    assert "子任务" in s and "默默重做" in s, "缺 Lead 收尾纪律（不默默重做）"
 
 
 # ── 面 4a：M0 执行动词否决 plan 短路（任务类型学的启发式半边）─────────
