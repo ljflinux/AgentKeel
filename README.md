@@ -183,7 +183,8 @@ soul.py            Soul 加载与工具过滤（v0.6）：souls/*.md 配置即�
 subagent.py        SubAgent 派生（v0.6）：delegate 工具 + register() 注册
 souls/             角色配置：analyst.md（只读研究）/ pm.md（协调）/
                    sre.md（运维）/ dba.md（数据库）/ network.md（网络）/
-                   architect.md（架构）/ dev.md（开发）/ reviewer.md（评审）
+                   architect.md（架构）/ dev.md（开发）/ reviewer.md（评审）/
+                   stocks.md（股票分析，数据驱动：只分析不交易）
 extensions.py      能力扩展机制（v0.9）：扩展包注册工具/钩子，三表原子注册 +
                    钩子管线（内核存活 I16）；guard 示例扩展拦危险 bash
 console.py         输出工程（v0.11）：Spinner 等待动画（帧集随 stdout 编码
