@@ -25,6 +25,10 @@ scratch 污染仓库根（素材库 5.10.7）。
 - **runtime.py 纪律 #7**：子任务回传失败或未完成声明时，先向用户如实
   转达状态与已落盘产物，再决定收窄重派还是亲自接手——本次 Lead 默默
   重做全程，时长 token 双倍、同一堵墙撞两次（上下文隔离的代价现场）
+- **runtime.py 纪律 #8（复跑后推广）**：临时脚本与中间产物放专门子目录
+  不落仓库根——stocks 实测 6 个 scratch 顶红结构测试，dev/sre/dba/
+  network 共用同一套 bash+write 运行时是同一失败面；分层：本能进纪律
+  （通用），领域目录进 soul（stocks 的 analysis/）
 - **souls/stocks.md 工作区卫生**：脚本与中间产物一律放 analysis/ 子
   目录——本次 6 个 scratch .py 落仓库根，结构测试被顶红
 - **顺带**：.env 的 `MAX_ITERATIONS=10` 覆盖（v0.13.1 之前的旧默认）
