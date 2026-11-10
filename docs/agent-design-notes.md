@@ -1949,6 +1949,31 @@ cmd.exe 坑是否自愈，观察；② 沙箱边界收不收（禁止写工作�
 （离线不可复现）。另：agent.py 步骤未完成也标 `status="done"` 的
 语义失真——下游 _build_context 会把"未完成"当"已完成"传，暂观察。
 
+**复跑与速度解剖（同日，三修后代码，22m48s）**：同一任务复跑交付
+**完整**——C28/C800 两趟车次票价、8 家酒店与价位档、未完成项如实转达。
+三修全部 live 验证：预算 20 轮让步骤 3/5 活到收尾；收尾提示两次起效
+（步骤 3 第 18 轮 73.8s 写出完整酒店结论、步骤 5 第 17 轮收尾）；
+Synthesizer 第四条生效（「未完成项说明」段，零乱码零幻觉工具调用）。
+**从「坏」修成了「慢」**。22m48s 解剖：~95 次 LLM 调用（5 子任务均值
+~19 轮 + Synthesizer）× M3.1 强制 thinking 单轮 3-9k completion tok
+（iter 18 一轮 8926 tok/67s、Synthesizer 10084 tok/146s——5.10.7
+"大头是思考不是动作"复现）；三处纯浪费：三个触顶步骤共 60 轮零产出、
+station_name.js 下载+正则解析在步骤 1/2/5 各做一遍（步骤 5 因上游无
+产出重做查车次——隔离的代价从"传递链空转"换成"下游重做"）、cmd.exe
+适配坑 5 个子任务各冷启动重踩一次 head。**两补丁落地（红态先行）**：
+① runtime._collect_env Windows 行点名 head/tail 并给替代（more/写
+脚本文件）——旧文案只点 sed/grep/awk，head 靠"等"字类推没压住（
+名词动词比形容词有用的又一实证；纪律 #3"对照平台说明"同样没拦住，
+因为说明里没写 head）；② PLANNER_SYSTEM 第 4 条粒度收紧（同主题多问
+合并为一步+冷启动代价说明）——实测 5 步里"查询+核验""酒店+报价"
+两两重叠。**顺带修潜伏测试缺陷**：v08 est_sys 边界断言在全套运行时
+拿到前序测试缓存的 prompt 快照（_fresh_db 不重置 runtime 快照=
+顺序依赖），环境块加行顶出水面——补 runtime.reset_prompt_cache()。
+结构性优化挂账不做：触顶半成品传递（考古路径实测是通的，缺的只是
+触顶步骤无产出可考）、子任务并行（教学内核不进线程/async）、工具
+结果缓存。速度账：M3.1 thinking 是时间大头，换默认档预计 <10 分钟
+（用户取舍，非 bug）。
+
 ### 5.11 对照研究 3：腾讯 WorkBuddy——生产级桌面 Agent 的工程底牌【2026-10-27 会话】
 
 来源：人人都是产品经理《我用 REA 实拆了腾讯 WorkBuddy》（2026-10-22），
@@ -2392,7 +2417,7 @@ harness-memory 的分层召回是业界通行做法。
 | 5.8 Skills 能力 | 三家实现调研（Claude Code 官方文档 / DeepAgents / Pi）+ agentskills.io 开放标准 + 知乎 skills.sh 实战文；skills.py（解析/装载/installer）+ tools.py allow_skills + runtime _skills_snapshot + 2 个示例 skill | 2026-10-13 实现（v0.13，146 单测全绿） |
 | 5.11 对照研究 3 | toutiao《我用 REA 实拆了腾讯 WorkBuddy》（**转述级未实证**）；runtime.py 纪律 #2 类分（71b9bbb）；v0.10 快照 cache= 实测数字 | 2026-10-27 会话 |
 | 5.10.7 冒烟翻车实录 | stocks 首飞 live 日志（用户实测，双双触顶零答案）；四修实现（3340949）；.env 旧覆盖值漂移（10→20） | 2026-10-27 会话 |
-| 5.10.8 plan 内核翻车实录 | 石家庄→保定出差查询 live 日志（用户实测，四步全灭 3m39s + 综合器乱码）；三修实现（BUDGET_NUDGE 共享常量 + main plan 分支传 cap + SYNTHESIZER_SYSTEM 第四条）；tests/test_plan_kernel_offline.py 6 测试 | 2026-11-10 会话 |
+| 5.10.8 plan 内核翻车实录 | 石家庄→保定出差查询 live 日志（用户实测，四步全灭 3m39s + 综合器乱码）；三修实现（BUDGET_NUDGE 共享常量 + main plan 分支传 cap + SYNTHESIZER_SYSTEM 第四条）；tests/test_plan_kernel_offline.py 6 测试；复跑 22m48s 速度解剖 + 两提示词补丁（环境块 head/tail 点名 + Planner 粒度收紧）+ v08 快照顺序依赖修复 | 2026-11-10 会话 |
 
 ### 8.2 中英术语表
 

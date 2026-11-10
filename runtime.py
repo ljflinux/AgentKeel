@@ -145,9 +145,14 @@ def _collect_env() -> str:
              f"- 工作目录：{workspace}",
              f"- 操作系统：{os_name} {release}".rstrip()]
     if os_name == "Windows":
-        lines.append("- shell：bash 工具实际经 cmd.exe 执行——sed/grep/awk 等"
-                     " POSIX 命令不可直接用，需要时用 wsl bash -c \"…\" 或 "
-                     "PowerShell 等价命令")
+        # v0.17 patch（素材库 5.10.8 复跑）：旧文案只点名 sed/grep/awk，
+        # head/tail 靠"等"字类推没压住——live 复跑 5 个子任务各踩一次
+        # head 报错（fresh 子任务重踩，纪律 #3 同样没拦住）。名词和动词
+        # 比形容词有用（5.10.7 三课），点名具体命令与具体替代
+        lines.append("- shell：bash 工具实际经 cmd.exe 执行——sed/grep/awk/"
+                     "head/tail 等 POSIX 命令不可直接用（head/tail 的分页"
+                     "查看用 more 替代；复杂文本处理写脚本文件再执行），"
+                     "需要时用 wsl bash -c \"…\" 或 PowerShell 等价命令")
     else:
         lines.append("- shell：bash 工具直接执行 POSIX shell 命令")
     return "\n".join(lines)

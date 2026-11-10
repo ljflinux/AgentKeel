@@ -108,6 +108,20 @@ def test_env_snapshot_platform_and_shell():
         assert "POSIX" in p
 
 
+def test_env_windows_cmd_pitfalls_named():
+    """v0.17 patch（素材库 5.10.8 复跑）：Windows 环境块必须点名 head/tail
+    并给出替代（more / 写脚本文件）——旧文案只点 sed/grep/awk、head 靠
+    "等"字类推，实测复跑 5 个子任务各踩一次 head 报错（每个 fresh 子任务
+    重踩，纪律 #3 同样没拦住）。红态：对旧文案证 FAIL。"""
+    _fresh_db()
+    runtime.reset_prompt_cache()
+    p = runtime.build_system_prompt()
+    if platform.system() == "Windows":
+        assert "head" in p, "环境块未点名 head 坑"
+        assert "more" in p, "未给出 head 的替代命令"
+        assert "脚本文件" in p, "未给出复杂文本处理的替代路径"
+
+
 def test_work_discipline_reaches_all_roles():
     """公共工作纪律（④）是全角色的：Lead（默认 base）有；SubAgent 的
     base 被 soul.system 整体替换也有——纪律由 runtime 追加，放

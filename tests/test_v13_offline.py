@@ -737,6 +737,15 @@ def test_tool_contract_sync():
             f"{n} 白名单缺 load_skill（元数据可见的工具必须可装载）"
 
 
+def test_planner_prompt_merges_overlapping_steps():
+    """v0.17 patch（素材库 5.10.8 复跑）：PLANNER_SYSTEM 必须教粒度收紧
+    ——同主题多问合并为一步。实测拆 5 步里"查询+核验""酒店+报价"两两
+    重叠，4 个冷启动各自重新下载/重新解析，22m48s 里纯冷启动重复劳动
+    估 8-10 分钟。红态：对旧文案证 FAIL。"""
+    assert "合并" in planner.PLANNER_SYSTEM, "缺同主题多问合并指引"
+    assert "冷启动" in planner.PLANNER_SYSTEM, "缺拆细代价的说明"
+
+
 def test_main_cli_contract():
     """入口契约：--install-skill / --force 参数与 /skill /skills 命令在册。"""
     args = entry.build_parser().parse_args(["--install-skill", "x"])

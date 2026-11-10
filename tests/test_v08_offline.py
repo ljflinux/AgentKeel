@@ -366,6 +366,10 @@ def test_compact_history_parity_no_resummarize():
     from provider import context_budget, estimate_messages_tokens
 
     _fresh_db()
+    # 本测试依赖 system prompt 的实际形状（est_sys 边界），必须重采快照
+    # ——_fresh_db 只换库不重置 runtime 会话级缓存，全套运行时会拿到
+    # 前序测试缓存的旧快照（顺序依赖潜伏缺陷，v0.17 patch 环境块加行顶出）
+    runtime.reset_prompt_cache()
     cfg = ProviderConfig(provider="test", api_key="x", base_url="y",
                          model="fake", context_window=3000)
     t_budget = context_budget(cfg) * 0.9     # 2025
