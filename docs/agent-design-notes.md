@@ -1974,6 +1974,37 @@ station_name.js 下载+正则解析在步骤 1/2/5 各做一遍（步骤 5 因�
 结果缓存。速度账：M3.1 thinking 是时间大头，换默认档预计 <10 分钟
 （用户取舍，非 bug）。
 
+**三跑对照与范式边界（同日，同一任务第三跑 1m37s 收尾）**：用户复跑
+同任务——glm-5.3-flash + --resume（8 条历史，上轮结论在内）+ Router
+判 react（M1 判词「单点查询，无需预先冻结计划」），3 轮 tavily_search
+复核后直接交付，1m37s。三跑同任务构成黄金对照：
+
+| 跑 | 内核 | 模型 | 输入上下文 | 耗时 | 结果 |
+|---|---|---|---|---|---|
+| 1 翻车 | plan（cap=5） | mini M3.1 | 全新查询 | 3m39s | 零交付+乱码 |
+| 2 三修后 | plan（cap=20） | mini M3.1 | 全新查询 | 22m48s | 完整交付 |
+| 3 复核 | react | glm-5.3-flash | --resume 历史 | 1m37s | 完整交付 |
+
+归因拆解（不可混算）：1→2 = 三修的修复价值（从坏到好）；2→3 的 14
+倍是**三变量混跑**（模型档 M3.1 单轮 3-9k thinking tok vs glm 693-1240
+/ 任务性质全新 vs 复核 / 内核 plan vs react），不可单归因给范式——
+同条件的范式税是 1.3 实测的 2 倍调用（简单任务），不是 14 倍。
+
+**范式慎用的精确边界**（用户结论「react 比 plan 高效很多、plan 慎用」
+的对账）：方向与项目设计同源——v0.4 范式路由 + v0.16 /route 手动挡
+就是这个结论的制度化。但两处精确化：① 这次 plan 慢的账大头在 M3.1
+thinking 不在范式结构（plan 的结构开销=Planner/Synthesizer 两次固定
+调用+子任务冷启动，换 glm 走 plan 预估 5-10 分钟量级）；② plan 买到
+的正是 1.3 表第 4 行——复杂任务防绕路、全局目标始终在 context：五步
+清单把「区分石家庄/石家庄北、保定站/保定东」钉死在每一步，react 全新
+跑这种多源任务容易中段丢约束。**精确版结论：react 是默认，plan 是
+付费升级——简单/复核任务 react 永远更省；确定的多源复杂任务才值得付
+规划税；不确定时交 Auto（M1 判词），手动挡 /route 留给纠偏。**
+
+旁证一则：同一输入第一跑判 plan、第三跑判 react，不是路由抖动——
+M1 把会话历史算进了判词（带结论的历史使任务从"全新多源检索"变成
+"复核"），与 v0.7 history 传 Planner 是同一机制的两个消费点。
+
 ### 5.11 对照研究 3：腾讯 WorkBuddy——生产级桌面 Agent 的工程底牌【2026-10-27 会话】
 
 来源：人人都是产品经理《我用 REA 实拆了腾讯 WorkBuddy》（2026-10-22），
@@ -2417,7 +2448,7 @@ harness-memory 的分层召回是业界通行做法。
 | 5.8 Skills 能力 | 三家实现调研（Claude Code 官方文档 / DeepAgents / Pi）+ agentskills.io 开放标准 + 知乎 skills.sh 实战文；skills.py（解析/装载/installer）+ tools.py allow_skills + runtime _skills_snapshot + 2 个示例 skill | 2026-10-13 实现（v0.13，146 单测全绿） |
 | 5.11 对照研究 3 | toutiao《我用 REA 实拆了腾讯 WorkBuddy》（**转述级未实证**）；runtime.py 纪律 #2 类分（71b9bbb）；v0.10 快照 cache= 实测数字 | 2026-10-27 会话 |
 | 5.10.7 冒烟翻车实录 | stocks 首飞 live 日志（用户实测，双双触顶零答案）；四修实现（3340949）；.env 旧覆盖值漂移（10→20） | 2026-10-27 会话 |
-| 5.10.8 plan 内核翻车实录 | 石家庄→保定出差查询 live 日志（用户实测，四步全灭 3m39s + 综合器乱码）；三修实现（BUDGET_NUDGE 共享常量 + main plan 分支传 cap + SYNTHESIZER_SYSTEM 第四条）；tests/test_plan_kernel_offline.py 6 测试；复跑 22m48s 速度解剖 + 两提示词补丁（环境块 head/tail 点名 + Planner 粒度收紧）+ v08 快照顺序依赖修复 | 2026-11-10 会话 |
+| 5.10.8 plan 内核翻车实录 | 石家庄→保定出差查询 live 日志（用户实测，四步全灭 3m39s + 综合器乱码）；三修实现（BUDGET_NUDGE 共享常量 + main plan 分支传 cap + SYNTHESIZER_SYSTEM 第四条）；tests/test_plan_kernel_offline.py 6 测试；复跑 22m48s 速度解剖 + 两提示词补丁（环境块 head/tail 点名 + Planner 粒度收紧）+ v08 快照顺序依赖修复；三跑对照（3m39s/22m48s/1m37s）与范式边界对账 | 2026-11-10 会话 |
 
 ### 8.2 中英术语表
 
