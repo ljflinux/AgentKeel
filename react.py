@@ -62,6 +62,15 @@ def _progress_bar(done: int, total: int, width: int = 10) -> str:
 # subagent 需要区分"真结论"与"触顶占位"，屏幕投影不许比回传事实更乐观
 BUDGET_EXHAUSTED = "已达最大迭代次数，Agent 未给出最终回答。"
 
+# 收尾提示文案的单一事实源（v0.17 patch，素材库 5.10.8）：v0.13.1 此文案
+# 只活在 react 循环内联字符串里，plan 内核 executor 没吃到——四个子任务
+# 全部"写完脚本没来得及跑"式腰斩后提为常量，react 与 executor 共享，
+# 两内核文案不漂移（v0.4 prompt 漂移问题的预防针）
+BUDGET_NUDGE = ("〔预算提示〕迭代预算只剩 3 轮（每一步都可能是"
+                "最后一步）：不要再写文件、不要再跑新脚本、不要"
+                "开启新检索；把已获取的信息直接整理成文字结论"
+                "输出——宁可结论简短，不要半途而废。")
+
 
 def run_react(user_input: str, client, cfg, max_iterations: int,
               soul: Soul | None = None,
@@ -141,10 +150,7 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
                 and max_iterations - iteration + 1 <= 3):
             messages.append({
                 "role": "user",
-                "content": "〔预算提示〕迭代预算只剩 3 轮（每一步都可能是"
-                           "最后一步）：不要再写文件、不要再跑新脚本、不要"
-                           "开启新检索；把已获取的信息直接整理成文字结论"
-                           "输出——宁可结论简短，不要半途而废。",
+                "content": BUDGET_NUDGE,
             })
             nudged = True
             print("  [budget] 迭代预算剩 3 轮，已注入收尾提示")

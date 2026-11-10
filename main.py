@@ -159,7 +159,9 @@ def run_turn(user_input: str, client, cfg, session_id: str,
         decision = route(user_input, client, cfg)
         print(f"[router] mode={decision.mode} | {decision.reason}")
         if decision.mode == "plan":
-            answer = run_plan_flow(user_input, client, cfg, history=history)
+            # v0.17 patch（素材库 5.10.8）：plan 分支同样传入口 cap——此前
+            # 只有 react 分支传，executor 硬编码 5 轮（四个子任务全灭的根因）
+            answer = run_plan_flow(user_input, client, cfg, history=history, max_iter=max_iter)
         else:
             answer = run_react(user_input, client, cfg, max_iter,
                                history=history)

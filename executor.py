@@ -10,6 +10,7 @@
 最后再调用一次 LLM，把所有子任务的输出综合成最终回答。
 """
 
+import react   # v0.17 patch：BUDGET_NUDGE 共享常量（收尾提示单一事实源）
 from provider import chat_completion, fit_context
 from runtime import build_system_prompt
 from tools import TOOL_SCHEMA, execute_tool, parse_tool_arguments
@@ -31,6 +32,10 @@ SYNTHESIZER_SYSTEM = """你是综合器。把多个子任务的结果整合成�
 - 直接回答用户最初的问题，不要复述"我做了哪些步骤"
 - 保留关键数据（数字、URL、文件名等）
 - 用中文，结构清晰
+- 子任务结果标明"未完成"时，如实告知用户哪些步骤未完成、已获取到
+  哪些信息，不要编造数据把答案补齐，也不要尝试调用任何工具
+  （综合阶段没有工具——v0.17 patch：实测模型在此幻觉 delegate 且
+  原生调用格式泄漏成乱码，素材库 5.10.8）
 """
 
 
@@ -59,7 +64,7 @@ def execute_subtask(
     goal: str,
     plan: list[dict],
     current_id: int,
-    max_internal_iter: int = 5,
+    max_internal_iter: int = 20,
 ) -> str:
     """执行单个子任务，返回该步骤的产出文本。"""
     current = next(t for t in plan if t["id"] == current_id)
@@ -72,8 +77,15 @@ def execute_subtask(
         {"role": "user", "content": context},
     ]
 
+    nudged = False   # 收尾提示只注入一次（v0.17 patch，react 同款机制）
     for iteration in range(1, max_internal_iter + 1):
         messages = fit_context(cfg, messages)   # 超窗守卫
+        # v0.17 patch（素材库 5.10.8）：剩 3 轮注入收尾提示——文案共享
+        # react.BUDGET_NUDGE；本路径是教学独立入口（无打印文化），静默注入
+        if (not nudged and max_internal_iter > 5
+                and max_internal_iter - iteration + 1 <= 3):
+            messages.append({"role": "user", "content": react.BUDGET_NUDGE})
+            nudged = True
         response = chat_completion(client, cfg, messages, tools=TOOL_SCHEMA)
         message = response.choices[0].message
         messages.append(message)
@@ -112,10 +124,15 @@ def synthesize(client, cfg, goal: str, plan: list[dict]) -> str:
     return response.choices[0].message.content or "（综合器返回了空内容，请重试。）"
 
 
-def run_plan(client, cfg, goal: str, plan: list[dict]) -> str:
-    """按顺序执行 plan 中所有子任务，最后综合。"""
+def run_plan(client, cfg, goal: str, plan: list[dict],
+             max_iter: int = 20) -> str:
+    """按顺序执行 plan 中所有子任务，最后综合。
+
+    max_iter（v0.17 patch）：执行预算跟随入口（与 agent.run_agent 同步
+    对齐），默认 20——旧值 5 是 5.10.8 翻车的根因。"""
     for subtask in plan:
         subtask["status"] = "in_progress"
-        subtask["output"] = execute_subtask(client, cfg, goal, plan, subtask["id"])
+        subtask["output"] = execute_subtask(client, cfg, goal, plan,
+                                            subtask["id"], max_iter=max_iter)
         subtask["status"] = "done"
     return synthesize(client, cfg, goal, plan)
