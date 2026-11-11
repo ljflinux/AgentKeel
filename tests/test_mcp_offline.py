@@ -35,6 +35,7 @@ FLOOD_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--flood
 BAD_ERROR_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--bad-error"]
 BAD_RESULT_SERVER = [sys.executable, str(FIXTURES / "mcp_legacy_server.py"), "--bad-result"]
 MODERN_SERVER = [sys.executable, str(FIXTURES / "mcp_modern_server.py")]
+SLOW_MODERN_SERVER = [sys.executable, str(FIXTURES / "mcp_slow_modern_server.py")]
 
 
 def _write_config(servers: dict) -> Path:
@@ -323,6 +324,46 @@ def test_handshake_silence_falls_back_to_legacy():
     try:
         s.handshake()
         assert s.era == "legacy"
+    finally:
+        s.stop()
+
+
+# ── 慢启动 modern server 的自愈（v0.17 patch，live uvx fetch 三连翻车）──
+
+def test_discover_timeout_covers_slow_boots():
+    """v0.17 patch：探测窗必须盖住 uvx/npx 在 Windows 上的真实启动耗时
+    （温启 2-7s、冷启 10-30s，live 实测）——3s 的"极宽裕"假设被 uvx
+    打破：超时窗口的宽度不是协议属性，是启动链属性。红态：对 3.0 证 FAIL。"""
+    assert mcp.DISCOVER_TIMEOUT >= 10.0, mcp.DISCOVER_TIMEOUT
+
+
+def test_handshake_slow_modern_self_heals():
+    """uvx fetch 时间线浓缩复现：server 睡 1.2s（> 0.5s 探测窗）→ 误判
+    legacy → initialize 被拒（-32022，server 亲口说在服务 modern 协议）
+    → 自愈：重发 discover（此时 server 已醒，秒回）→ era=modern。
+    旧状态机对这条路径直接上抛 McpProtocolError 标 failed——红态证 FAIL。"""
+    s = _session(SLOW_MODERN_SERVER + ["1.2"], discover_timeout=0.5)
+    try:
+        s.handshake()
+        assert s.era == "modern", (s.era, s.error)
+        assert s.protocol_version == mcp.MODERN_VERSION
+        assert s.server_info["name"] == "slow-modern-fixture"
+    finally:
+        s.stop()
+
+
+def test_handshake_non_modern_rejection_propagates():
+    """自愈分支的否决面：initialize 被拒但 code 不是 -32022（server 没
+    声明自己是 modern）——照常上抛标 failed，不许把一切拒绝都当迟到。"""
+    s = _session(SLOW_MODERN_SERVER + ["1.2", "-32000"], discover_timeout=0.5)
+    try:
+        try:
+            s.handshake()
+        except mcp.McpProtocolError:
+            pass
+        else:
+            raise AssertionError("非 -32022 拒绝应上抛，不应自愈")
+        assert s.era is None, s.era
     finally:
         s.stop()
 

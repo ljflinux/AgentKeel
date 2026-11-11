@@ -2027,6 +2027,32 @@ react 先跑，效果不好再用更高成本的 plan 跑」——默认档决�
 交付质量，M1 看的是输入形状（三跑对照里 M1 两次判词一对一错，人工
 复盘零错）。
 
+**MCP 握手三连翻车的诊断与自愈补丁（次日，live 现象驱动）**：用户连开
+三次 AgentKeel，fetch server（uvx 拉起的 modern server）第一次「initialize
+在 10s 内无响应」、第二次「initialize 被拒（-32022 connection is serving
+the 2026-07-28 protocol）」、第三次成功。诊断还原时间线：三次都是同一个
+modern server，波动的只是 uvx 启动耗时落在 3s 探测窗的哪一侧——冷启
+（>13s）initialize 也等不到=超时；温启（3-13s）误判 legacy 后 initialize
+被 modern server 按设计拒绝（-32022 的拒绝消息反而把 server 本相亮了，
+证明 discover 本该成功只是迟到）；全热（<3s）直达 modern。**根因是
+mcp.py 设计文档自己预言过的取舍**（docstring 原文："若 modern server
+响应 discover 慢过探测超时会被误判 legacy——initialize 对它必败"），而
+"stdio 本地 spawn 下 3s 已极宽裕"的假设被 uvx 打破——**超时窗口的宽度
+不是协议属性，是启动链属性**；同窗口对 npx（fs server，Node 秒起）极
+宽裕、对 uvx 不够用。两补丁（红态先行，新夹具 mcp_slow_modern_server.py
+把 live 时间线浓缩到测试尺度，红态异常消息与 live 一字不差）：
+①DISCOVER_TIMEOUT 3→10（加长只惩罚沉默 legacy 的超时回退路径，-32601
+即败回退不变）；②握手状态机第④转移：initialize 被拒且 code=-32022
+（server 亲口承认是 modern，此时进程已醒）→ 重发 discover 秒回自愈，
+非 -32022 照常上抛（否决面：server 没声明自己是 modern，不许把一切
+拒绝都当迟到）。配套小改：JSON-RPC error 响应改抛 McpRejected（带结构
+化 code——嗅探自家错误文案太脆）。残余风险记档：uvx 极端冷启动超
+discover+init 总窗仍标 failed，重启即愈（uv 缓存随跑变热——用户"第二次
+或第三次就成功"的体感正是这个机制）。教学点两则：**失败消息本身是诊断
+的第一现场**（-32022 一句话完成定位）；**docstring 里的"已知取舍"不是
+免责声明，是等待实证的预测**——当初如果按取舍写测试（慢 modern 夹具），
+这次红态就是现成的。
+
 红态先行还逮住一个潜伏哨兵碰撞：最初实现 `os.getenv("ROUTE_MODE",
 "react")` 想 fallback 默认档，但 fallback 值 "react" 会撞进 `raw in
 ("react","plan")` 的环境分支——未设态被误标"环境"。修法：None 判断
@@ -2478,7 +2504,7 @@ harness-memory 的分层召回是业界通行做法。
 | 5.8 Skills 能力 | 三家实现调研（Claude Code 官方文档 / DeepAgents / Pi）+ agentskills.io 开放标准 + 知乎 skills.sh 实战文；skills.py（解析/装载/installer）+ tools.py allow_skills + runtime _skills_snapshot + 2 个示例 skill | 2026-10-13 实现（v0.13，146 单测全绿） |
 | 5.11 对照研究 3 | toutiao《我用 REA 实拆了腾讯 WorkBuddy》（**转述级未实证**）；runtime.py 纪律 #2 类分（71b9bbb）；v0.10 快照 cache= 实测数字 | 2026-10-27 会话 |
 | 5.10.7 冒烟翻车实录 | stocks 首飞 live 日志（用户实测，双双触顶零答案）；四修实现（3340949）；.env 旧覆盖值漂移（10→20） | 2026-10-27 会话 |
-| 5.10.8 plan 内核翻车实录 | 石家庄→保定出差查询 live 日志（用户实测，四步全灭 3m39s + 综合器乱码）；三修实现（BUDGET_NUDGE 共享常量 + main plan 分支传 cap + SYNTHESIZER_SYSTEM 第四条）；tests/test_plan_kernel_offline.py 6 测试；复跑 22m48s 速度解剖 + 两提示词补丁（环境块 head/tail 点名 + Planner 粒度收紧）+ v08 快照顺序依赖修复；三跑对照（3m39s/22m48s/1m37s）与范式边界对账；默认档 react 落地（getenv 哨兵碰撞红态逮住，auto 降为显式选择） | 2026-11-10 会话 |
+| 5.10.8 plan 内核翻车实录 | 石家庄→保定出差查询 live 日志（用户实测，四步全灭 3m39s + 综合器乱码）；三修实现（BUDGET_NUDGE 共享常量 + main plan 分支传 cap + SYNTHESIZER_SYSTEM 第四条）；tests/test_plan_kernel_offline.py 6 测试；复跑 22m48s 速度解剖 + 两提示词补丁（环境块 head/tail 点名 + Planner 粒度收紧）+ v08 快照顺序依赖修复；三跑对照（3m39s/22m48s/1m37s）与范式边界对账；默认档 react 落地（getenv 哨兵碰撞红态逮住，auto 降为显式选择）；MCP 握手 uvx 慢启动三连翻车诊断 + DISCOVER_TIMEOUT 3→10 + -32022 自愈转移（slow_modern 夹具，298 全绿） | 2026-11-10 会话 |
 
 ### 8.2 中英术语表
 

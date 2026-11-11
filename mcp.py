@@ -35,7 +35,12 @@ LEGACY_VERSION = "2025-06-18"    # 有状态代最后一版（initialize 握手�
 MODERN_VERSION = "2026-07-28"    # 无状态现行版（server/discover）
 CLIENT_INFO = {"name": "agentkeel", "version": "0.17"}    # 版本与 commands.VERSION 双源维护：升版时一并更新（v0.15.1 起 VERSION 在 commands）
 
-DISCOVER_TIMEOUT = 3.0    # 探测超时：沉默的 legacy server 靠它回退（spec §6）
+DISCOVER_TIMEOUT = 10.0   # 探测超时：沉默的 legacy server 靠它回退（spec §6）。
+                          # v0.17 patch 3→10：原 3s 的"stdio 本地 spawn 已极
+                          # 宽裕"假设被 uvx 打破（Windows 上温启 2-7s、冷启
+                          # 10-30s，live 三连翻车实证）——超时窗口的宽度不
+                          # 是协议属性，是启动链属性。加长的代价只落在沉默
+                          # legacy 的超时回退路径上（回 -32601 的即败回退不变）
 INIT_TIMEOUT = 10.0       # legacy initialize 比探测宽（server 启动可能慢）
 CALL_TIMEOUT = 120.0      # 工具调用超时（fetch 类工具可能慢）
 MAX_LINE_BYTES = 10 * 1024 * 1024   # 响应行上限：失控 server 的止损线
@@ -46,6 +51,12 @@ _META_PV = "io.modelcontextprotocol/protocolVersion"
 _META_SERVER = "io.modelcontextprotocol/serverInfo"
 _META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo"
 _META_CLIENT_CAPS = "io.modelcontextprotocol/clientCapabilities"
+
+# modern server 拒绝 legacy initialize 握手的错误码（v0.17 patch，本机
+# uvx fetch server live 实证取值——server 亲口报"connection is serving
+# the 2026-07-28 protocol; the initialize handshake is not accepted"，
+# 附 data{supported,requested}。握手状态机第④转移的判据）。
+MODERN_REJECT_CODE = -32022
 
 
 # ── 异常体系 ─────────────────────────────────────────────────────
@@ -64,6 +75,16 @@ class McpTimeout(McpError):
 
 class McpProtocolError(McpError):
     """JSON-RPC 错误响应 / 畸形响应 / 进程意外退出。"""
+
+
+class McpRejected(McpProtocolError):
+    """server 以 JSON-RPC error 显式拒绝请求——保留结构化 code，握手
+    状态机据此识别 modern server 的 -32022（v0.17 patch 自愈路径的
+    判据；字符串嗅探自家错误文案太脆）。"""
+
+    def __init__(self, message: str, code=None):
+        super().__init__(message)
+        self.code = code
 
 
 # ── 配置解析 ─────────────────────────────────────────────────────
@@ -301,9 +322,9 @@ class _Session:
                     raise McpProtocolError(
                         f"{self.name}: {method} 被拒（畸形 error 载荷：{err!r}）")
                 data = f" {err['data']}" if "data" in err else ""
-                raise McpProtocolError(
+                raise McpRejected(
                     f"{self.name}: {method} 被拒（{err.get('code')} "
-                    f"{err.get('message', '')}{data}）")
+                    f"{err.get('message', '')}{data}）", code=err.get("code"))
             result = item.get("result") or {}
             if not isinstance(result, dict):
                 raise McpProtocolError(
@@ -328,6 +349,14 @@ class _Session:
                             timeout=self.call_timeout)
 
     # ── 双代握手（spec §6 状态机）──
+    def _adopt_modern(self, result: dict) -> None:
+        """discover 成功后落 modern 状态（handshake 主路径与 v0.17 patch
+        自愈路径共用，防两处字段漂移）。"""
+        self.era = "modern"
+        self.protocol_version = MODERN_VERSION
+        self.server_info = (result.get("_meta") or {}).get(_META_SERVER, {})
+        self.capabilities = result.get("capabilities", {})
+
     def handshake(self) -> None:
         """双代 auto（Inspector 同款，spec §6）：探 server/discover
         （modern 盖章，短超时）→ ①正常响应 = modern；②JSON-RPC 错误
@@ -335,22 +364,35 @@ class _Session:
         server）= 回退 legacy。回退路径上迟到的那份 discover 响应由
         request 的 id 配对天然丢弃，无需对账。
 
-        已知取舍：若 modern server 响应 discover 慢过探测超时，会被
-        误判为 legacy——initialize 对它必败，最终标 failed，/mcp 可见。
-        stdio 本地 spawn 下 3s 已极宽裕，此取舍记入素材库。
-        """
+        v0.17 patch（live 实证：uvx fetch 三连翻车，素材库 5.10.8）：
+        ④initialize 被拒且 code=-32022 = server 启动慢过探测窗、被误判
+        legacy，而它亲口承认自己在服务 modern 协议——此时进程已就绪，
+        重发一次 discover（秒回）自愈。非 -32022 的拒绝照常上抛：
+        server 没声明自己是 modern，就不许把一切拒绝都当迟到。
+
+        已知取舍（较原版收窄）：modern server 启动慢过探测窗 + initialize
+        也超时（uvx 极端冷启动超 discover+init 总窗）仍标 failed——
+        DISCOVER_TIMEOUT 3→10 已加宽窗口，触底者重启即愈（uv 缓存随跑
+        变热，用户实测第二次/第三次成功即此机制）。"""
         try:
             result = self.request("server/discover",
                                   timeout=self.discover_timeout,
                                   modern_stamp=True)
-            self.era = "modern"
-            self.protocol_version = MODERN_VERSION
-            self.server_info = (result.get("_meta") or {}).get(_META_SERVER, {})
-            self.capabilities = result.get("capabilities", {})
+            self._adopt_modern(result)
             return
         except (McpTimeout, McpProtocolError):
             pass                     # 两种非 modern 结果殊途同归：回退
-        self._legacy_handshake()
+        try:
+            self._legacy_handshake()
+        except McpRejected as e:
+            if e.code == MODERN_REJECT_CODE:
+                # 误判 legacy 的 modern server：此刻已醒，discover 秒回
+                result = self.request("server/discover",
+                                      timeout=self.discover_timeout,
+                                      modern_stamp=True)
+                self._adopt_modern(result)
+                return
+            raise
 
     def _legacy_handshake(self) -> None:
         """经典三步：initialize → 收 serverInfo/capabilities →

@@ -9,6 +9,38 @@
 
 ---
 
+## v0.17 patch — MCP 握手自愈：uvx 慢启动三连翻车（2026-11-11）
+
+**回答的问题**：用户连开三次程序，fetch server（uvx 拉起的 modern
+server）第一次 initialize 超时、第二次被拒（-32022 "connection is
+serving the 2026-07-28 protocol"）、第三次成功——同一 server 三种
+结局，为什么？
+
+诊断：波动的不是 server 是 uvx 启动耗时（Windows 温启 2-7s、冷启
+10-30s）落在 3s 探测窗的哪一侧。根因是 mcp.py docstring 自己预言过的
+取舍（"modern server 慢过探测超时会误判 legacy——initialize 必败"），
+而"stdio 本地 spawn 3s 极宽裕"的假设被 uvx 打破：**超时窗口的宽度
+不是协议属性，是启动链属性**（同窗口对 npx 极宽裕、对 uvx 不够用）。
+
+- **mcp.py DISCOVER_TIMEOUT 3→10**：加长只惩罚沉默 legacy 的超时
+  回退路径（-32601 即败回退不变）
+- **握手状态机第④转移**：initialize 被拒且 code=-32022（server 亲口
+  承认在服务 modern 协议、进程已醒）→ 重发 discover 秒回自愈；非
+  -32022 照常上抛（否决面测试钉死）
+- **McpRejected 异常**：JSON-RPC error 响应保留结构化 code（握手
+  判据用，不嗅探自家错误文案）
+- 新夹具 `mcp_slow_modern_server.py`：live 时间线浓缩到测试尺度
+  （睡 1.2s 模拟 uvx 启动，拒绝形状照抄实测），红态异常消息与 live
+  一字不差
+- 测试：红态 ×2（探测窗 pin、自愈路径）+ 否决面守卫 ×1；全仓 23 套
+  **298 项全绿**（pytest + standalone 双跑）
+- 残余风险记档：uvx 极端冷启动超总窗仍标 failed，重启即愈（uv 缓存
+  随跑变热——"第二次或第三次就成功"的体感正是这个机制）
+
+学习要点：失败消息本身是诊断的第一现场（-32022 一句话完成定位）；
+docstring 里的"已知取舍"不是免责声明，是等待实证的预测——当初按取舍
+写好慢启动夹具，这次红态就是现成的。
+
 ## v0.17 patch — 路由默认档 auto→react（2026-11-11）
 
 **回答的问题**：三跑对照的精确版结论（react 是默认、plan 是付费升级）
