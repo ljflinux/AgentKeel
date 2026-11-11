@@ -178,7 +178,9 @@ def test_startup_thin_shell_equivalent():
             main._print_startup(_CFG, "ab12cd34", 20)
         panel = commands.startup_panel(_CFG, "ab12cd34", 20, hint=True)
         assert buf.getvalue() == panel + "\n", (buf.getvalue(), panel)
-        assert buf.getvalue().endswith("自动选择。\n\n"), repr(buf.getvalue()[-20:])
+        # 末尾钉的是版式（hint 尾句句号 + 空行分隔）；hint 文案本身随
+        # 默认档变（v0.17 patch 起默认 react，尾句不再是"自动选择"）
+        assert buf.getvalue().endswith("。\n\n"), repr(buf.getvalue()[-20:])
 
 
 if __name__ == "__main__":

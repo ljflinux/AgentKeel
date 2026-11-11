@@ -2005,6 +2005,27 @@ thinking 不在范式结构（plan 的结构开销=Planner/Synthesizer 两次固
 M1 把会话历史算进了判词（带结论的历史使任务从"全新多源检索"变成
 "复核"），与 v0.7 history 传 Planner 是同一机制的两个消费点。
 
+**默认档落地：react 成为出厂设置（同日拍板，"精确版结论"推到极致）**：
+用户随后决策「将 react 做成默认动作，auto 和 plan 由 /route 设置」——
+上面的精确版结论里"不确定时交 Auto（M1 判词）"这一条被主动放弃：既然
+react 判错只多绕几步、M1 判词对多数简单任务是纯损耗，那就不该为少数
+不确定任务让每一轮都付判词钱；不确定任务的用户自己 /route auto 打开
+判别（M0/M1 机器一点没拆，只是不再默认上电）。改动面：effective_route_mode
+fallback react、来源标签"默认"只归未设态（ROUTE_MODE=auto/react/plan
+都算"环境"显式选择）、坏值回退 react、/route auto 文案从"恢复自动"改
+"打开自动判别"（它不再是默认，"恢复"是误导）、面板 react(默认)。
+诚实代价：丢掉了"不确定任务自动升级 plan"的保护网——三跑对照证明这个
+网对简单任务收的保费（每轮 M1 判词）大于赔付（判 plan 后多付的规划税
+反而不发生），复杂任务的保护改由用户按需开启。
+
+红态先行还逮住一个潜伏哨兵碰撞：最初实现 `os.getenv("ROUTE_MODE",
+"react")` 想 fallback 默认档，但 fallback 值 "react" 会撞进 `raw in
+("react","plan")` 的环境分支——未设态被误标"环境"。修法：None 判断
+前置于清洗（`if raw is None: return "react", "默认", None`）。教训与
+F37 同源：**getenv 的 fallback 是哨兵不是分支值，哨兵选择必须避开
+合法值域**——v0.16 没踩是因为旧 fallback "auto" 恰好不撞 react/plan
+分支、语义又同向；换成 "react" 后撞了。
+
 ### 5.11 对照研究 3：腾讯 WorkBuddy——生产级桌面 Agent 的工程底牌【2026-10-27 会话】
 
 来源：人人都是产品经理《我用 REA 实拆了腾讯 WorkBuddy》（2026-10-22），
@@ -2448,7 +2469,7 @@ harness-memory 的分层召回是业界通行做法。
 | 5.8 Skills 能力 | 三家实现调研（Claude Code 官方文档 / DeepAgents / Pi）+ agentskills.io 开放标准 + 知乎 skills.sh 实战文；skills.py（解析/装载/installer）+ tools.py allow_skills + runtime _skills_snapshot + 2 个示例 skill | 2026-10-13 实现（v0.13，146 单测全绿） |
 | 5.11 对照研究 3 | toutiao《我用 REA 实拆了腾讯 WorkBuddy》（**转述级未实证**）；runtime.py 纪律 #2 类分（71b9bbb）；v0.10 快照 cache= 实测数字 | 2026-10-27 会话 |
 | 5.10.7 冒烟翻车实录 | stocks 首飞 live 日志（用户实测，双双触顶零答案）；四修实现（3340949）；.env 旧覆盖值漂移（10→20） | 2026-10-27 会话 |
-| 5.10.8 plan 内核翻车实录 | 石家庄→保定出差查询 live 日志（用户实测，四步全灭 3m39s + 综合器乱码）；三修实现（BUDGET_NUDGE 共享常量 + main plan 分支传 cap + SYNTHESIZER_SYSTEM 第四条）；tests/test_plan_kernel_offline.py 6 测试；复跑 22m48s 速度解剖 + 两提示词补丁（环境块 head/tail 点名 + Planner 粒度收紧）+ v08 快照顺序依赖修复；三跑对照（3m39s/22m48s/1m37s）与范式边界对账 | 2026-11-10 会话 |
+| 5.10.8 plan 内核翻车实录 | 石家庄→保定出差查询 live 日志（用户实测，四步全灭 3m39s + 综合器乱码）；三修实现（BUDGET_NUDGE 共享常量 + main plan 分支传 cap + SYNTHESIZER_SYSTEM 第四条）；tests/test_plan_kernel_offline.py 6 测试；复跑 22m48s 速度解剖 + 两提示词补丁（环境块 head/tail 点名 + Planner 粒度收紧）+ v08 快照顺序依赖修复；三跑对照（3m39s/22m48s/1m37s）与范式边界对账；默认档 react 落地（getenv 哨兵碰撞红态逮住，auto 降为显式选择） | 2026-11-10 会话 |
 
 ### 8.2 中英术语表
 

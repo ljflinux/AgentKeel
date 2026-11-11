@@ -79,10 +79,12 @@ main.run_turn(input)                     ← v0.12 派发收口
       compaction.maybe_compact           ← 派发前 L3 预算压缩（消费点②）
       ▼
       router.route(input, client, cfg)
-        ├─ 手动挡：/route 覆盖 > ROUTE_MODE 环境默认 > auto（v0.16）
-        ├─ M0 启发式：短输入直判 react（router.py:140）；
+        ├─ 默认档 react（v0.17 patch）：直达 react 内核，零判别开销；
+        │   M0/M1 判别仅在显式 auto 档上电（ROUTE_MODE=auto / /route auto）
+        ├─ 手动挡（v0.16）：/route 覆盖 > ROUTE_MODE 环境指定 > react 默认
+        ├─ M0 启发式（auto 档）：短输入直判 react；
         │   v0.17 执行动词对冲——「先…再…最后…」不再盲判 plan
-        └─ M1 LLM 判别：真规划类 → plan；其余/判别失败兜底 → react
+        └─ M1 LLM 判别（auto 档）：真规划类 → plan；其余/判别失败兜底 → react
       ▼
   ┌─ react.run_react ──────────── 或 ── agent.run_plan_flow ──────────┐
   │  （见下节引擎室）                 │ planner.py  目标→子任务 JSON   │

@@ -395,7 +395,7 @@ Subtask:   pending → in_progress → done            （无失败态：超时�
 | AC33 | 【v0.14】.env LLM_PROFILES=glm,mini（各档案键齐备） | /model 无参 / /model mini / /model ghost / `--model ghost` 启动 / 不设 LLM_PROFILES 启动 | 无参列表 * 标当前档（只显模型名，绝不显 key）；/model mini 后下一轮 [done] 尾标 mini、面板模型项同步；ghost 在 REPL 列出可用清单后回提示符、在 CLI 打印后退出（不静默回退）；压缩摘要始终走启动默认档（/model 不改变摘要调用去向）；不设 LLM_PROFILES 时行为与 v0.13 完全一致（单档案 default） |
 | AC34 | 【v0.15.1】REPL 中 /banner（先 /quiet on 再调） | 调用 | 输出横幅行 + [switches] 八项 + 沙箱警告（如有），与启动输出同一渲染（startup_panel 单一投影）；输出档显示"安静"——现场投影非启动快照；无开机引导尾行 |
 | AC35 | 【v0.15.2】启动观察启动画面（REPL/单发通用） | 启动 | 输出以 STARTUP_LOGO 幕布开头（ANSI Shadow "AGENTKEEL"，6 行大字 + 76 列底边横线），启动信息与横幅/面板全部在其后；/banner 重看不带 LOGO；LOGO 全串 GBK 可编码（回归测试钉住） |
-| AC36 | 【v0.16】REPL 中 /route plan 后提交任务 | 调用 | [router] 行 mode=plan 且 reason 标注手动来源；跳过 M0/M1 判别零 LLM 判别开销（哨兵 client 反证）；面板 路由=plan(手动)、hint 提示 /route auto 恢复；/route auto 恢复后行为与 v0.15 逐字节一致（M0 格式 reason）；ROUTE_MODE 坏值回退 auto 且面板出警告行 |
+| AC36 | 【v0.16】REPL 中 /route plan 后提交任务 | 调用 | [router] 行 mode=plan 且 reason 标注手动来源；跳过 M0/M1 判别零 LLM 判别开销（哨兵 client 反证）；面板 路由=plan(手动)、hint 提示 /route auto 切自动判别；/route auto 打开自动判别（v0.17 patch 精确化：默认档改 react，auto 不再是恢复目标——未设 ROUTE_MODE 时清挡后生效档为 react(默认)，M0 格式 reason 需显式 ROUTE_MODE=auto）；ROUTE_MODE 坏值回退默认档 react 且面板出警告行 |
 
 
 ## 14. SLO
@@ -1004,5 +1004,5 @@ save/restore（tests/test_v13_3_offline.py 的 _capture_startup 是
 | 23 | _hk_client/_hk_cfg | compaction | set_housekeeping（main 启动绑定一次） | summarize_messages（LLM 调用去向） | 家务绑定：只换摘要调用，不碰触发口径（v0.14） |
 | 24 | manager（sessions/_routes） | mcp | load_tools 建 / call_tool 读 / shutdown 清（_reset_for_test 同款收口） | /mcp 投影、tools/call 路由 | 模块级单例 MCPManager（mcp.py:499）；failed server 留册供 /mcp 显示原因（v0.15） |
 | 25 | ext_api | mcp | 模块级建一次 ExtensionAPI("mcp")，load_tools 经其 register_tool 落笔三表 | /status 工具来源标签 | 门面与 manager 成对；写的即第 8 行三表（v0.15） |
-| 26 | _override | router | set_mode（/route 处理器；"auto" 由处理器映射为 None 清挡） | effective_route_mode()（route() 与启动面板同源消费） | 手动挡：None=未指定（env/auto 决定）；优先级 _override > ROUTE_MODE > auto（v0.16） |
+| 26 | _override | router | set_mode（/route 处理器；"auto" 由处理器映射为 None 清挡） | effective_route_mode()（route() 与启动面板同源消费） | 手动挡：None=未指定（env/默认档决定）；优先级 _override > ROUTE_MODE > react 默认档（v0.16 建立；v0.17 patch 默认档 auto→react，auto 降为显式选择） |
 

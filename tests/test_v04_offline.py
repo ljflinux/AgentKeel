@@ -32,24 +32,51 @@ def test_env_injection():
 
 
 def test_router_m0_confident_plan():
-    """AC6 路径一：多步信号 + 交付物名词 → M0 直接判 plan（无需 LLM）。"""
-    d = route("先搜索A项目的资料，再搜索B项目的资料，最后整理成对比清单")
-    assert d.mode == "plan", f"应判 plan，实际: {d}"
+    """AC6 路径一：多步信号 + 交付物名词 → M0 直接判 plan（无需 LLM）。
+    （v0.17 patch：默认档改 react，M0 机器只在显式 auto 档上电。）"""
+    saved = os.environ.pop("ROUTE_MODE", None)
+    os.environ["ROUTE_MODE"] = "auto"
+    try:
+        d = route("先搜索A项目的资料，再搜索B项目的资料，最后整理成对比清单")
+        assert d.mode == "plan", f"应判 plan，实际: {d}"
+    finally:
+        if saved is None:
+            os.environ.pop("ROUTE_MODE", None)
+        else:
+            os.environ["ROUTE_MODE"] = saved
 
 
 def test_router_m0_confident_react():
-    """AC6 路径二：短输入无信号 → M0 直接判 react。"""
-    d = route("列出当前目录的文件")
-    assert d.mode == "react", f"应判 react，实际: {d}"
-    assert d.reason.startswith("M0:"), f"应标明 M0 判定，实际: {d.reason}"
+    """AC6 路径二：短输入无信号 → M0 直接判 react。
+    （v0.17 patch：显式 auto 档验证，理由同上。）"""
+    saved = os.environ.pop("ROUTE_MODE", None)
+    os.environ["ROUTE_MODE"] = "auto"
+    try:
+        d = route("列出当前目录的文件")
+        assert d.mode == "react", f"应判 react，实际: {d}"
+        assert d.reason.startswith("M0:"), f"应标明 M0 判定，实际: {d.reason}"
+    finally:
+        if saved is None:
+            os.environ.pop("ROUTE_MODE", None)
+        else:
+            os.environ["ROUTE_MODE"] = saved
 
 
 def test_router_offline_fallback():
-    """不变量 I6 离线面：M0 拿不准且无 LLM → 兜底 react 且 reason 说明。"""
-    long_ambiguous = "帮我看看这个事情应该怎么处理比较好一些，麻烦了" * 3  # >50 字无强信号
-    d = route(long_ambiguous)
-    assert d.mode == "react", f"兜底必须是 react，实际: {d}"
-    assert "拿不准" in d.reason and "兜底" in d.reason, f"reason 应说明兜底链路: {d.reason}"
+    """不变量 I6 离线面：M0 拿不准且无 LLM → 兜底 react 且 reason 说明。
+    （v0.17 patch：I6 兜底语义本就只属于 auto 档，显式 auto 进档验证。）"""
+    saved = os.environ.pop("ROUTE_MODE", None)
+    os.environ["ROUTE_MODE"] = "auto"
+    try:
+        long_ambiguous = "帮我看看这个事情应该怎么处理比较好一些，麻烦了" * 3  # >50 字无强信号
+        d = route(long_ambiguous)
+        assert d.mode == "react", f"兜底必须是 react，实际: {d}"
+        assert "拿不准" in d.reason and "兜底" in d.reason, f"reason 应说明兜底链路: {d.reason}"
+    finally:
+        if saved is None:
+            os.environ.pop("ROUTE_MODE", None)
+        else:
+            os.environ["ROUTE_MODE"] = saved
 
 
 def test_planner_parse_still_bulletproof():

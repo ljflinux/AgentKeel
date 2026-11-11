@@ -173,7 +173,8 @@ lineedit.py        终端输入工程（v0.12）：行编辑（↑↓历史/←�
 react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化；
                    v0.8 起循环内先压缩后滑窗）
 router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react；
-                   /route 手动挡（v0.16：_override > ROUTE_MODE > auto）
+                   /route 手动挡（v0.16；v0.17 patch 默认档 react——
+                   _override > ROUTE_MODE > react，auto 显式选择）
 runtime.py         环境注入：启动快照（日期/工作目录/可用专家/热记忆）写入 system prompt；
                    可用技能元数据段 + refresh_skills_snapshot（v0.13）
 memory.py          记忆层（v0.7）：长期记忆 + 会话存档 + 退出归档（纯 sqlite3）

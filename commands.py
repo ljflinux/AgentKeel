@@ -321,8 +321,9 @@ def _run_route(client, cfg, history, arg: str = ""):
     """/route 处理器（v0.16）：路由模式手动挡——无参查看，带参设置。
 
     auto|react|plan 三档（/model 同款交互）：react/plan 固定内核跳过
-    Router 判别（下一轮 run_turn 生效），auto 恢复自动判别；非法值列出
-    合法档、现状态不动。会话级——重启回 ROUTE_MODE 环境变量/auto，
+    Router 判别（下一轮 run_turn 生效），auto 打开每轮自动判别；非法值
+    列出合法档、现状态不动。会话级——重启回 ROUTE_MODE 环境变量/react
+    默认档（v0.17 patch：默认档从 auto 改 react，auto 降为显式选择），
     与 /model /approve 同款。事实源在 router（_override + env），本处
     理器只做参数校验与转述。"""
     val = arg.strip().lower()
@@ -333,15 +334,16 @@ def _run_route(client, cfg, history, arg: str = ""):
         return
     if val == "auto":
         router.set_mode(None)
-        print("[route] 已恢复自动路由——Router 每轮判别范式（/route 无参可查）。")
+        print("[route] 已打开自动判别——Router 每轮判别范式"
+              "（默认档是 react，/route react 回默认档）。")
         return
     if val in ("react", "plan"):
         router.set_mode(val)
         print(f"[route] 已固定 {val}——后续任务全部走 {val} 内核，"
-              f"/route auto 恢复自动。")
+              f"/route auto 切自动判别，/route react 回默认档。")
         return
-    print(f"[route] 未知模式 '{arg.strip()}'；可用：auto（自动判别）/ "
-          f"react（固定 ReAct）/ plan（固定 Plan-and-Execute）。")
+    print(f"[route] 未知模式 '{arg.strip()}'；可用：auto（自动判别，非默认）/ "
+          f"react（固定 ReAct，默认档）/ plan（固定 Plan-and-Execute）。")
 
 
 def effective_max_iterations() -> tuple[int, str | None]:
@@ -420,13 +422,13 @@ def startup_panel(cfg, session_id, max_iter: int, *, hint: bool = True) -> str:
         lines.append("[警告] 未设置 AGENT_WORKSPACE：文件工具没有沙箱边界，"
                      "建议在 .env 中配置（示例见 .env.example）。")
     if route_warn:
-        # ROUTE_MODE 坏值警告（v0.16）：回退 auto 已生效，这里解释后果
+        # ROUTE_MODE 坏值警告（v0.16）：回退默认档已生效，这里解释后果
         lines.append(route_warn)
     if hint:
         if route_mode == "auto":
             tail = "范式由 Router 自动选择。"
         else:
-            tail = f"范式已固定为 {route_mode}（/route auto 恢复自动）。"
+            tail = f"范式已固定为 {route_mode}（/route auto 切自动判别）。"
         lines.append(f"[Agent] 输入任务开始；/help 查看命令，/q 退出。{tail}")
         return "\n".join(lines) + "\n"
     return "\n".join(lines)

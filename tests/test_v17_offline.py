@@ -48,7 +48,8 @@ class _NoLLM:
 
 @contextlib.contextmanager
 def _override(mode: str | None):
-    """临时设 router._override 并无条件还原（None = 清挡恢复 auto）。"""
+    """临时设 router._override 并无条件还原（None = 清挡回落默认链
+    ROUTE_MODE → react 默认档，v0.17 patch 起默认不再是 auto）。"""
     saved = router._override
     router._override = mode
     try:
@@ -128,8 +129,10 @@ def test_work_discipline_rules():
 def test_m0_react_verb_vetoes_plan_shortcut():
     """序列词 + 执行动词冲突：'先读 config 再改路由然后跑测试' 三个
     序列词曾被 M0 直判 plan；执行动词（改）命中说明反馈密集路径未知，
-    应否决 plan 短路交 M1 复判——本用例无 client，落兜底 react。"""
-    with _override(None), _env("ROUTE_MODE", None):
+    应否决 plan 短路交 M1 复判——本用例无 client，落兜底 react。
+    （v0.17 patch：默认档改 react，M0/M1 机器只在显式 auto 档上电，
+    本组测试统一 _env ROUTE_MODE=auto 进 auto 档。）"""
+    with _override(None), _env("ROUTE_MODE", "auto"):
         d = router.route("先读 config 再改路由然后跑测试")
         assert d.mode == "react", d
         assert "拿不准" in d.reason, d.reason
@@ -138,7 +141,7 @@ def test_m0_react_verb_vetoes_plan_shortcut():
 def test_m0_plan_untouched_without_react_verbs():
     """无执行动词的规划任务零漂移：调研/对比/报告三个交付物信号仍
     直判 plan——对冲只发生在冲突时，plan 甜区不多付一次 M1。"""
-    with _override(None), _env("ROUTE_MODE", None):
+    with _override(None), _env("ROUTE_MODE", "auto"):
         d = router.route("调研向量数据库，对比三款存储引擎，输出选型报告")
         assert d.mode == "plan", d
         assert d.reason.startswith("M0"), d.reason
@@ -146,7 +149,7 @@ def test_m0_plan_untouched_without_react_verbs():
 
 def test_m0_short_input_untouched():
     """零信号短输入零漂移：直判 react 不升级 M1（哨兵 client 证明）。"""
-    with _override(None), _env("ROUTE_MODE", None):
+    with _override(None), _env("ROUTE_MODE", "auto"):
         d = router.route("查北京天气", _NoLLM(), _CFG)
         assert d.mode == "react", d
         assert d.reason.startswith("M0"), d.reason
