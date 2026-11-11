@@ -80,10 +80,18 @@ main.py:135 `run_turn(user_input, client, cfg, session_id, history, max_iter)
 
 ### 3.3 web 进程的会话装配
 
-启动时执行与 REPL 相同的最小初始化子集：`memory.init_db()` + `provider.init_profiles()`
-+ 新建 session_id + 空 history。**进程内 history 列表是单一事实源**（run_turn
-负责落 db），`GET /api/state` 直接投影它，不回读 db。reload 页面不重启进程，
-历史天然在。M1 不做 --resume（挂账 M2）。
+启动装配**与 REPL 完整同序列**（工具面不能有差异，否则 web 模式悄悄丢 MCP /
+delegate 工具）：`memory.init_db()` + `provider.init_profiles()` +
+`extensions.load_all()` + `mcp.load_tools()` + `subagent.set_context/register`
+（delegate 工具）+ client/cfg 构建 + max_iter 解析 + 新建 session_id + 空
+history。**仅跳过三件交互性的东西**：startup_panel 打印、按键监听线程、
+`tools.set_interactive_confirm(_repl_confirm)` 注册（web 改注册 WebConfirm，
+见 §5.1）。`--model` 单发切档语义不适用 web（用启动默认档；web 侧 /model
+挂账 M2）。
+
+**进程内 history 列表是单一事实源**（run_turn 负责落 db），`GET /api/state`
+直接投影它，不回读 db。reload 页面不重启进程，历史天然在。M1 不做 --resume
+（挂账 M2）。
 
 ## 4. 事件协议
 
@@ -95,7 +103,7 @@ Event = {"type": str, "seq": int, "ts": str, "data": dict}
 `seq` 由 EventBus 在 publish 时分配，进程内 1 起单调递增——重连重放与前端
 去重都只认它。`ts` ISO 时间戳，纯观测。
 
-### 4.2 事件类型（15 种）
+### 4.2 事件类型（16 种）
 
 | type | 发射方 | data 载荷 |
 |---|---|---|
@@ -105,8 +113,8 @@ Event = {"type": str, "seq": int, "ts": str, "data": dict}
 | `turn_interrupted` | webserver | `{turn_id}` |
 | `message_delta` | react（流式） | `{turn_id, text}`（增量片段） |
 | `message_done` | react | `{turn_id, text}`（全文；中断标记在此） |
-| `tool_call_started` | react / executor | `{turn_id, call_index, name, arguments}` |
-| `tool_call_finished` | react / executor | `{turn_id, call_index, name, ok, duration_ms, result}` |
+| `tool_call_started` | react / agent.py（plan 内核工具执行点） | `{turn_id, call_index, name, arguments}` |
+| `tool_call_finished` | react / agent.py | `{turn_id, call_index, name, ok, duration_ms, result}` |
 | `approval_requested` | tools.WebConfirm | `{turn_id, req_id, name, arguments, diff_preview, description}` |
 | `approval_resolved` | tools.WebConfirm | `{req_id, decision}`：allow/deny/allow_all/timeout |
 | `phase_started` | plan 内核 | `{turn_id, phase: planning\|synthesizing}` |
@@ -114,6 +122,7 @@ Event = {"type": str, "seq": int, "ts": str, "data": dict}
 | `step_started` | agent plan 循环 | `{turn_id, id, task}` |
 | `step_finished` | agent plan 循环 | `{turn_id, id, status}` |
 | `budget_update` | react | `{turn_id, prompt, cached, completion, cum_prompt, cum_completion, est}` |
+| `resync` | webserver（SSE pump） | `{}`（前端收到即 `GET /api/state` 全量重建；语义见 §4.4） |
 
 - `budget_update`：usage 有则真值（`est=False`），流式 usage 缺失则
   `provider.estimate_messages_tokens` 估算（`est=True`）——宁高勿低口径不变。
@@ -158,21 +167,24 @@ test 文件）。webserver 注册实现走既有 `tools.set_interactive_confirm`
 
 ```python
 class WebConfirm:
+    def __init__(self, emit, timeout_s=600): ...
     def __call__(self, description, name, arguments) -> bool:
         req_id = uuid4().hex[:8]
         emit("approval_requested", {req_id, name, arguments,
              diff_preview: tools.approval_preview(name, arguments),
              description})
-        decided = self._event.wait(timeout=600)   # threading.Event，worker 线程在此阻塞
+        decided = self._event.wait(timeout=self._timeout_s)  # threading.Event，worker 阻塞在此
         if not decided:
             self._resolve("timeout")              # 超时从严 = deny
-        return self._decision == "allow" or (self._decision == "allow_all" 后续直接放行)
+        return self._decision == "allow"
 ```
 
 - **单 pending**：同一时刻至多一个审批在途（worker 串行保证，M1 无并发 turn）
 - **三决定**：`POST /api/approve/{req_id}` `{decision: allow|deny|allow_all}`；
-  `allow_all` 复用既有 `set_auto_approve("all")`（I9 语义原样，会话级）
-- **超时 10 分钟自动 deny**（从严；`approval_resolved{decision:"timeout"}` 照发）
+  `allow_all` 复用既有 `set_auto_approve("all")`（I9 语义原样，会话级）——
+  生效点在 execute_tool 的四态判定（checker 之前直接免确认），不经本回调
+- **超时 10 分钟自动 deny**（从严；`approval_resolved{decision:"timeout"}` 照发；
+  timeout_s 为构造参数，单测注入缩短）
 - **diff_preview 两端共用**：`tools.approval_preview(name, arguments) -> str`——
   `write_file` 产出 unified diff（difflib，旧内容现场读文件），`bash` 产出
   命令原文，其余工具产出参数 JSON。M1 只 web 模态消费；CLI 接入挂账。
@@ -183,12 +195,20 @@ class WebConfirm:
 
 - **协作式**：线程杀不得。`POST /api/cancel` 置 `threading.Event` 取消标志，
   内核在检查点问询 `cancel_check()`。
+- **审批挂起中取消**：cancel 同时把 pending 审批按 **deny** 决议
+  （`approval_resolved{decision:"deny"}`）——取消即停止，被取消的 turn
+  不应再执行任何工具；随后 turn 在下一个检查点收尾为 turn_interrupted。
 - **检查点**：① LLM 流式逐 chunk（provider 层，True 则关流抛
   `StreamCancelled`）；② 下一工具调用前（react 循环）。**工具执行中不可打断**
   （工具是原子的，半途杀会留脏状态）。
 - **取消 ≠ 回滚**：已完成的工具调用照常落库进 history；有部分回答则
   message_done 带全文 + `（用户中断）` 标记落库；零输出仅 turn_interrupted
   不落库。plan 内核检查点粗一档：步骤之间。
+- **取消/失败判别机制**：`StreamCancelled` 在 react 层捕获就地处理（部分文本 →
+  message_done 带标记；零文本 → 返回 None），异常不穿透到 worker 层；
+  main.run_turn / webserver 以 **cancel 标志位**判别结局——标志已置 →
+  turn_interrupted，未置而 answer 为 None → on_fail(reason) → turn_error。
+  不靠异常类型跨层传递。
 - CLI 不传 cancel_check，行为不变。
 
 ## 7. provider 流式改造
@@ -224,6 +244,9 @@ chat_completion_stream(client, cfg, messages, tools=None, temperature=None,
 `chat_completion`（CLI 一字不差）。**plan 内核不流式**——答案一次性
 message_done，phase/plan/step 事件照发。
 
+`chat_completion_stream` **不用 Spinner**（流本身就是进度）；既有
+`chat_completion` 的 Spinner 与 `[llm]` 对账行在 web 模式下的处置见 §10 风险 4。
+
 **假流夹具 8 例**（fake client 返回手工构造 chunk 迭代器）：content 顺序累积 /
 reasoning 不混入 / tool_calls 碎片按 index 拼回 / 首 token 前重试成功 /
 首 token 后错误不重试 / should_cancel 中途触发 / usage 有无两分支 /
@@ -240,7 +263,7 @@ include_usage 探测降级。
 | `/api/events` | GET | SSE 流：`id: seq` + `event: type` + `data: 信封JSON`；Last-Event-ID 重放；resync 兜底 |
 | `/api/approve/{req_id}` | POST | `{decision: allow\|deny\|allow_all}`；无此 req 404；已决议 409 |
 | `/api/cancel` | POST | 置取消标志；无活跃 turn 409 |
-| `/api/state` | GET | 全量投影：busy / pending_approval（req_id+name+arguments+diff_preview）/ history / route_mode / profile / 累计 token |
+| `/api/state` | GET | 全量投影：busy / pending_approval（req_id+name+arguments+diff_preview）/ history / route_mode（取 `router.effective_route_mode()` 档位分量）/ profile / 累计 token |
 
 SSE 只手写格式（`StreamingResponse` 5 行），**不引 sse-starlette**——新依赖
 仅 fastapi + uvicorn 两个（requirements.txt 更新，.env.example 加 WEB_PORT）。
@@ -275,10 +298,15 @@ SSE 只手写格式（`StreamingResponse` 5 行），**不引 sse-starlette**—
   - confirm 缝加宽：3 参契约两内置实现 + 假回调收到 name/arguments
   - react 注入缝：emitter 事件序列 pin（turn 内事件全集一次跑通）；
     emitter=None 时零事件、零流式（CLI 形状 pin）
+  - console Spinner 门：`set_spinner_enabled(False)` 后 Spinner 上下文为 no-op；
+    默认开启不影响 CLI 形状
 - **tests/test_v18_web_offline.py**（FastAPI TestClient，假内核 monkeypatch
   run_turn）：happy path SSE 序列 / busy 409 / `/` 前缀 422 / 审批三决定 +
-  超时 deny（timeout 参数注入缩短）/ cancel → turn_interrupted /
-  /api/state 形状 / 静态页可达 / Last-Event-ID 重放
+  超时 deny（timeout_s 构造参数注入缩短）/ cancel → turn_interrupted /
+  **审批挂起中 cancel → pending 按 deny 决议 + turn_interrupted** /
+  /api/state 形状（含 pending 重投影）/ 静态页可达 / Last-Event-ID 重放 +
+  缺口 resync / 零输出取消时 run_turn 返回 None 分支（CLI 今天无此路径——
+  取消走 KeyboardInterrupt 传播）
 - **tests/test_structure_offline.py**：LAYERS 表加 events.py→L0、
   webserver.py→L3；断言 L0-L2 禁 import webserver/fastapi
 
@@ -297,7 +325,7 @@ SSE 只手写格式（`StreamingResponse` 5 行），**不引 sse-starlette**—
 | 1 | 流式与重试冲突（重发 delta = 屏幕重复） | 重试收窄至首 delta 前（§7.2） |
 | 2 | M3.1 thinking 混入答案正文 | reasoning_content/content 分通道累积；GLM/MiniMax live 验证为 M1 验收点 1/2 |
 | 3 | GLM `stream_options include_usage` 兼容性未知 | create 阶段 400 → 同尝试去参重建 + cfg.stream_usage 记忆，每档案只探测一次（§7.3） |
-| 4 | web 模式 Spinner 干扰（Spinner 是 TTY 行内动画，进了 worker 线程会乱终端） | web 模式强制 quiet（Spinner/对账行不发 stdout，改 budget_update 事件） |
+| 4 | web 模式 Spinner 干扰：Spinner 是 TTY 行内动画，从终端起 `--web` 时 stdout 是 TTY——plan 档 turn 与 compaction 家务仍走带 Spinner 的 `chat_completion`，动画行会打进服务端终端 | **console 加 `set_spinner_enabled(False)` 门**（L0 小改：Spinner 上下文管理器在禁用时变 no-op），webserver 启动时调用；CLI 不受影响。`[llm]` 对账行是普通 print 单行，**有意保留**在服务端终端——那是运维日志 |
 | — | sqlite 多线程 | **已验证无坑**：memory `_db()` 每次现场开连接用完即关，无常驻连接跨线程 |
 
 ## 11. M1 明确不做（防范围漂移）
@@ -306,7 +334,8 @@ SSE 只手写格式（`StreamingResponse` 5 行），**不引 sse-starlette**—
 - 会话侧栏、markdown 打磨、代码高亮、状态栏（M2）
 - plan 内核流式打字机（plan 档一次性 message_done）
 - web 输入透传斜杠命令（/route 等仍属 CLI；web 改路由挂账 M2）
-- 图片/文件附件、认证多用户（绑 127.0.0.1）、--resume 历史会话选择
+- 图片/文件附件、认证多用户（绑 127.0.0.1）、--resume 历史会话选择、
+  web 侧 /model 切档（路由档位由 ROUTE_MODE 环境变量照常生效）
 - Tauri 套壳（M3 可选）
 - CLI 侧 diff 展示（approval_preview 只供 web 模态，CLI 接入挂账）
 
@@ -315,11 +344,13 @@ SSE 只手写格式（`StreamingResponse` 5 行），**不引 sse-starlette**—
 1. `python main.py --web` 起服务，浏览器开 `127.0.0.1:8000` 能对话
 2. react 档回答流式打字机呈现；plan 档答案一次性出现但步骤清单实时勾选
 3. 需确认的工具弹模态，三决定行为正确，diff_preview 正确
-4. 流式中途可取消，语义符合 §6
+4. 流式中途可取消，语义符合 §6——含**审批挂起中取消**（pending 按 deny
+   决议 + turn_interrupted）与**工具执行中取消不可打断**两条边界
 5. 断网/刷新恢复：Last-Event-ID 重放或 state 重建，不丢账
 6. 全套离线单测绿（含新增两个 v18 文件 + LAYERS 断言）
 7. CLI 形状 pin 全绿（回归安全带）
 8. live 验收点 1-2（GLM/MiniMax thinking 分通道）通过
+9. web 模式服务端终端无 Spinner 动画行（`[llm]` 对账单行保留属预期）
 
 ## 13. 挂账（M2/M3，本 spec 不做）
 
