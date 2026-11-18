@@ -50,6 +50,7 @@ _SCRATCH = {"parse_agent_shelf", "wr_parse", "demo_bug"}
 LAYERS = {
     # L0 纯基础设施：零本地依赖
     "console": 0, "lineedit": 0, "memory": 0, "skills": 0, "router": 0,
+    "events": 0,
     # L1 基础能力层：只许依赖更低层
     "provider": 1, "compaction": 1, "tools": 1, "soul": 1,
     # L2 组装与编排：可依赖 L0/L1，层内互依合法，禁 import 入口层
