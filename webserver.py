@@ -181,7 +181,7 @@ def _worker(state: AppState, message: str, turn_id: str, emit) -> None:
         # 顺序纪律：先清 current_emit 再落 busy——若先落 busy，新 turn 可立刻
         # 进 api_turn 重绑 current_emit，随即被这里的置 None 覆盖（新 turn 的
         # 事件静默丢失）。busy==False 即上一 worker 收尾完毕，api_turn 据此
-        # 才安全重绑 current_emit / cancel_flag。
+        # 才安全重绑 current_emit。
         state.current_emit = None
         state.busy = False
 
@@ -263,13 +263,14 @@ def create_app(state: AppState) -> FastAPI:
             if state.busy:
                 raise HTTPException(409, "已有任务在执行")
             state.busy = True
-            # busy 与新旗同拍原子生效（评审 I-1 探针实证的泄漏窗关闭）：
-            # api_cancel 锁内 fetch 时 busy=True 蕴含旗必属当前 turn——若
-            # 重绑留在锁外，「busy 读之后、旗 fetch 之前」的缝隙里 worker A
-            # 收尾 + turn B 准入重绑，cancel 的 set 落 B 的新旗上，B 出生
-            # 即被取消。锁外段只剩 current_emit 重绑：worker finally 顺序
-            # 纪律（先清 current_emit 再落 busy=False）保证准入时旧值已清，
-            # 此处覆盖安全。
+            # busy 与新旗同拍原子生效：api_cancel 锁内 fetch 时 busy=True
+            # 蕴含旗必属当前 turn。若重绑留在锁外，「busy 读之后、旗 fetch
+            # 之前」的缝隙里 worker A 收尾 + turn B 准入重绑，cancel 的 set
+            # 落 B 的新旗上，B 出生即被取消（探针实证过）；且旗若跨 turn
+            # 存活，单次取消会永久毒化后续所有 turn。锁外段只剩 current_emit
+            # 重绑：worker finally 顺序纪律（先清 current_emit 再落
+            # busy=False）保证准入时旧值已清，此处覆盖安全。
+            state.cancel_flag = threading.Event()
         turn_id = uuid.uuid4().hex[:8]
 
         def emit(type_, data):

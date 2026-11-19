@@ -459,3 +459,52 @@ def test_cancel_during_pending_approval_denies_it(web):
     # turn 层收尾（cancel 标志 → worker 检查点 → turn_interrupted）由
     # test_cancel_mid_turn_interrupts 的 worker 在场链路覆盖；本测试 pin 审批侧决议语义
     assert state.cancel_flag.is_set()
+
+def test_cancel_does_not_poison_next_turn(web, monkeypatch):
+    """防回归：单次取消永久毒化后续 turn。cancel_flag 是 per-turn 的——
+    api_turn 准入时必须重绑新旗；若旗跨 turn 存活（重绑缺失/被删），
+    同一 state 上取消 A 之后，B 的 worker 收尾检查旗已置位 → B 零工作
+    即收 turn_interrupted。断言 pin B 正常 turn_done。"""
+    state, client = web
+    def cancellable_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                             emitter=None, cancel_check=None, on_fail=None):
+        # 等取消标志（模拟流式中途），然后按真实内核语义返回 None；
+        # 到期未置旗 → worker 走 turn_error → 精确等值断言红（fail loud）
+        deadline = time.time() + 3
+        while not cancel_check() and time.time() < deadline:
+            time.sleep(0.02)
+        return None, hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", cancellable_run_turn)
+    got, t = _collect_events(client, state)     # 同一 collector 覆盖两个 turn
+    r = client.post("/api/turn", json={"message": "长任务A"})
+    assert r.status_code == 202
+    deadline = time.time() + 2                  # 确定性等 busy 置位
+    while not state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is True
+    r = client.post("/api/cancel")
+    assert r.status_code == 200
+    deadline = time.time() + 2                 # busy False = A 收尾完毕
+    while state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is False
+    # 同一 state 再发 B（毒化回归的场景前提）：旗若跨 turn 存活，
+    # B 的 fake 不查旗也会被 worker 收尾的旗检查拦成 turn_interrupted
+    def plain_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                       emitter=None, cancel_check=None, on_fail=None):
+        return "B 完成", hist       # 与 CLI 契约同口径：不含问答对，worker 负责并轮
+    monkeypatch.setattr(webserver.kernel, "run_turn", plain_run_turn)
+    r = client.post("/api/turn", json={"message": "任务B"})
+    assert r.status_code == 202
+    deadline = time.time() + 2                 # busy False = B 收尾完毕，事件全部入队
+    while state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is False
+    for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
+    types = [e["type"] for e in got]
+    # B 的 fake 未发 message_done → worker 走备忘补发路径（answer 非 None 且
+    # seen 空），故 B 事件段是 turn_started/message_done/turn_done 三发
+    assert types == ["turn_started", "turn_interrupted",
+                     "turn_started", "message_done", "turn_done"]
+    assert state.history[-1]["content"] == "B 完成"   # B 正常并轮
