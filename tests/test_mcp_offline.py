@@ -467,7 +467,7 @@ def test_call_is_error_returns_text():
         # boom 无标注 → write 级需确认：显式传 confirm（pytest 无 stdin，
         # 不传会落到 _default_confirm 的 input() 直接 ERROR）
         out = tools.execute_tool("mcp__t__boom", {},
-                                 confirm=lambda _d: True,
+                                 confirm=lambda _d, name, args: True,
                                  allowed_tools={"mcp__t__boom"})
         # F5：server 侧工具错误是模型要观察的事实——文本回填，不抛异常
         assert out.startswith("[MCP 工具错误]") and "boom 炸了" in out
@@ -516,7 +516,7 @@ def test_server_request_gets_32601_rejection():
     _load_legacy_manager()
     try:
         out = tools.execute_tool("mcp__t__probe_client", {},
-                                 confirm=lambda d: True,
+                                 confirm=lambda d, name, args: True,
                                  allowed_tools={"mcp__t__probe_client"})
         assert out == "probe=-32601"
     finally:

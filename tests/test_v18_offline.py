@@ -313,3 +313,40 @@ def test_include_usage_probe_downgrades_once():
     r = chat_completion_stream(cli, cfg, [])
     assert r.choices[0].message.content == "x"
     assert cfg.stream_usage is False   # 探测结果记进本例 cfg
+
+from tools import approval_preview, execute_tool
+
+def test_confirm_seam_carries_name_and_args():
+    seen = {}
+    def spy(desc, name, args):
+        seen.update(desc=desc, name=name, args=args)
+        return False
+    result = execute_tool("write_file", {"path": "x.txt", "content": "hi"},
+                          confirm=spy)
+    assert seen["name"] == "write_file"
+    assert seen["args"] == {"path": "x.txt", "content": "hi"}
+    assert "write_file" in seen["desc"]          # description 形状不变
+
+def test_approval_preview_write_file_diff(tmp_path, monkeypatch):
+    # WORKSPACE_ROOT 也指到 tmp_path：.env 的 AGENT_WORKSPACE 会让
+    # _resolve_path 无视 cwd（与 test_v13_1 _workspace 同款隔离）
+    monkeypatch.setattr("tools.WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.txt").write_text("old\n", encoding="utf-8")
+    preview = approval_preview("write_file",
+                               {"path": "a.txt", "content": "new\n"})
+    assert "---" in preview and "+++" in preview
+    assert "-old" in preview and "+new" in preview
+
+def test_approval_preview_write_file_new_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("tools.WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    # 新文件文案分支：旧文件读不到（OSError）且 diff 为空才触发
+    preview = approval_preview("write_file",
+                               {"path": "never-exists.txt", "content": ""})
+    assert "新文件" in preview
+
+def test_approval_preview_bash_and_other():
+    assert approval_preview("bash", {"command": "ls -la"}) == "ls -la"
+    other = approval_preview("recall", {"query": "k"})
+    assert '"query"' in other            # 其余工具 = 参数 JSON

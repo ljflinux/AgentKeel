@@ -315,7 +315,7 @@ def test_approve_level_matrix():
             tools._approve_override = override
             asked = []
             tools.execute_tool(name, args,
-                               confirm=lambda d: asked.append(d) or True)
+                               confirm=lambda d, name, args: asked.append(d) or True)
             return asked
 
         # execute 级（bash，命令无害——只看确认门；all 档真执行 echo，无害）
@@ -387,7 +387,7 @@ def test_dangerous_command_kernel_layer():
         "> /dev/sda", "format c:", "rd /s /q c:\\", "diskpart",
     ]
     for cmd in dangerous:
-        def _must_not_ask(description, _cmd=cmd):
+        def _must_not_ask(description, name="", arguments=None, _cmd=cmd):
             raise AssertionError(f"危险命令不该走到确认门: {_cmd}")
         out = tools.execute_tool("bash", {"command": cmd},
                                  confirm=_must_not_ask)
@@ -399,7 +399,7 @@ def test_dangerous_command_kernel_layer():
     for cmd in legal:
         asked = []
         out = tools.execute_tool("bash", {"command": cmd},
-                                 confirm=lambda d: asked.append(d) or True)
+                                 confirm=lambda d, name, args: asked.append(d) or True)
         assert "拦截" not in out, (cmd, out)
         assert len(asked) == 1, f"合法命令应走正常确认门: {cmd}"
 
@@ -411,7 +411,7 @@ def test_dangerous_block_survives_approve_all():
     try:
         tools.set_auto_approve("all")
         out = tools.execute_tool("bash", {"command": "rm -rf /"},
-                                 confirm=lambda d: True)
+                                 confirm=lambda d, name, args: True)
         assert "拦截" in out, out
     finally:
         tools._approve_override = saved

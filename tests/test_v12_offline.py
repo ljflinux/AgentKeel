@@ -256,12 +256,12 @@ def test_interactive_confirm_hook_priority():
     extensions.ExtensionAPI("v12test").register_tool(
         schema, lambda: "ok", permission="write")
 
-    def _probe(desc):
+    def _probe(desc, name="", arguments=None):
         seen.append(desc)
         return True
 
     try:
-        tools.set_interactive_confirm(lambda d: seen.append("hook") or True)
+        tools.set_interactive_confirm(lambda d, name, args: seen.append("hook") or True)
         tools.execute_tool("v12_probe", {}, confirm=_probe)
         assert seen == ["v12_probe()"], seen          # 显式参数优先
         seen.clear()

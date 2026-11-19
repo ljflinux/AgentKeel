@@ -131,7 +131,7 @@ def test_depth1_no_delegate():
 def test_execute_tool_allowed_check():
     """纵深防御第二道：schema 裁剪之外的幻觉调用被 execute_tool 硬拒。"""
     result = execute_tool("bash", {"command": "echo hi"},
-                          confirm=lambda d: True,
+                          confirm=lambda d, name, args: True,
                           allowed_tools={"tavily_search"})
     assert "无权" in result, result
 

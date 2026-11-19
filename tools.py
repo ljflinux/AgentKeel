@@ -11,6 +11,7 @@
 3. 在 TOOL_FUNCTIONS 注册
 4. 在 TOOL_PERMISSION 标注权限级别（新工具默认按最严的 "execute" 对待）
 """
+import difflib
 import json
 import os
 import re
@@ -806,7 +807,7 @@ def approve_state() -> tuple[str, str]:
 _TOOL_ORIGIN: dict[str, str] = {name: "core" for name in TOOL_FUNCTIONS}
 
 
-def _default_confirm(description: str) -> bool:
+def _default_confirm(description: str, name: str = "", arguments: dict | None = None) -> bool:
     """REPL 交互确认门：打印待执行操作，等用户 y/N（默认 N——安全侧失配）。"""
     print(f"\n[confirm] Agent 请求执行：{description}")
     answer = input("           允许吗? (y/N) ").strip().lower()
@@ -869,13 +870,36 @@ def parse_tool_arguments(raw) -> tuple[dict, str | None]:
     return args, None
 
 
+def approval_preview(name: str, arguments: dict) -> str:
+    """审批面板的预览文本（v0.18 spec §5.2）：write_file 产出 unified
+    diff（旧内容现场读，读不到按新文件），bash 产出命令原文，其余工具
+    产出参数 JSON。M1 只由 web 模态消费；CLI 接入挂账 M2。"""
+    if name == "write_file":
+        path = str(arguments.get("path", ""))
+        new = str(arguments.get("content", ""))
+        old = ""
+        try:
+            old = _resolve_path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+        diff = "\n".join(difflib.unified_diff(
+            old.splitlines(), new.splitlines(),
+            fromfile=f"{path}（现内容）", tofile=f"{path}（将写入）",
+            lineterm=""))
+        return diff if diff.strip() else f"{path}（新文件，{len(new)} 字符）"
+    if name == "bash":
+        return str(arguments.get("command", ""))
+    return json.dumps(arguments, ensure_ascii=False, indent=2)
+
+
 def execute_tool(name: str, arguments: dict, confirm=None,
                  allowed_tools=None) -> str:
     """根据工具名执行对应函数；write/execute 权限先过确认门。
 
-    confirm 参数：确认回调 (description) -> bool。生产入口不传即走 REPL
-    交互（_default_confirm）；单测传入假回调即可覆盖允许/拒绝两条路径。
-    "唯一收口 + 回调注入"也是 7.6 Extensions approval 钩子的原型位。
+    confirm 参数：确认回调 (description, name, arguments) -> bool（v0.18
+    加宽：后两个参数带默认值，旧的单参回调不受影响）。生产入口不传即走
+    REPL 交互（_default_confirm）；单测传入假回调即可覆盖允许/拒绝两条
+    路径。"唯一收口 + 回调注入"也是 7.6 Extensions approval 钩子的原型位。
 
     allowed_tools（v0.6）：当前角色可用的工具集合；None = 不限（主 Agent）。
     这是 Soul 工具白名单的第二道防线——schema 已让模型看不到未授权工具，
@@ -917,7 +941,7 @@ def execute_tool(name: str, arguments: dict, confirm=None,
         args_preview = ", ".join(f"{k}={str(v)[:60]!r}" for k, v in arguments.items())
         # 优先级：显式参数（单测假回调）> 终端感知实现（v0.12 注册）> 默认
         checker = confirm or _interactive_confirm or _default_confirm
-        if not checker(f"{name}({args_preview})"):
+        if not checker(f"{name}({args_preview})", name, arguments):
             # 拒绝不抛异常、也要返回给模型：让它知道被拒并调整方案
             _register_denial()
             return (f"用户拒绝了本次 {name} 操作。请勿原样重试，"

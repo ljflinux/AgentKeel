@@ -128,18 +128,18 @@ def test_bash_silent_success_gets_windows_hint():
     静默失败——模型只看到 exit 0 + 空，无从判断多行 python -c 被 cmd
     吞了）。有输出/非零退出的原路径文案不变。"""
     r = tools.execute_tool("bash", {"command": 'python -c ""'},
-                           confirm=lambda d: True)
+                           confirm=lambda d, name, args: True)
     assert "exit_code=0" in r
     assert "命令成功但没有任何输出" in r, r
     assert "write_file 写脚本文件" in r
 
     r2 = tools.execute_tool("bash", {"command": "echo hi"},
-                            confirm=lambda d: True)
+                            confirm=lambda d, name, args: True)
     assert "提示：命令成功但没有任何输出" not in r2
     assert "hi" in r2
 
     r3 = tools.execute_tool("bash", {"command": "exit 3"},
-                            confirm=lambda d: True)
+                            confirm=lambda d, name, args: True)
     assert "命令非零退出" in r3
     assert "提示：命令成功但没有任何输出" not in r3
 
@@ -158,7 +158,7 @@ def test_staleness_refuse_then_reread_ok():
         f.write_text("B" * 20, encoding="utf-8")
         r = tools.execute_tool("write_file",
                                {"path": "note.txt", "content": "C"},
-                               confirm=lambda d: True)
+                               confirm=lambda d, name, args: True)
         assert "已被外部修改或删除" in r, r
         assert "重新 read_file" in r, "拒绝文案必须给恢复路径"
         assert f.read_text(encoding="utf-8") == "B" * 20, "盲写必须被挡住"
@@ -166,13 +166,13 @@ def test_staleness_refuse_then_reread_ok():
         tools.execute_tool("read_file", {"path": "note.txt"})
         r2 = tools.execute_tool("write_file",
                                 {"path": "note.txt", "content": "D"},
-                                confirm=lambda d: True)
+                                confirm=lambda d, name, args: True)
         assert "已写入" in r2, r2
         assert f.read_text(encoding="utf-8") == "D"
         # 写后快照已刷新：紧接着再写同一文件不该误报
         r3 = tools.execute_tool("write_file",
                                 {"path": "note.txt", "content": "E"},
-                                confirm=lambda d: True)
+                                confirm=lambda d, name, args: True)
         assert "已写入" in r3, r3
 
 
@@ -182,7 +182,7 @@ def test_staleness_new_file_and_deleted_file():
     with _workspace() as ws:
         r = tools.execute_tool("write_file",
                                {"path": "new.txt", "content": "x"},
-                               confirm=lambda d: True)
+                               confirm=lambda d, name, args: True)
         assert "已写入" in r, "从没读过的文件不得拦"
         f = ws / "gone.txt"
         f.write_text("data", encoding="utf-8")
@@ -190,7 +190,7 @@ def test_staleness_new_file_and_deleted_file():
         f.unlink()
         r2 = tools.execute_tool("write_file",
                                 {"path": "gone.txt", "content": "y"},
-                                confirm=lambda d: True)
+                                confirm=lambda d, name, args: True)
         assert "已被外部修改或删除" in r2, r2
 
 
@@ -199,7 +199,7 @@ def test_staleness_new_file_and_deleted_file():
 def test_denial_breaker_escalates_at_three():
     """连续 3 次被拒：前两次原文案，第 3 次起带熔断提示（停止重试、向
     用户求助）。"""
-    deny = lambda d: False   # noqa: E731
+    deny = lambda d, name="", arguments=None: False   # noqa: E731
     with _workspace() as ws:
         args = {"path": "a.txt", "content": "x"}
         r1 = tools.execute_tool("write_file", args, confirm=deny)
@@ -215,12 +215,12 @@ def test_denial_breaker_escalates_at_three():
 def test_denial_breaker_resets_on_success():
     """任何一次放行的执行清零计数——中间穿插的正常操作说明模型已换方案。"""
     with _workspace() as ws:
-        deny = lambda d: False   # noqa: E731
+        deny = lambda d, name="", arguments=None: False   # noqa: E731
         args = {"path": "a.txt", "content": "x"}
         for _ in range(3):
             tools.execute_tool("write_file", args, confirm=deny)
         tools.execute_tool("write_file", {"path": "b.txt", "content": "y"},
-                           confirm=lambda d: True)   # 放行一次
+                           confirm=lambda d, name, args: True)   # 放行一次
         assert tools._CONSECUTIVE_DENIALS == 0
         r = tools.execute_tool("write_file", args, confirm=deny)
         assert "熔断提示" not in r, "清零后单次拒绝不该带熔断提示"
@@ -233,9 +233,9 @@ def test_dangerous_kernel_block_counts_toward_breaker():
         asked = []
         bad = {"command": "rm -rf /"}
         for _ in range(2):
-            r = tools.execute_tool("bash", bad, confirm=lambda d: asked.append(d) or False)
+            r = tools.execute_tool("bash", bad, confirm=lambda d, name, args: asked.append(d) or False)
             assert "[安全拦截]" in r and "熔断提示" not in r
-        r3 = tools.execute_tool("bash", bad, confirm=lambda d: asked.append(d) or False)
+        r3 = tools.execute_tool("bash", bad, confirm=lambda d, name, args: asked.append(d) or False)
         assert "熔断提示" in r3 and "已连续 3 次" in r3, r3
         assert asked == [], "内核拦截不得触达确认门"
 

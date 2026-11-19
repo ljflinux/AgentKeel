@@ -20,12 +20,12 @@ from tools import (AUTO_APPROVE, TOOL_PERMISSION, TOOL_SCHEMA, bash,
                    execute_tool, parse_tool_arguments, write_file)
 
 
-def allow(_description: str) -> bool:
+def allow(_description: str, name: str = "", arguments: dict | None = None) -> bool:
     """测试用确认回调：总是允许。"""
     return True
 
 
-def deny(_description: str) -> bool:
+def deny(_description: str, name: str = "", arguments: dict | None = None) -> bool:
     """测试用确认回调：总是拒绝。"""
     return False
 
@@ -34,7 +34,7 @@ def _raise_fail(msg: str):
     raise AssertionError(msg)
 
 
-def _spy_confirm(_description: str) -> bool:
+def _spy_confirm(_description: str, name: str = "", arguments: dict | None = None) -> bool:
     """测试用确认回调：一旦被调用就失败（用于断言"不该弹确认门"的场景）。"""
     _raise_fail(f"不应触发确认门，却收到了: {_description}")
     return True  # 不可达；仅为满足类型
@@ -81,7 +81,7 @@ def test_bash_always_requires_confirm():
     try:
         called = []
         result = execute_tool("bash", {"command": "echo hi"},
-                              confirm=lambda d: called.append(d) or True)
+                              confirm=lambda d, name, args: called.append(d) or True)
         assert called, "bash 即使在白名单也必须走确认回调（I9）"
         assert "exit_code=0" in result
     finally:
@@ -141,7 +141,7 @@ def test_auto_approve_skips_write_confirm():
                               "_v05_auto.txt")
         result = execute_tool(
             "write_file", {"path": target, "content": "auto"},
-            confirm=lambda d: _raise_fail("write 级在白名单内不应触发确认"))
+            confirm=lambda d, name, args: _raise_fail("write 级在白名单内不应触发确认"))
         assert "已写入" in result
         os.remove(target)
     finally:

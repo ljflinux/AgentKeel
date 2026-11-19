@@ -58,7 +58,7 @@ class _Rec:
         self.calls = []
         self.allow = allow
 
-    def __call__(self, description):
+    def __call__(self, description, name="", arguments=None):
         self.calls.append(description)
         return self.allow
 

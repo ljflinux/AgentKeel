@@ -115,7 +115,7 @@ def input_overflow(user_input: str, cfg) -> str | None:
             f"请缩短或分段粘贴，或在 .env 调大 LLM_CONTEXT_WINDOW。")
 
 
-def _repl_confirm(description: str) -> bool:
+def _repl_confirm(description: str, name: str = "", arguments: dict | None = None) -> bool:
     """终端感知的交互确认门（v0.12，注册到 tools.set_interactive_confirm）。
 
     确认语义与 tools._default_confirm 一致（y/N，默认拒绝——安全侧失配）；
