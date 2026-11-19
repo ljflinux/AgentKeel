@@ -1,6 +1,8 @@
 openai>=2.26.0          # LLM 协议层（凡 OpenAI 兼容端点通用，provider.py 唯一触点）
 python-dotenv>=1.0.0    # .env 配置加载
 httpx>=0.27.0           # tools.py 的 HTTP 客户端（Tavily/QWeather）
+fastapi>=0.115.0        # v0.18 Web 模式（--web）；CLI 用户不需要
+uvicorn>=0.32.0         # v0.18 Web 模式（--web）；CLI 用户不需要
 
 # 仅历史标本 agent-v0.2.py 需要（v0.2 时代绑定智谱旧 SDK，保留作教学对照）：
 # zai-sdk>=0.2.2
