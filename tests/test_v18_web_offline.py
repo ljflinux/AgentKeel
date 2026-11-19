@@ -122,6 +122,13 @@ def _wait_subscribed(state, timeout=5.0):
     while not state.bus._subscribers and time.time() < deadline:
         time.sleep(0.01)
 
+def _wait_pending(state, timeout=5.0):
+    """确定性等审批单注册（state.pending_confirm 非空），替代 sleep 猜测
+    （_wait_subscribed 同款模式）。审批工具线程经确认缝走到 _begin 才置位。"""
+    deadline = time.time() + timeout
+    while state.pending_confirm is None and time.time() < deadline:
+        time.sleep(0.02)
+
 def _collect_events(client, state, headers=None):
     """后台线程 GET /api/events 全量缓冲（TestClient 传输层本来就缓冲——
     正好顺势利用）；主线程确定性等订阅注册，返回 (got 列表, 线程)。
@@ -307,7 +314,7 @@ def test_approval_allow_flow(web):
             "bash", {"command": "echo hi"}))
     t = threading.Thread(target=call_tool, daemon=True)
     t.start()
-    time.sleep(0.3)
+    _wait_pending(state)                    # 确定性等审批单注册
     req_id = state.pending_confirm.req_id
     r = client.post(f"/api/approve/{req_id}", json={"decision": "allow"})
     assert r.status_code == 200
@@ -318,7 +325,7 @@ def test_approval_allow_flow(web):
     assert captured[0][1]["diff_preview"] == "echo hi"
     assert captured[1][1]["decision"] == "allow"
 
-def test_approval_deny_blocks(web, monkeypatch):
+def test_approval_deny_blocks(web):
     state, client = web
     captured = _fake_emit_capture(state)
     confirm = webserver.WebConfirm(state, timeout_s=2.0)
@@ -328,14 +335,14 @@ def test_approval_deny_blocks(web, monkeypatch):
         results.append(tools.execute_tool("bash", {"command": "echo no"}))
     t = threading.Thread(target=call_tool, daemon=True)
     t.start()
-    time.sleep(0.3)
+    _wait_pending(state)                    # 确定性等审批单注册
     client.post(f"/api/approve/{state.pending_confirm.req_id}",
                 json={"decision": "deny"})
     t.join(3.0)
     assert "[安全拦截]" not in results[0]      # deny = 工具没跑
-    assert "已拒绝" in results[0] or "拒绝" in results[0]
+    assert "拒绝" in results[0]
 
-def test_approval_allow_all_sets_session_level(web, monkeypatch):
+def test_approval_allow_all_sets_session_level(web):
     state, client = web
     _fake_emit_capture(state)
     confirm = webserver.WebConfirm(state, timeout_s=2.0)
@@ -343,7 +350,7 @@ def test_approval_allow_all_sets_session_level(web, monkeypatch):
     t = threading.Thread(target=lambda: tools.execute_tool(
         "bash", {"command": "echo a"}), daemon=True)
     t.start()
-    time.sleep(0.3)
+    _wait_pending(state)                    # 确定性等审批单注册
     r = client.post(f"/api/approve/{state.pending_confirm.req_id}",
                     json={"decision": "allow_all"})
     t.join(3.0)
@@ -376,7 +383,7 @@ def test_approval_state_reprojection(web):
     t = threading.Thread(target=lambda: tools.execute_tool(
         "bash", {"command": "echo p"}), daemon=True)
     t.start()
-    time.sleep(0.3)
+    _wait_pending(state)                    # 确定性等审批单注册
     body = client.get("/api/state").json()
     assert body["pending_approval"]["req_id"] == confirm.req_id
     assert body["pending_approval"]["diff_preview"] == "echo p"

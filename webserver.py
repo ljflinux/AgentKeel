@@ -84,7 +84,12 @@ class WebConfirm:
                  arguments: dict | None = None) -> bool:
         self._begin(description, name, arguments or {})
         decided = self._event.wait(timeout=self._timeout_s)
-        if not decided:                     # 超时从严 = deny
+        # 超时从严 = deny；但 wait 返回 False ≠ 无人决议——resolve 可能恰在
+        # 超时与赋值之间落地（patched wait 探针实证过"端点 200 allow / 事件
+        # timeout / 工具 deny"的三方不一致）。赋值前复查 event 收掉这个窗口
+        # 的大头；残余是 is_set() 检查与 resolve 赋值的纳秒级交错，仍理论可达
+        # （彻底关窗需小锁包住检查+赋值，挂账 M2）——不是"已消除竞态"。
+        if not decided and not self._event.is_set():
             self._decision = "timeout"
         self._state.pending_confirm = None
         emit = self._state.current_emit
@@ -96,6 +101,10 @@ class WebConfirm:
     def resolve(self, decision: str) -> None:
         self._decision = decision
         self._event.set()
+
+    def is_decided(self) -> bool:
+        """端点判 409 用：决议是否已落地（resolve 置位 event 即算）。"""
+        return self._event.is_set()
 
     def snapshot(self) -> dict:
         """断线重连的 /api/state 重投影（spec §5.2）。"""
@@ -285,7 +294,7 @@ def create_app(state: AppState) -> FastAPI:
             raise HTTPException(404, "没有这个待审批请求")
         if body.decision not in ("allow", "deny", "allow_all"):
             raise HTTPException(422, "decision 只许 allow/deny/allow_all")
-        if c._event.is_set():
+        if c.is_decided():
             raise HTTPException(409, "该请求已决议")
         if body.decision == "allow_all":
             tools.set_auto_approve("all")      # I9：会话档，四态判定生效
