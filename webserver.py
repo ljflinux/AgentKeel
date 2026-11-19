@@ -98,6 +98,48 @@ def create_app(state: AppState) -> FastAPI:
                 "cum_prompt": state.cum_prompt,
                 "cum_completion": state.cum_completion}
 
+    @app.get("/api/events")
+    def api_events(request: Request):
+        last = request.headers.get("last-event-id", "").strip()
+        try:
+            last_seq = int(last) if last else None   # int() 接受负数——测试用它构造缺口
+        except ValueError:
+            last_seq = None
+        sub = state.bus.subscribe(last_seq=last_seq)
+
+        def sse(event: dict) -> str:
+            return (f"id: {event['seq']}\n"
+                    f"event: {event['type']}\n"
+                    f"data: {json.dumps(event, ensure_ascii=False)}\n\n")
+
+        def gen():
+            try:
+                if sub.resync_needed:
+                    sub.resync_needed = False
+                    yield "id: 0\nevent: resync\ndata: " + json.dumps(
+                        {"type": "resync", "seq": 0, "ts": "", "data": {}},
+                        ensure_ascii=False) + "\n\n"
+                while True:
+                    try:
+                        ev = sub.queue.get(timeout=15)
+                    except Exception:
+                        yield ": ping\n\n"        # SSE 注释行当 keepalive
+                        continue
+                    if ev.get("type") == "__closed__":
+                        break
+                    yield sse(ev)
+                    if sub.resync_needed:          # 慢订阅者溢出标记（spec §4.3）
+                        sub.resync_needed = False
+                        yield "id: 0\nevent: resync\ndata: " + json.dumps(
+                            {"type": "resync", "seq": 0, "ts": "", "data": {}},
+                            ensure_ascii=False) + "\n\n"
+                    if sub.dead:
+                        break
+            finally:
+                state.bus.unsubscribe(sub)
+
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
     return app
 
 
