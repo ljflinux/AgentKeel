@@ -304,3 +304,26 @@ def test_turn_slash_rejected_422(web):
     _, client = web
     r = client.post("/api/turn", json={"message": "/route auto"})
     assert r.status_code == 422
+
+def test_turn_failure_keeps_compressed_history(web, monkeypatch):
+    """口径 pin：run_turn 失败路径（main.py 各 except / answer None 出口）
+    返回的就是压缩后 history，REPL 无条件重绑保留它——web worker 同口径，
+    失败轮也收压缩结果，否则同一段超阈历史每轮重新摘要（run_turn docstring
+    点名的口径缺陷）。"""
+    state, client = web
+    def failing_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                         emitter=None, cancel_check=None, on_fail=None):
+        return None, [{"role": "user", "content": "compressed"}]
+    monkeypatch.setattr(webserver.kernel, "run_turn", failing_run_turn)
+    got, _t = _collect_events(client, stop_after=2)
+    time.sleep(0.3)                                  # 等订阅者注册
+    r = client.post("/api/turn", json={"message": "会翻车的输入"})
+    assert r.status_code == 202
+    events = _wait_events(got, 2)
+    assert [e["type"] for e in events] == ["turn_started", "turn_error"]
+    assert events[1]["data"]["reason"]               # answer None 且无 failed → 未归类失败文案
+    deadline = time.time() + 2                         # 收尾解锁：轮询避免与 emit 竞态
+    while state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is False
+    assert state.history == [{"role": "user", "content": "compressed"}]

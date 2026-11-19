@@ -99,11 +99,13 @@ def _worker(state: AppState, message: str, turn_id: str, emit) -> None:
             state.history, state.max_iter,
             emitter=emit_tracked, cancel_check=state.cancel_flag.is_set,
             on_fail=on_fail)
-        if answer is not None:
-            # 与 CLI REPL 同口径：压缩后的 history + 本轮问答对
-            state.history = new_history + [
-                {"role": "user", "content": message},
-                {"role": "assistant", "content": answer}]
+        # 与 CLI REPL 同口径：压缩后的 history 无条件收（失败轮也收——
+        # run_turn 失败路径返回的就是压缩后列表，REPL 无条件重绑保留；
+        # 只成功才收会让 web 失败轮每轮重新摘要，即 run_turn docstring
+        # 点名的口径缺陷）。问答对仅成功才并。
+        state.history = new_history + ([
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": answer}] if answer is not None else [])
         if state.cancel_flag.is_set():
             emit("turn_interrupted", {})
         elif answer is None and not failed:
