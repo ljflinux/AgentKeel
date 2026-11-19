@@ -431,8 +431,7 @@ def test_cancel_mid_turn_interrupts(web, monkeypatch):
     for s in list(state.bus._subscribers): s.close()
     t.join(5.0)
     types = [e["type"] for e in got]
-    assert "turn_interrupted" in types
-    assert types.index("turn_started") < types.index("turn_interrupted")
+    assert types == ["turn_started", "turn_interrupted"]
 
 def test_cancel_without_turn_409(web):
     _, client = web
