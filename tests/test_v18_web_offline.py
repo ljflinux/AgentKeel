@@ -179,6 +179,25 @@ def test_sse_ids_use_seq(web):
     assert "id: 1" in got_lines
     assert "event: a" in got_lines
 
+def test_sse_envelope_shape_and_page_unwraps(web):
+    """契约测试（Task 13 评审 C1）：wire 半 pin 信封形状——events.publish 把
+    {type,seq,ts,data} 整体进 data: 帧（webserver.sse 原样 dumps），业务载荷
+    在 frame["data"]；page 半 pin 页面解包证据——dispatcher 必须从信封 .data
+    取载荷（修前页面直传 JSON.parse(e.data)，handler 读顶层字段全 undefined）。
+    修前此测试因 page 半红，修后双半绿。"""
+    state, client = web
+    got, t = _collect_events(client, state)     # 先订阅（内含 _wait_subscribed），首连不重放——publish 必须在其后
+    state.bus.publish("message_delta", {"text": "你"})
+    state.bus.publish("message_delta", {"text": "好"})
+    for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
+    frame = got[0]
+    assert set(frame.keys()) == {"type", "seq", "ts", "data"}   # 信封形状
+    assert frame["type"] == "message_delta"
+    assert frame["data"]["text"] == "你"                        # 业务字段在 data 里
+    assert got[1]["data"]["text"] == "好"
+    assert "env.data" in client.get("/").text                   # page 解包证据 pin
+
 def test_turn_happy_path_sequence(web, monkeypatch):
     state, client = web
     def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,

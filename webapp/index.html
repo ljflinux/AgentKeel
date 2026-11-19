@@ -139,7 +139,7 @@ function toolCard(d) {
   if (d.type === "tool_call_started") {
     const el = document.createElement("details");
     el.className = "tool";
-    el.innerHTML = `<summary>🔧 ${d.name}（执行中…）</summary>
+    el.innerHTML = `<summary>🔧 ${escapeHtml(d.name)}（执行中…）</summary>
       <div class="body"><div class="args"></div><div class="res"></div></div>`;
     el.querySelector(".args").textContent = JSON.stringify(d.arguments, null, 2);
     feed.appendChild(el); toolCards[key] = el; scrollDown();
@@ -159,7 +159,7 @@ function planCard(d) {
     const el = document.createElement("div");
     el.className = "plan-steps";
     el.innerHTML = "计划：" + d.steps.map(s =>
-      `<div id="step-${s.id}">◻ ${s.task}</div>`).join("");
+      `<div id="step-${escapeHtml(s.id)}">◻ ${escapeHtml(s.task)}</div>`).join("");
     feed.appendChild(el); scrollDown();
   } else if (d.type === "step_started") {
     const el = document.getElementById(`step-${d.id}`);
@@ -205,9 +205,12 @@ async function refreshState() {
   document.getElementById("tokens").textContent =
     `tokens ${s.cum_prompt}↑/${s.cum_completion}↓`;
   setBusy(s.busy);
-  // 历史（增量重建：清空后按 state.history 重放——M1 简单粗暴够用）
+  // 历史（全清重放：清空后按 state.history 重放——M1 简单粗暴够用；
+  // 工具卡与计划清单不入 history，turn 收尾随重建消失，已知简化）
   if (!sse || s.history.length !== historyLen) {
     feed.innerHTML = "";
+    streamingEl = null; streamingText = "";   // 重建清流式状态：旧 streamingEl 已是游离节点，不清则本轮剩余流式输出静默丢失
+    for (const k of Object.keys(toolCards)) delete toolCards[k];   // 工具卡索引同清（const 不可重绑，逐键删）
     for (const m of s.history) {
       if (m.role === "user") addUser(m.content);
       else finishMessage(m.content);
@@ -230,7 +233,7 @@ let sse = null;
 function connect() {
   sse = new EventSource("/api/events");
   const handlers = {
-    turn_started: () => { addUser(currentMessage); beginAssistant(); },
+    turn_started: () => { addUser(currentMessage); beginAssistant(); },   // 用户消息取本地 currentMessage（页面刚发送那条）；刷新后由 history 重放补回（已知简化）
     message_delta: d => appendDelta(d.text),
     message_done: d => finishMessage(d.text),
     turn_done: async () => { setBusy(false); refreshState(); },
@@ -251,7 +254,10 @@ function connect() {
     resync: () => { historyLen = -1; refreshState(); },
   };
   for (const [type, fn] of Object.entries(handlers))
-    sse.addEventListener(type, e => fn(JSON.parse(e.data)));
+    sse.addEventListener(type, e => {
+      const env = JSON.parse(e.data);          // data: 帧载的是完整信封 {type,seq,ts,data}（events.py），载荷在 .data 里
+      fn(Object.assign({}, env.data, {type: env.type}));   // 合并回 type：toolCard/planCard 的 d.type 分发依赖它；载荷键与信封键无碰撞
+    });
 }
 
 let currentMessage = "";
