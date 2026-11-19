@@ -263,10 +263,14 @@ def create_app(state: AppState) -> FastAPI:
             if state.busy:
                 raise HTTPException(409, "已有任务在执行")
             state.busy = True
+            # busy 与新旗同拍原子生效（评审 I-1 探针实证的泄漏窗关闭）：
+            # api_cancel 锁内 fetch 时 busy=True 蕴含旗必属当前 turn——若
+            # 重绑留在锁外，「busy 读之后、旗 fetch 之前」的缝隙里 worker A
+            # 收尾 + turn B 准入重绑，cancel 的 set 落 B 的新旗上，B 出生
+            # 即被取消。锁外段只剩 current_emit 重绑：worker finally 顺序
+            # 纪律（先清 current_emit 再落 busy=False）保证准入时旧值已清，
+            # 此处覆盖安全。
         turn_id = uuid.uuid4().hex[:8]
-        # busy 互斥保证此刻无并发 worker（上一 worker 已在 finally 落 busy=False
-        # 后才可能走到这里），重绑 cancel_flag / current_emit 安全
-        state.cancel_flag = threading.Event()
 
         def emit(type_, data):
             if type_ == "budget_update":   # 累计投影（spec §8.1）：/api/state 徽章的持久值
@@ -303,9 +307,13 @@ def create_app(state: AppState) -> FastAPI:
 
     @app.post("/api/cancel")
     def api_cancel():
-        if not state.busy:
-            raise HTTPException(409, "当前没有在执行的任务")
-        state.cancel_flag.set()
+        with state.busy_lock:
+            if not state.busy:
+                raise HTTPException(409, "当前没有在执行的任务")
+            # 锁内 fetch：busy=True 蕴含旗必属当前 turn（重绑同拍）。
+            # 残余良性窗：turn 已过末次检查点则 set 无效果（协作式取消
+            # 固有的幽灵取消，spec §6 语义可接受）——不是"零竞态"。
+            state.cancel_flag.set()
         if state.pending_confirm is not None:
             # 审批挂起中取消 = 按 deny 决议（spec §6：取消即停止，
             # 被取消的 turn 不应再执行任何工具）

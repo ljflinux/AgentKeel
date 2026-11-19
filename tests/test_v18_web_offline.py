@@ -409,7 +409,8 @@ def test_cancel_mid_turn_interrupts(web, monkeypatch):
     state, client = web
     def cancellable_run_turn(user_input, cli, cfg, sid, hist, max_iter,
                              emitter=None, cancel_check=None, on_fail=None):
-        # 等取消标志（模拟流式中途），然后按真实内核语义返回 None
+        # 等取消标志（模拟流式中途），然后按真实内核语义返回 None；
+        # 到期未置旗 → worker 走 turn_error → 精确等值断言红（fail loud）
         deadline = time.time() + 3
         while not cancel_check() and time.time() < deadline:
             time.sleep(0.02)
@@ -443,11 +444,9 @@ def test_cancel_during_pending_approval_denies_it(web):
     confirm = webserver.WebConfirm(state, timeout_s=30.0)
     tools.set_interactive_confirm(confirm)
     results = []
-    gate = threading.Event()
     def flow():
         ok = tools.execute_tool("bash", {"command": "echo x"})
         results.append(ok)
-        gate.set()
     t = threading.Thread(target=flow, daemon=True)
     t.start()
     _wait_pending(state)                    # 确定性等审批单注册
