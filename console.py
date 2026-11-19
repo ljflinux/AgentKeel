@@ -91,6 +91,18 @@ def is_verbose() -> bool:
     return _verbose
 
 
+# 模块级开关（v0.18）：web 模式下服务端终端不该出现行内动画（worker 线程
+# 与 uvicorn 日志共用 stdout）。Spinner 是 UI 关注点，开关住 console——与
+# _verbose 同款模块级标志模式。
+_spinner_enabled: bool = True
+
+
+def set_spinner_enabled(value: bool) -> None:
+    """Spinner 总开关（webserver 启动时关；测试用完必须还原 True）。"""
+    global _spinner_enabled
+    _spinner_enabled = bool(value)
+
+
 # ════════════════════════════════════════════════════════════════════════
 # Spinner（v0.11）——行内动态等待指示器。
 #
@@ -132,6 +144,8 @@ class Spinner:
 
     def __enter__(self):
         self._started = time.monotonic()
+        if not _spinner_enabled:
+            return self           # 总闸关：零打印零线程（__exit__ 走 _stop None 分支）
         if not sys.stdout.isatty():
             # 非 TTY（管道/文件/测试捕获）：静态一行，零线程零动画
             print(f"  {self._text}…")

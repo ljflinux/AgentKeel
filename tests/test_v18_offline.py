@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import console
 import events
 from events import EventBus, Subscriber
 
@@ -128,3 +129,22 @@ def test_replay_overflow_never_dead_marks():
     assert sub.dead is False                     # 回放积压绝不标死
     assert sub.resync_needed is True             # 截断走 resync
     assert sub.queue.qsize() == 1000
+
+
+# ══ Spinner 门（v0.18 GUI M1 Task 2）═════════════════════════════════════
+
+def test_spinner_gate_disabled_is_noop(capsys):
+    console.set_spinner_enabled(False)
+    try:
+        with console.Spinner("思考中"):
+            pass
+        out = capsys.readouterr().out
+        assert out == ""          # 无静态行无线程动画
+    finally:
+        console.set_spinner_enabled(True)
+
+def test_spinner_gate_default_on(capsys):
+    # 默认开启：非 TTY（pytest 捕获）下行为与今天一致 = 一次性静态行
+    with console.Spinner("思考中"):
+        pass
+    assert "思考中" in capsys.readouterr().out
