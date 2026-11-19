@@ -158,8 +158,11 @@ from types import SimpleNamespace as NS
 import provider
 from provider import LLMUnavailableError, StreamCancelled, chat_completion_stream
 
-_CFG_STREAM = NS(provider="test", model="fake", context_window=1000,
-                 timeout=None, stream_usage=True)
+def _cfg_stream():
+    # 每例新建：探测试例会改写 stream_usage，模块级共享会跨用例残留
+    #（conftest.py 记录的 v13_2 教训——测试间状态隔离）
+    return NS(provider="test", model="fake", context_window=1000,
+              timeout=None, stream_usage=True)
 
 
 def _chunk(delta=None, usage=None):
@@ -214,16 +217,18 @@ def _conn_error():
 
 def test_stream_content_accumulates_in_order():
     cli = FakeStreamClient([[_chunk(_d(content="你")), _chunk(_d(content="好"))]])
+    cfg = _cfg_stream()
     seen = []
-    r = chat_completion_stream(cli, _CFG_STREAM, [], on_delta=seen.append)
+    r = chat_completion_stream(cli, cfg, [], on_delta=seen.append)
     assert r.choices[0].message.content == "你好"
     assert seen == ["你", "好"]
 
 def test_reasoning_stays_out_of_content():
     cli = FakeStreamClient([[_chunk(_d(reasoning="思考"),),
                              _chunk(_d(content="答案"))]])
+    cfg = _cfg_stream()
     seen = []
-    r = chat_completion_stream(cli, _CFG_STREAM, [], on_delta=seen.append)
+    r = chat_completion_stream(cli, cfg, [], on_delta=seen.append)
     assert r.choices[0].message.content == "答案"
     assert r.choices[0].message.reasoning_content == "思考"
     assert seen == ["答案"]          # 思考不进打字机
@@ -234,7 +239,8 @@ def test_tool_calls_assembled_by_index():
         _chunk(_d(tool_calls=[_tc(0, arguments='{"comm')])),
         _chunk(_d(tool_calls=[_tc(0, arguments='and":"ls"}')])),
     ]])
-    r = chat_completion_stream(cli, _CFG_STREAM, [])
+    cfg = _cfg_stream()
+    r = chat_completion_stream(cli, cfg, [])
     tc = r.choices[0].message.tool_calls[0]
     assert tc.id == "c1" and tc.function.name == "bash"
     assert tc.function.arguments == '{"command":"ls"}'
@@ -245,26 +251,40 @@ def test_retry_before_first_token(monkeypatch):
     monkeypatch.setattr(provider, "LLM_RETRY_WAIT", 0)   # 避免真睡 2s（test_provider_retry.py 同款惯例）
     cli = FakeStreamClient([_conn_error(),
                             [_chunk(_d(content="ok"))]])
-    r = chat_completion_stream(cli, _CFG_STREAM, [])
+    cfg = _cfg_stream()
+    r = chat_completion_stream(cli, cfg, [])
     assert r.choices[0].message.content == "ok"
     assert cli.calls == 2
 
 def test_no_retry_after_first_token():
     cli = FakeStreamClient([[_chunk(_d(content="你")), _conn_error()]])
+    cfg = _cfg_stream()
     try:
-        chat_completion_stream(cli, _CFG_STREAM, [])
+        chat_completion_stream(cli, cfg, [])
         raise AssertionError("应当抛 LLMUnavailableError")
     except LLMUnavailableError:
         pass
     assert cli.calls == 1            # 已有输出不重试
 
+def test_retry_after_reasoning_only_output(monkeypatch):
+    # reasoning 不置 output_seen：reasoning-only 片后瞬态错误仍可重试
+    #（重试收窄边界的另一半钉——与 test_no_retry_after_first_token 成对）
+    monkeypatch.setattr(provider, "LLM_RETRY_WAIT", 0)
+    cli = FakeStreamClient([[_chunk(_d(reasoning="想")), _conn_error()],
+                            [_chunk(_d(content="ok"))]])
+    cfg = _cfg_stream()
+    r = chat_completion_stream(cli, cfg, [])
+    assert r.choices[0].message.content == "ok"
+    assert cli.calls == 2
+
 def test_cancel_mid_stream_raises_stream_cancelled():
     cli = FakeStreamClient([[_chunk(_d(content="a")),
                              _chunk(_d(content="b")),
                              _chunk(_d(content="c"))]])
+    cfg = _cfg_stream()
     flags = iter([False, True, True])
     try:
-        chat_completion_stream(cli, _CFG_STREAM, [],
+        chat_completion_stream(cli, cfg, [],
                                should_cancel=lambda: next(flags))
         raise AssertionError("应当抛 StreamCancelled")
     except StreamCancelled:
@@ -274,10 +294,12 @@ def test_usage_present_and_absent():
     usage = NS(prompt_tokens=10, completion_tokens=5,
                prompt_tokens_details=NS(cached_tokens=3))
     cli = FakeStreamClient([[_chunk(_d(content="x"), usage=usage)]])
-    r = chat_completion_stream(cli, _CFG_STREAM, [])
+    cfg = _cfg_stream()
+    r = chat_completion_stream(cli, cfg, [])
     assert r.usage.prompt_tokens == 10
     cli2 = FakeStreamClient([[_chunk(_d(content="x"))]])
-    r2 = chat_completion_stream(cli2, _CFG_STREAM, [])
+    cfg2 = _cfg_stream()
+    r2 = chat_completion_stream(cli2, cfg2, [])
     assert r2.usage is None
 
 def test_include_usage_probe_downgrades_once():
@@ -287,6 +309,7 @@ def test_include_usage_probe_downgrades_once():
         return (c for c in [_chunk(_d(content="x"))])
     cli = FakeStreamClient([])
     cli.chat = NS(completions=NS(create=picky_create))
-    r = chat_completion_stream(cli, _CFG_STREAM, [])
+    cfg = _cfg_stream()
+    r = chat_completion_stream(cli, cfg, [])
     assert r.choices[0].message.content == "x"
-    assert _CFG_STREAM.stream_usage is False   # 探测结果记进 cfg
+    assert cfg.stream_usage is False   # 探测结果记进本例 cfg

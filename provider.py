@@ -497,7 +497,8 @@ def _open_stream(client, cfg, messages, tools=None, temperature=None,
 def _absorb_chunk(chunk, acc, on_delta) -> None:
     """单 chunk 三通道吸收（spec §7.1）：content 进打字机，reasoning
     独立累积不混入，tool_calls 按 index 增量拼接（id/name 首片、
-    arguments 碎片流）。任何片段出现都算"已输出"（重试收窄的判据）。"""
+    arguments 碎片流）。content/tool_calls 任一出现即算"已输出"；
+    reasoning 不算（不进打字机，重发没有可见重复文本的代价）。"""
     if getattr(chunk, "usage", None):
         acc.usage = chunk.usage
     if not getattr(chunk, "choices", None):
@@ -546,11 +547,24 @@ def chat_completion_stream(client, cfg, messages, tools=None, temperature=None,
             stream = _open_stream(client, cfg, messages, tools, temperature,
                                   max_tokens)
         except openai.BadRequestError as e:
-            # include_usage 探测（仅当还没降级过）：去参重建一次，结果记 cfg
+            # include_usage 探测（仅当还没降级过）：去参重建一次，结果记 cfg。
+            # 重建包进同款两档分类——探测后紧跟断连是真实窗口，裸 SDK 异常
+            # 穿出本层会崩穿不接 openai 异常的 L2（SPEC §8 隔离契约）。
             if getattr(cfg, "stream_usage", True):
                 cfg.stream_usage = False
-                stream = _open_stream(client, cfg, messages, tools, temperature,
-                                      max_tokens)
+                try:
+                    stream = _open_stream(client, cfg, messages, tools,
+                                          temperature, max_tokens)
+                except _TRANSIENT_ERRORS as e2:
+                    last_error = e2
+                    if attempt < LLM_MAX_ATTEMPTS:
+                        wait = LLM_RETRY_WAIT * attempt
+                        print(f"  [llm] 调用失败（{type(e2).__name__}），{wait}s 后重试…")
+                        time.sleep(wait)
+                        continue
+                    _raise_exhausted(last_error)
+                except openai.OpenAIError as e2:
+                    _raise_deterministic(e2)
             else:
                 _raise_deterministic(e)
         except _TRANSIENT_ERRORS as e:
@@ -574,7 +588,7 @@ def chat_completion_stream(client, cfg, messages, tools=None, temperature=None,
                     raise StreamCancelled("流式生成被调用方取消")
                 _absorb_chunk(chunk, acc, on_delta)
         except StreamCancelled:
-            raise
+            raise   # 显式短路——防未来瞬态清单扩张时误捕取消信号
         except _TRANSIENT_ERRORS as e:
             if acc.output_seen:
                 # 已有输出：不重试（重发 = 屏幕重复文本）
@@ -590,6 +604,8 @@ def chat_completion_stream(client, cfg, messages, tools=None, temperature=None,
             _raise_exhausted(last_error)
         except openai.OpenAIError as e:
             _raise_deterministic(e)
+        finally:
+            stream.close()   # 错误/取消路径也收尾——弃流不关会挂着底层连接
 
         # ── 拼装 response-like ──
         tool_calls = None
@@ -616,6 +632,7 @@ def message_to_dict(message) -> dict:
     都原生认的形状（非流式路径的 SDK 对象也顺手支持）。"""
     if isinstance(message, dict):
         return message
+    # reasoning_content 有意不回传——部分推理端点拒绝输入携带，历史里也用不上
     d = {"role": getattr(message, "role", "assistant"),
          "content": getattr(message, "content", None)}
     tcs = getattr(message, "tool_calls", None)
