@@ -486,3 +486,43 @@ def test_react_cancel_during_tool_loop(monkeypatch):
     assert "tool_call_started" not in types
     assert "tool_call_finished" not in types
     assert log[-1][0] == "message_done" and "（用户中断）" in log[-1][1]["text"]
+
+
+# ══ plan 内核粗粒度事件（v0.18 GUI M1 Task 6）════════════════════════════
+import agent
+
+def test_plan_kernel_emits_phase_and_step_events(monkeypatch):
+    plan = [{"id": 1, "task": "查"}, {"id": 2, "task": "写"}]
+    monkeypatch.setattr(agent, "create_plan", lambda *a, **k: list(plan))
+    monkeypatch.setattr(agent, "_execute_subtask_verbose",
+                        lambda client, cfg, goal, p, cid, max_iter=20,
+                        emitter=None, cancel_check=None, counter=None:
+                        f"步骤{cid}产出")
+    monkeypatch.setattr(agent, "synthesize",
+                        lambda client, cfg, goal, p: "综合结论")
+    log = []
+    answer = agent.run_agent("目标", None, None,
+                             emitter=lambda t, d: log.append((t, d)))
+    assert answer == "综合结论"
+    types = [t for t, _ in log]
+    assert types == ["phase_started", "plan_created",
+                     "step_started", "step_finished",
+                     "step_started", "step_finished",
+                     "phase_started", "message_done"]
+    assert log[1][1]["steps"] == [{"id": 1, "task": "查"}, {"id": 2, "task": "写"}]
+    assert log[0][1]["phase"] == "planning"
+    assert log[-2][1]["phase"] == "synthesizing"
+
+def test_plan_kernel_cancel_between_steps(monkeypatch):
+    plan = [{"id": 1, "task": "查"}, {"id": 2, "task": "写"}]
+    monkeypatch.setattr(agent, "create_plan", lambda *a, **k: list(plan))
+    def fake_exec(client, cfg, goal, p, cid, max_iter=20, emitter=None,
+                  cancel_check=None, counter=None):
+        return None                     # 步骤内取消的信号
+    monkeypatch.setattr(agent, "_execute_subtask_verbose", fake_exec)
+    monkeypatch.setattr(agent, "synthesize",
+                        lambda *a, **k: "不应到达")
+    log = []
+    answer = agent.run_agent("目标", None, None, cancel_check=lambda: True,
+                             emitter=lambda t, d: log.append((t, d)))
+    assert answer is None               # 取消 = None，事件侧不会有 message_done
