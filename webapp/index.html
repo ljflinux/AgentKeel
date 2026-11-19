@@ -1,1 +1,281 @@
-<html><body>AgentKeel</body></html>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AgentKeel</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<style>
+  :root { --bg:#101418; --fg:#d7dde3; --dim:#7a828a; --card:#1a2129;
+          --accent:#4da3ff; --warn:#e2b93b; --bad:#e26d5a; --ok:#57b26a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:14px/1.6 "Segoe UI",system-ui,sans-serif;
+         display:flex; flex-direction:column; height:100vh; }
+  header { padding:10px 16px; border-bottom:1px solid #232b33;
+           display:flex; gap:12px; align-items:center; }
+  header b { color:var(--accent); }
+  .badge { background:var(--card); border:1px solid #2b3540;
+           border-radius:10px; padding:2px 10px; font-size:12px; color:var(--dim); }
+  #tokens { margin-left:auto; }
+  main { flex:1; overflow-y:auto; padding:16px 20%; }
+  @media (max-width:900px){ main{ padding:16px; } }
+  .msg { margin:10px 0; }
+  .msg .who { color:var(--dim); font-size:12px; margin-bottom:2px; }
+  .msg.user .bubble { background:#1d2833; }
+  .bubble { background:var(--card); border-radius:10px; padding:10px 14px;
+            white-space:pre-wrap; }
+  .bubble.md { white-space:normal; }
+  .bubble.md code { background:#0c1116; padding:1px 5px; border-radius:4px; }
+  .bubble.md pre { background:#0c1116; padding:10px; border-radius:8px;
+                   overflow-x:auto; }
+  details.tool { border:1px solid #2b3540; border-radius:8px;
+                 margin:8px 0; background:#141a20; }
+  details.tool summary { padding:6px 12px; cursor:pointer; color:var(--dim);
+                         font-size:13px; }
+  details.tool .body { padding:8px 12px; font-size:13px; }
+  details.tool .args { color:var(--warn); }
+  details.tool .res { white-space:pre-wrap; max-height:220px; overflow-y:auto; }
+  details.tool.fail { border-color:var(--bad); }
+  .plan-steps { margin:8px 0; color:var(--dim); font-size:13px; }
+  .plan-steps .done { color:var(--ok); }
+  #inputbar { display:flex; gap:8px; padding:12px 20%;
+              border-top:1px solid #232b33; }
+  @media (max-width:900px){ #inputbar{ padding:12px 16px; } }
+  #input { flex:1; background:var(--card); color:var(--fg);
+           border:1px solid #2b3540; border-radius:10px;
+           padding:10px 14px; resize:none; font:inherit; }
+  #input:disabled { opacity:.5; }
+  button { background:var(--accent); color:#08131f; border:0;
+           border-radius:10px; padding:10px 18px; cursor:pointer;
+           font-weight:600; }
+  button#cancel { background:var(--bad); color:#fff; display:none; }
+  #modal { position:fixed; inset:0; background:rgba(0,0,0,.6);
+           display:none; align-items:center; justify-content:center; }
+  #modal .card { background:var(--card); border:1px solid #2b3540;
+                 border-radius:12px; padding:18px; width:min(680px,92vw);
+                 max-height:80vh; overflow-y:auto; }
+  #modal pre { background:#0c1116; padding:10px; border-radius:8px;
+               white-space:pre-wrap; max-height:300px; overflow-y:auto; }
+  #modal .row { display:flex; gap:10px; margin-top:14px; }
+  #modal .row button { flex:1; }
+  #deny { background:var(--bad); color:#fff; }
+  #allowall { background:var(--ok); color:#08131f; }
+  .err { color:var(--bad); }
+  .note { color:var(--dim); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <b>AgentKeel</b>
+  <span class="badge" id="route"></span>
+  <span class="badge" id="profile"></span>
+  <span class="badge" id="tokens"></span>
+</header>
+<main id="feed"></main>
+<div id="inputbar">
+  <textarea id="input" rows="2" placeholder="输入任务，Enter 发送，Shift+Enter 换行"></textarea>
+  <button id="send" onclick="send()">发送</button>
+  <button id="cancel" onclick="doCancel()">取消</button>
+</div>
+<div id="modal"><div class="card" id="modal-card"></div></div>
+<script>
+// ── markdown 渲染（CDN 不可达降级 <pre>：离线可用不白屏）──
+function render(text) {
+  try {
+    if (window.marked) {
+      const el = document.createElement("div");
+      el.className = "bubble md";
+      el.innerHTML = marked.parse(text);
+      return el;
+    }
+  } catch (e) { /* fallthrough */ }
+  const el = document.createElement("div");
+  el.className = "bubble";
+  el.textContent = text;
+  return el;
+}
+
+const feed = document.getElementById("feed");
+let streamingEl = null, streamingText = "";
+
+function scrollDown() { feed.scrollTop = feed.scrollHeight; }
+
+function addUser(text) {
+  const d = document.createElement("div");
+  d.className = "msg user";
+  d.innerHTML = `<div class="who">你</div>`;
+  const b = document.createElement("div");
+  b.className = "bubble"; b.textContent = text;
+  d.appendChild(b); feed.appendChild(d); scrollDown();
+}
+
+function beginAssistant() {
+  const d = document.createElement("div");
+  d.className = "msg assistant";
+  d.innerHTML = `<div class="who">Agent</div>`;
+  const b = document.createElement("div");
+  b.className = "bubble"; b.textContent = "";
+  d.appendChild(b); feed.appendChild(d);
+  streamingEl = { wrap: d, bubble: b };
+  streamingText = "";
+}
+function appendDelta(t) {
+  if (!streamingEl) beginAssistant();
+  streamingText += t;
+  streamingEl.bubble.textContent = streamingText;
+  scrollDown();
+}
+function finishMessage(text) {
+  if (!streamingEl) beginAssistant();
+  streamingText = text || streamingText;
+  const rendered = render(streamingText);
+  streamingEl.wrap.replaceChild(rendered, streamingEl.bubble);
+  streamingEl = null; scrollDown();
+}
+
+const toolCards = {};
+function toolCard(d) {
+  const key = d.call_index;
+  if (d.type === "tool_call_started") {
+    const el = document.createElement("details");
+    el.className = "tool";
+    el.innerHTML = `<summary>🔧 ${d.name}（执行中…）</summary>
+      <div class="body"><div class="args"></div><div class="res"></div></div>`;
+    el.querySelector(".args").textContent = JSON.stringify(d.arguments, null, 2);
+    feed.appendChild(el); toolCards[key] = el; scrollDown();
+  } else if (toolCards[d.call_index]) {
+    const el = toolCards[d.call_index];
+    el.classList.toggle("fail", !d.ok);
+    el.querySelector("summary").textContent =
+      `🔧 ${d.name}（${(d.duration_ms/1000).toFixed(1)}s${d.ok ? "" : " · 失败"}）`;
+    el.querySelector(".res").textContent = d.result;
+    el.open = !d.ok;                       // 失败自动展开
+    scrollDown();
+  }
+}
+
+function planCard(d) {
+  if (d.type === "plan_created") {
+    const el = document.createElement("div");
+    el.className = "plan-steps";
+    el.innerHTML = "计划：" + d.steps.map(s =>
+      `<div id="step-${s.id}">◻ ${s.task}</div>`).join("");
+    feed.appendChild(el); scrollDown();
+  } else if (d.type === "step_started") {
+    const el = document.getElementById(`step-${d.id}`);
+    if (el) el.textContent = "▶ " + d.task;
+  } else if (d.type === "step_finished") {
+    const el = document.getElementById(`step-${d.id}`);
+    if (el) { el.className = "done"; el.textContent = "☑ " + el.textContent.slice(2); }
+  }
+}
+
+// ── 审批模态 ──
+function showApproval(p) {
+  const card = document.getElementById("modal-card");
+  card.innerHTML = `<h3>🔒 请求执行：${escapeHtml(p.name)}</h3>
+    <pre>${escapeHtml(p.diff_preview)}</pre>
+    <div class="row">
+      <button id="allow">允许</button>
+      <button id="deny">拒绝</button>
+      <button id="allowall">本会话全允许</button>
+    </div>`;
+  document.getElementById("modal").style.display = "flex";
+  document.getElementById("allow").onclick = () => decide(p.req_id, "allow");
+  document.getElementById("deny").onclick = () => decide(p.req_id, "deny");
+  document.getElementById("allowall").onclick = () => decide(p.req_id, "allow_all");
+}
+function decide(reqId, decision) {
+  fetch(`/api/approve/${reqId}`, {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({decision})
+  });
+  document.getElementById("modal").style.display = "none";
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g,
+    c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+}
+
+// ── 状态投影（busy / 累计 token / 徽章 / 断线重建）──
+async function refreshState() {
+  const s = await (await fetch("/api/state")).json();
+  document.getElementById("route").textContent = "范式 " + s.route_mode;
+  document.getElementById("profile").textContent = "档案 " + s.profile;
+  document.getElementById("tokens").textContent =
+    `tokens ${s.cum_prompt}↑/${s.cum_completion}↓`;
+  setBusy(s.busy);
+  // 历史（增量重建：清空后按 state.history 重放——M1 简单粗暴够用）
+  if (!sse || s.history.length !== historyLen) {
+    feed.innerHTML = "";
+    for (const m of s.history) {
+      if (m.role === "user") addUser(m.content);
+      else finishMessage(m.content);
+    }
+    historyLen = s.history.length;
+  }
+  if (s.pending_approval) showApproval(s.pending_approval);
+  else document.getElementById("modal").style.display = "none";
+}
+let historyLen = 0;
+
+function setBusy(b) {
+  document.getElementById("input").disabled = b;
+  document.getElementById("send").disabled = b;
+  document.getElementById("cancel").style.display = b ? "" : "none";
+}
+
+// ── SSE（浏览器原生重连带 Last-Event-ID；resync → 全量重建）──
+let sse = null;
+function connect() {
+  sse = new EventSource("/api/events");
+  const handlers = {
+    turn_started: () => { addUser(currentMessage); beginAssistant(); },
+    message_delta: d => appendDelta(d.text),
+    message_done: d => finishMessage(d.text),
+    turn_done: async () => { setBusy(false); refreshState(); },
+    turn_error: d => { finishMessage("❌ " + d.reason); setBusy(false); },
+    turn_interrupted: () => { finishMessage("（用户中断）"); setBusy(false); },
+    tool_call_started: d => toolCard(d),
+    tool_call_finished: d => toolCard(d),
+    phase_started: () => {},
+    plan_created: d => planCard(d),
+    step_started: d => planCard(d),
+    step_finished: d => planCard(d),
+    budget_update: d => {
+      document.getElementById("tokens").textContent =
+        `tokens ${d.cum_prompt}↑/${d.cum_completion}↓` + (d.est ? "（估）" : "");
+    },
+    approval_requested: d => showApproval(d),
+    approval_resolved: () => { document.getElementById("modal").style.display = "none"; },
+    resync: () => { historyLen = -1; refreshState(); },
+  };
+  for (const [type, fn] of Object.entries(handlers))
+    sse.addEventListener(type, e => fn(JSON.parse(e.data)));
+}
+
+let currentMessage = "";
+async function send() {
+  const input = document.getElementById("input");
+  const text = input.value.trim();
+  if (!text) return;
+  currentMessage = text;
+  const r = await fetch("/api/turn", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({message: text})
+  });
+  if (r.status === 422) { const j = await r.json(); finishMessage("⚠ " + (j.detail || "")); return; }
+  if (r.status === 409) { finishMessage("⚠ 已有任务在执行"); return; }
+  input.value = ""; setBusy(true);
+  streamingEl = null;                        // turn_started 到来时再开气泡
+}
+async function doCancel() { await fetch("/api/cancel", {method: "POST"}); }
+
+document.getElementById("input").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+});
+
+refreshState().then(connect);
+</script>
+</body>
+</html>
