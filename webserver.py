@@ -25,6 +25,7 @@ import subagent
 import tools
 from events import EventBus
 
+from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pathlib import Path
@@ -76,6 +77,48 @@ def build_state() -> AppState:
                      client=client, cfg=cfg, max_iter=max_iter)
     tools.set_interactive_confirm(None)   # 先清 CLI 残留；Task 11 换 WebConfirm
     return state
+
+
+def _worker(state: AppState, message: str, turn_id: str, emit) -> None:
+    """turn 生命周期（spec §3.2）：started/interrupted/error/done 归本层；
+    内部事件由内核经 emit 上行。取消/失败判别以 cancel 标志位为准，
+    异常不跨层（spec §6）。"""
+    failed = []
+    seen = []   # 可变 cell：message_done 是否流过（用途见 turn_done 分支的补发）
+    def on_fail(reason):
+        failed.append(reason)
+        emit("turn_error", {"reason": reason})
+    def emit_tracked(type_, data):
+        if type_ == "message_done":
+            seen.append(True)
+        emit(type_, data)
+    try:
+        emit("turn_started", {"message": message})
+        answer, new_history = kernel.run_turn(
+            message, state.client, state.cfg, state.session_id,
+            state.history, state.max_iter,
+            emitter=emit_tracked, cancel_check=state.cancel_flag.is_set,
+            on_fail=on_fail)
+        if answer is not None:
+            # 与 CLI REPL 同口径：压缩后的 history + 本轮问答对
+            state.history = new_history + [
+                {"role": "user", "content": message},
+                {"role": "assistant", "content": answer}]
+        if state.cancel_flag.is_set():
+            emit("turn_interrupted", {})
+        elif answer is None and not failed:
+            emit("turn_error", {"reason": "内核返回空结果（未归类失败）"})
+        else:
+            if answer is not None and not seen:
+                # 备忘既定补发：扩展拦截早退 / run_turn 失败文案两条路径都
+                # 不发 message_done，补发一发让前端流式气泡能 finalize
+                emit("message_done", {"text": answer})
+            emit("turn_done", {})
+    except Exception as e:                     # worker 兜底：不让线程静默死
+        emit("turn_error", {"reason": f"{type(e).__name__}: {e}"})
+    finally:
+        state.current_emit = None
+        state.busy = False
 
 
 def create_app(state: AppState) -> FastAPI:
@@ -139,6 +182,32 @@ def create_app(state: AppState) -> FastAPI:
                 state.bus.unsubscribe(sub)
 
         return StreamingResponse(gen(), media_type="text/event-stream")
+
+    class TurnRequest(BaseModel):
+        message: str
+
+    @app.post("/api/turn", status_code=202)
+    def api_turn(req: TurnRequest):
+        if req.message.startswith("/"):
+            raise HTTPException(422, "web 输入暂不支持斜杠命令（挂账 M2）")
+        with state.busy_lock:
+            if state.busy:
+                raise HTTPException(409, "已有任务在执行")
+            state.busy = True
+        turn_id = uuid.uuid4().hex[:8]
+        state.cancel_flag = threading.Event()
+
+        def emit(type_, data):
+            if type_ == "budget_update":   # 累计投影（spec §8.1）：/api/state 徽章的持久值
+                state.cum_prompt += data.get("prompt") or 0
+                state.cum_completion += data.get("completion") or 0
+            state.bus.publish(type_, {**data, "turn_id": turn_id})
+
+        state.current_emit = emit
+        worker = threading.Thread(target=_worker, daemon=True,
+                                  args=(state, req.message, turn_id, emit))
+        worker.start()
+        return {"turn_id": turn_id}
 
     return app
 

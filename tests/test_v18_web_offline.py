@@ -261,3 +261,46 @@ def test_sse_ids_use_seq(web):
     assert "id: 1" in got_lines
     assert "event: a" in got_lines
     for s in list(state.bus._subscribers): s.close()
+
+def test_turn_happy_path_sequence(web, monkeypatch):
+    state, client = web
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None):
+        emitter("message_delta", {"text": "你"})
+        emitter("message_done", {"text": "你好"})
+        return "你好", hist        # 与 CLI 契约同口径：不含问答对，worker 负责并轮
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+    got, _t = _collect_events(client, stop_after=4)
+    time.sleep(0.3)                                  # 等订阅者注册
+    r = client.post("/api/turn", json={"message": "问好"})
+    assert r.status_code == 202 and "turn_id" in r.json()
+    events = _wait_events(got, 4)
+    types = [e["type"] for e in events]
+    assert types == ["turn_started", "message_delta",
+                     "message_done", "turn_done"]
+    assert all(e["data"].get("turn_id") for e in events)
+    deadline = time.time() + 2                         # 收尾解锁：轮询避免与 emit 竞态
+    while state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is False
+    assert len(state.history) == 2                    # 事实源已并轮
+
+def test_turn_busy_409(web, monkeypatch):
+    state, client = web
+    gate = threading.Event()
+    def blocking_run_turn(*a, **k):
+        gate.wait(3.0)
+        return "ok", a[4]      # a[4] = history（message,client,cfg,sid,history,max_iter）
+    monkeypatch.setattr(webserver.kernel, "run_turn", blocking_run_turn)
+    time.sleep(0.2)
+    r1 = client.post("/api/turn", json={"message": "一"})
+    assert r1.status_code == 202
+    time.sleep(0.2)
+    r2 = client.post("/api/turn", json={"message": "二"})
+    assert r2.status_code == 409
+    gate.set()
+
+def test_turn_slash_rejected_422(web):
+    _, client = web
+    r = client.post("/api/turn", json={"message": "/route auto"})
+    assert r.status_code == 422
