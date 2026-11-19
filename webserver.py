@@ -119,6 +119,10 @@ def _worker(state: AppState, message: str, turn_id: str, emit) -> None:
     except Exception as e:                     # worker 兜底：不让线程静默死
         emit("turn_error", {"reason": f"{type(e).__name__}: {e}"})
     finally:
+        # 顺序纪律：先清 current_emit 再落 busy——若先落 busy，新 turn 可立刻
+        # 进 api_turn 重绑 current_emit，随即被这里的置 None 覆盖（新 turn 的
+        # 事件静默丢失）。busy==False 即上一 worker 收尾完毕，api_turn 据此
+        # 才安全重绑 current_emit / cancel_flag。
         state.current_emit = None
         state.busy = False
 
@@ -178,7 +182,11 @@ def create_app(state: AppState) -> FastAPI:
                         yield "id: 0\nevent: resync\ndata: " + json.dumps(
                             {"type": "resync", "seq": 0, "ts": "", "data": {}},
                             ensure_ascii=False) + "\n\n"
-                    if sub.dead:
+                    # dead（溢出判死/close 置位）只标记"该断"，不断已入队的
+                    # 账：队列排空才退——close() 的 __closed__ 哨兵排在已积压
+                    # 事件之后，先置 dead 也不会截断它们；溢出判死同样吐完
+                    # 手里的事件再断（spec §4.3「断开」前的存量不丢）
+                    if sub.dead and not sub.queue.qsize():
                         break
             finally:
                 state.bus.unsubscribe(sub)
@@ -197,6 +205,8 @@ def create_app(state: AppState) -> FastAPI:
                 raise HTTPException(409, "已有任务在执行")
             state.busy = True
         turn_id = uuid.uuid4().hex[:8]
+        # busy 互斥保证此刻无并发 worker（上一 worker 已在 finally 落 busy=False
+        # 后才可能走到这里），重绑 cancel_flag / current_emit 安全
         state.cancel_flag = threading.Event()
 
         def emit(type_, data):

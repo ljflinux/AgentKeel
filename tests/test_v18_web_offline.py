@@ -13,12 +13,14 @@
 运行：PYTHONUTF8=1 python -m pytest tests/test_v18_web_offline.py -v
 （pytest 专用：monkeypatch/fixture 驱动，无 __main__ 直跑入口）
 
-SSE 增量消费不走 TestClient：其同步传输层把 ASGI app 跑到结束才用攒好的
-字节流拼装 Response（testclient.py handle_request：portal.call(self.app)
-+ ByteStream 收尾），SSE 生成器永不结束、iter_lines 一行也等不到；计划
-预留的备选 httpx 0.28 ASGITransport 同样等 app 结束才拼 Response（已实测
-app 流式期间 2s 无一行）。故 SSE 用例经 _SSEStream 以 portal 直驱 ASGI
-app（starlette WebSocketTestSession 同款姿势，零 socket，零网络纪律不变）。
+SSE 用例不做流式消费：TestClient 同步传输层把 ASGI app 跑到结束才用攒好
+的字节流拼装 Response（testclient.py handle_request：portal.call(self.app)
++ ByteStream 收尾），增量流式本就不存在——顺势全量缓冲：后台线程
+client.get("/api/events")，主线程触发完事件后对 state.bus._subscribers
+逐个 close() 哨兵收尾（__closed__ 经 put_nowait 排在 close 时已积压事件
+之后，端点 gen() 先吐完积压再退，缓冲不丢事件），t.join 后解析 got。
+只覆盖「服务端哨兵收尾」路径；真实客户端断连（uvicorn 侧取消端点生成器）
+不在本套覆盖内。
 """
 import os
 import sys
@@ -102,165 +104,63 @@ def test_static_page_served(web):
 
 
 import json as _json
-import queue as _queue
-
-import anyio
-from anyio.from_thread import start_blocking_portal
 
 
-class _SSEStream:
-    """SSE 增量消费通道：portal 直驱 ASGI app（零 socket）。
+def _wait_subscribed(state, timeout=5.0):
+    """确定性等 SSE 订阅注册（bus._subscribers 非空），替代 sleep 猜测。"""
+    deadline = time.time() + timeout
+    while not state.bus._subscribers and time.time() < deadline:
+        time.sleep(0.01)
 
-    testclient 的同步传输层把 app 跑到结束才拼 Response（详模块 docstring），
-    流式端点必须自开增量通道：portal 里起 app 任务（CancelScope 在任务内
-    建、经 task_status 递回——anyio 纪律），每个 http.response.body 块即时
-    进队列；测试线程逐行消费。__exit__ 经 CancelScope 取消 app——与真实
-    uvicorn 收到客户端断连同路径，端点 gen() 的 finally（unsubscribe）因此
-    必达。receive 在请求体发完后必须阻塞（sleep_forever）：立即返回会让
-    starlette listen_for_disconnect 的 while True 忙转饿死整个事件循环。
-    """
-
-    def __init__(self, client, path="/api/events", headers=None):
-        self._app = client.app
-        self._scope = {
-            "type": "http", "http_version": "1.1", "method": "GET",
-            "path": path, "raw_path": path.encode(), "root_path": "",
-            "scheme": "http",
-            "headers": [(b"host", b"testserver")] + [
-                (k.lower().encode(), v.encode())
-                for k, v in (headers or {}).items()],
-            "client": ("testclient", 0), "server": ("testserver", 80),
-            "query_string": b"", "state": {},
-        }
-        self._chunks = _queue.Queue()
-        self._req_sent = False        # 请求体只发一次；其后 receive 挂起等断连
-        self._buf = ""
-        self._portal_cm = None        # start_blocking_portal() 返回的是 CM，进 __enter__ 才得 portal
-        self._portal = None
-        self._cs = None
-        self._fut = None
-
-    def __enter__(self):
-        self._portal_cm = start_blocking_portal()
-        self._portal = self._portal_cm.__enter__()
-
-        async def _run(*, task_status):
-            with anyio.CancelScope() as cs:
-                task_status.started(cs)
-                try:
-                    await self._app(self._scope, self._receive, self._send)
-                finally:
-                    self._chunks.put(None)   # 流终止哨兵：正常/断连/异常都让 iter_lines 收尾
-
-        self._fut, self._cs = self._portal.start_task(_run)
-        return self
-
-    async def _receive(self):
-        if not self._req_sent:
-            self._req_sent = True
-            return {"type": "http.request", "body": b"", "more_body": False}
-        await anyio.sleep_forever()   # 挂起等断连（随 CancelScope 取消而醒）
-
-    async def _send(self, message):
-        if message["type"] == "http.response.body":
-            self._chunks.put(message.get("body", b""))
-
-    def iter_lines(self):
-        while True:
-            try:
-                chunk = self._chunks.get(timeout=5.0)
-            except _queue.Empty:
-                return                 # 5s 无新块按流断收尾（防测试挂死）
-            if chunk is None:
-                return
-            self._buf += chunk.decode("utf-8", errors="replace")
-            while "\n" in self._buf:
-                line, self._buf = self._buf.split("\n", 1)
-                yield line.rstrip("\r")
-
-    def __exit__(self, *exc):
-        self._portal.call(self._cs.cancel)
-        self._fut.result(timeout=10)   # app 侧真实异常在此重抛进测试线程
-        self._portal_cm.__exit__(None, None, None)   # portal.stop(cancel_remaining=True)
-        return False
-
-
-def _collect_events(client, stop_after, timeout=5.0):
-    """后台线程拉 SSE 流，攒够 stop_after 条事件后由主线程 close 订阅者收尾。
-    返回 (events 列表, thread)。events 是信封 dict 列表。"""
+def _collect_events(client, state, headers=None):
+    """后台线程 GET /api/events 全量缓冲（TestClient 传输层本来就缓冲——
+    正好顺势利用）；主线程确定性等订阅注册，返回 (got 列表, 线程)。
+    用法：触发完事件后主线程对 state.bus._subscribers 逐个 close() 哨兵
+    收尾，再 t.join(5.0) 后解析 got。"""
     got = []
     def run():
-        with _SSEStream(client) as r:
-            for line in r.iter_lines():
-                if line.startswith("data: "):
-                    got.append(_json.loads(line[len("data: "):]))
-                    if len(got) >= stop_after:
-                        break
+        r = client.get("/api/events", headers=headers)
+        for line in r.text.split("\n"):
+            if line.startswith("data: "):
+                got.append(_json.loads(line[len("data: "):]))
     t = threading.Thread(target=run, daemon=True)
     t.start()
+    _wait_subscribed(state)
     return got, t
-
-def _wait_events(got, n, timeout=5.0):
-    deadline = time.time() + timeout
-    while len(got) < n and time.time() < deadline:
-        time.sleep(0.02)
-    return got[:n]
 
 def test_sse_replay_with_last_event_id(web):
     state, client = web
     state.bus.publish("turn_started", {"message": "m"})
     state.bus.publish("message_done", {"text": "x"})
-    got = []
-    def run():
-        with _SSEStream(client, headers={"Last-Event-ID": "1"}) as r:
-            for line in r.iter_lines():
-                if line.startswith("data: "):
-                    got.append(_json.loads(line[6:]))
-                    if len(got) >= 1:
-                        break
-    t = threading.Thread(target=run, daemon=True)
-    t.start()
-    events = _wait_events(got, 1)
-    assert [e["seq"] for e in events] == [2]      # 只重放位点之后
+    got, t = _collect_events(client, state, headers={"Last-Event-ID": "1"})
     for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
+    assert [e["seq"] for e in got] == [2]         # 只重放位点之后
 
 def test_sse_gap_sends_resync_first(web):
     state, client = web
     state.bus.publish("a", {})
-    got = []
-    def run():
-        with _SSEStream(client, headers={"Last-Event-ID": "-5"}) as r:
-            for line in r.iter_lines():
-                if line.startswith("data: "):
-                    got.append(_json.loads(line[6:]))
-                    if len(got) >= 2:
-                        break
-    t = threading.Thread(target=run, daemon=True)
-    t.start()
-    time.sleep(0.3)
+    got, t = _collect_events(client, state, headers={"Last-Event-ID": "-5"})
     state.bus.publish("b", {})           # 缺口场景：缓冲旧事件不重放（前端走全量重建），live 续传可达
-    events = _wait_events(got, 2)
-    assert events[0]["type"] == "resync"          # 缺口先 resync
-    assert events[1]["type"] == "b"               # 然后照常收 live
     for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
+    assert got[0]["type"] == "resync"             # 缺口先 resync
+    assert got[1]["type"] == "b"                  # 然后照常收 live
 
 def test_sse_ids_use_seq(web):
     state, client = web
     got_lines = []
     def run():
-        with _SSEStream(client) as r:
-            for line in r.iter_lines():
-                got_lines.append(line)
-                if line.startswith("data: "):
-                    break
+        r = client.get("/api/events")
+        got_lines.extend(r.text.split("\n"))
     t = threading.Thread(target=run, daemon=True)
     t.start()
-    time.sleep(0.3)                      # 无位点首连 = 不重放（spec §8.2），只收 live
+    _wait_subscribed(state)              # 无位点首连 = 不重放（spec §8.2），只收 live
     state.bus.publish("a", {})
-    _wait_events(got_lines, 2)
+    for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
     assert "id: 1" in got_lines
     assert "event: a" in got_lines
-    for s in list(state.bus._subscribers): s.close()
 
 def test_turn_happy_path_sequence(web, monkeypatch):
     state, client = web
@@ -270,19 +170,19 @@ def test_turn_happy_path_sequence(web, monkeypatch):
         emitter("message_done", {"text": "你好"})
         return "你好", hist        # 与 CLI 契约同口径：不含问答对，worker 负责并轮
     monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
-    got, _t = _collect_events(client, stop_after=4)
-    time.sleep(0.3)                                  # 等订阅者注册
+    got, t = _collect_events(client, state)
     r = client.post("/api/turn", json={"message": "问好"})
     assert r.status_code == 202 and "turn_id" in r.json()
-    events = _wait_events(got, 4)
-    types = [e["type"] for e in events]
-    assert types == ["turn_started", "message_delta",
-                     "message_done", "turn_done"]
-    assert all(e["data"].get("turn_id") for e in events)
-    deadline = time.time() + 2                         # 收尾解锁：轮询避免与 emit 竞态
+    deadline = time.time() + 2                 # busy False = worker 收尾完毕，事件已全部入队
     while state.busy and time.time() < deadline:
         time.sleep(0.02)
     assert state.busy is False
+    for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
+    types = [e["type"] for e in got]
+    assert types == ["turn_started", "message_delta",
+                     "message_done", "turn_done"]
+    assert all(e["data"].get("turn_id") for e in got)
     assert len(state.history) == 2                    # 事实源已并轮
 
 def test_turn_busy_409(web, monkeypatch):
@@ -292,10 +192,9 @@ def test_turn_busy_409(web, monkeypatch):
         gate.wait(3.0)
         return "ok", a[4]      # a[4] = history（message,client,cfg,sid,history,max_iter）
     monkeypatch.setattr(webserver.kernel, "run_turn", blocking_run_turn)
-    time.sleep(0.2)
+    # 不 sleep：busy=True 在 api_turn 处理器内同步置位，不依赖 worker 启动
     r1 = client.post("/api/turn", json={"message": "一"})
     assert r1.status_code == 202
-    time.sleep(0.2)
     r2 = client.post("/api/turn", json={"message": "二"})
     assert r2.status_code == 409
     gate.set()
@@ -315,15 +214,61 @@ def test_turn_failure_keeps_compressed_history(web, monkeypatch):
                          emitter=None, cancel_check=None, on_fail=None):
         return None, [{"role": "user", "content": "compressed"}]
     monkeypatch.setattr(webserver.kernel, "run_turn", failing_run_turn)
-    got, _t = _collect_events(client, stop_after=2)
-    time.sleep(0.3)                                  # 等订阅者注册
+    got, t = _collect_events(client, state)
     r = client.post("/api/turn", json={"message": "会翻车的输入"})
     assert r.status_code == 202
-    events = _wait_events(got, 2)
-    assert [e["type"] for e in events] == ["turn_started", "turn_error"]
-    assert events[1]["data"]["reason"]               # answer None 且无 failed → 未归类失败文案
-    deadline = time.time() + 2                         # 收尾解锁：轮询避免与 emit 竞态
+    deadline = time.time() + 2                 # busy False = worker 收尾完毕，事件已全部入队
     while state.busy and time.time() < deadline:
         time.sleep(0.02)
     assert state.busy is False
+    for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
+    assert [e["type"] for e in got] == ["turn_started", "turn_error"]
+    assert got[1]["data"]["reason"]               # answer None 且无 failed → 未归类失败文案
     assert state.history == [{"role": "user", "content": "compressed"}]
+
+def test_turn_on_fail_emits_turn_error(web, monkeypatch):
+    """pin：内核级失败（断连/超窗等）经 on_fail 回调上行，reason 原样透出
+    （spec §3.2：载荷 = 终端打印的完整文案，web 层不二次加工）；turn 以
+    turn_done 收尾（失败已归类，非异常路径）。"""
+    state, client = web
+    def failing_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                         emitter=None, cancel_check=None, on_fail=None):
+        on_fail("boom: 连接中断")
+        return None, hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", failing_run_turn)
+    got, t = _collect_events(client, state)
+    r = client.post("/api/turn", json={"message": "触发 on_fail"})
+    assert r.status_code == 202
+    deadline = time.time() + 2                 # busy False = worker 收尾完毕，事件已全部入队
+    while state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is False
+    for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
+    assert [e["type"] for e in got] == ["turn_started", "turn_error", "turn_done"]
+    assert "boom" in got[1]["data"]["reason"]
+    assert all(e["data"].get("turn_id") for e in got)
+
+def test_turn_budget_update_accumulates(web, monkeypatch):
+    """pin：budget_update 走 emit 的累计投影（spec §8.1 /api/state 累计 token），
+    事件 data 带 turn_id，投影落在 /api/state。"""
+    state, client = web
+    def budget_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                        emitter=None, cancel_check=None, on_fail=None):
+        emitter("budget_update", {"prompt": 10, "completion": 5})
+        return "ok", hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", budget_run_turn)
+    got, t = _collect_events(client, state)
+    r = client.post("/api/turn", json={"message": "计一笔账"})
+    assert r.status_code == 202
+    deadline = time.time() + 2                 # busy False = worker 收尾完毕，事件已全部入队
+    while state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is False
+    for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
+    budget = [e for e in got if e["type"] == "budget_update"]
+    assert len(budget) == 1 and budget[0]["data"].get("turn_id")
+    body = client.get("/api/state").json()
+    assert body["cum_prompt"] == 10 and body["cum_completion"] == 5
