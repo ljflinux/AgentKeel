@@ -592,3 +592,49 @@ def test_plan_kernel_cancel_in_tool_loop(monkeypatch):
     assert "tool_call_started" not in types
     assert "tool_call_finished" not in types
     assert log == []                    # 检查点先于首个工具事件
+
+
+# ══ main.run_turn 注入缝（v0.18 GUI M1 Task 7）══════════════════════════
+import memory
+import main as kernel_main
+
+def _isolated_db(monkeypatch, tmp_path):
+    """成功轮会走 run_turn 落库尾部——AGENT_MEMORY_DB 隔离真实库
+    （v12 _fresh_db 同款纪律；v0.13.2 有测试写脏真实库的成文教训）。"""
+    monkeypatch.setenv("AGENT_MEMORY_DB", str(tmp_path / "mem.db"))
+    memory.init_db()
+
+def test_run_turn_injects_and_reports(monkeypatch, tmp_path):
+    """emitter/cancel_check/on_fail 透传 + watcher 跳过 + on_fail 翻译。"""
+    _isolated_db(monkeypatch, tmp_path)
+    seen = {}
+    def fake_react(user_input, client, cfg, max_iter, history=None,
+                   emitter=None, cancel_check=None):
+        seen.update(emitter=emitter, cancel_check=cancel_check)
+        return "内核回答"
+    monkeypatch.setattr(kernel_main, "run_react", fake_react)
+    monkeypatch.setattr(kernel_main, "route",
+                        lambda *a, **k: NS(mode="react", reason="test"))
+    cfg = NS(provider="test", model="fake", context_window=100000)
+    log = []
+    answer, _ = kernel_main.run_turn("问题", None, cfg, "s1", [], 20,
+                                     emitter="E", cancel_check=lambda: False,
+                                     on_fail=lambda r: log.append(r))
+    assert answer == "内核回答"
+    assert seen["emitter"] == "E"
+    assert seen["cancel_check"] is not None and seen["cancel_check"]() is False
+    assert log == []                    # 成功轮不触发 on_fail
+    assert memory.session_message_count("s1") == 2   # 落库口径与 CLI 同（user+assistant）
+
+def test_run_turn_on_fail_on_llm_error(monkeypatch, tmp_path):
+    _isolated_db(monkeypatch, tmp_path)
+    def fake_react(*a, **k):
+        raise kernel_main.provider.LLMUnavailableError("断了")
+    monkeypatch.setattr(kernel_main, "run_react", fake_react)
+    monkeypatch.setattr(kernel_main, "route",
+                        lambda *a, **k: NS(mode="react", reason="test"))
+    cfg = NS(provider="test", model="fake", context_window=100000)
+    log = []
+    answer, _ = kernel_main.run_turn("问题", None, cfg, "s1", [], 20,
+                                     on_fail=log.append)
+    assert answer is None and len(log) == 1 and "断了" in log[0]

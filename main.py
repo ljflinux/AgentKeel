@@ -134,7 +134,8 @@ def _repl_confirm(description: str, name: str = "", arguments: dict | None = Non
 
 
 def run_turn(user_input: str, client, cfg, session_id: str,
-             history: list, max_iter: int) -> tuple[str | None, list]:
+             history: list, max_iter: int,
+             emitter=None, cancel_check=None, on_fail=None) -> tuple[str | None, list]:
     """一轮任务的完整派发（v0.12 从 REPL 抽出）——对话模式与 CLI 单发
     模式共用的收口：pre-flight → L3 压缩 → 路由 → 内核 → 打印 → 落库。
 
@@ -144,16 +145,29 @@ def run_turn(user_input: str, client, cfg, session_id: str,
     同一段历史每轮重新摘要（独立复审实证过的口径缺陷）。
     执行窗口包着 InterruptWatcher：双击 ESC = KeyboardInterrupt =
     取消本轮（与 Ctrl+C 同路径，F11/F18 纪律零改动）。
+
+    v0.18（GUI M1，spec §3.2）：emitter/cancel_check/on_fail 为 web 事件
+    模式注入，CLI 全默认 None 行为不变——
+    - emitter/cancel_check 原样透传内核（react/plan 已支持流式事件与
+      协作式取消）；on_fail 把内核级失败（输入超限/断连/超窗）翻译成
+      回调交给 web 层发事件（终端打印文案照旧，CLI 不感知回调）
+    - cancel_check 非 None = 调用方自带取消通道，不装键监听——
+      worker 线程没有终端，键监听是 CLI 的器官不是 run_turn 的
+    - KeyboardInterrupt 不发 on_fail：用户主动取消不是失败
     """
     round_started = time.monotonic()
-    watcher = lineedit.InterruptWatcher()
-    watcher.start()
+    watcher = None
+    if cancel_check is None:      # CLI：终端键监听照旧；web：跳过
+        watcher = lineedit.InterruptWatcher()
+        watcher.start()
     try:
         # v0.8 patch 输入侧 pre-flight：注定超窗的大粘贴在零成本时刻拒绝
         #（先于路由——大粘贴常触发 M1 判别，不拦就是白花一次 API 往返）
         overflow = input_overflow(user_input, cfg)
         if overflow:
             print(overflow)
+            if on_fail:
+                on_fail(overflow)
             return None, history
         # v0.8 L3：历史超阈值先压缩（结果经返回值跨轮复用——见 docstring）
         history = compact_history(client, cfg, history)
@@ -162,26 +176,39 @@ def run_turn(user_input: str, client, cfg, session_id: str,
         if decision.mode == "plan":
             # v0.17 patch（素材库 5.10.8）：plan 分支同样传入口 cap——此前
             # 只有 react 分支传，executor 硬编码 5 轮（四个子任务全灭的根因）
-            answer = run_plan_flow(user_input, client, cfg, history=history, max_iter=max_iter)
+            answer = run_plan_flow(user_input, client, cfg, history=history,
+                                   max_iter=max_iter, emitter=emitter,
+                                   cancel_check=cancel_check)
         else:
             answer = run_react(user_input, client, cfg, max_iter,
-                               history=history)
+                               history=history, emitter=emitter,
+                               cancel_check=cancel_check)
     except provider.LLMUnavailableError as e:
         # F1/F15：断连重试耗尽——报错文案不是回答，不落库不进历史
         print(f"\n[Agent] 本轮失败：{e}")
+        if on_fail:
+            on_fail(str(e))
         return None, history
     except provider.ContextWindowExceededError as e:
         # F17：单条消息超窗 fail-fast（I3）在此转成可读提示回提示符
         print(f"\n[Agent] 本轮失败：{e}\n"
               f"可缩短输入，或调大 LLM_CONTEXT_WINDOW 后重试。")
+        if on_fail:
+            on_fail(str(e))
         return None, history
     except KeyboardInterrupt:
         # Ctrl+C / 双击 ESC = 取消本轮，不是退出；半截对话不落库
+        #（不发 on_fail：用户主动取消不是失败）
         print("\n[Agent] 本轮任务已取消（Ctrl+C / 双击 ESC）。")
         return None, history
     finally:
-        watcher.stop()
+        if watcher is not None:
+            watcher.stop()
 
+    if answer is None:
+        # run_react/run_agent 的取消收尾（web 专属路径）：零输出或已由
+        # 事件侧发过 message_done；interrupted/error 的判别归 webserver
+        return None, history
     print(f"\nAgent: {answer}\n")
     # v0.10：本轮总耗时（含路由判别、历史压缩与全部工具往返）；
     # v0.14：尾部标注本轮用的档案——混用多档时每轮开销可归因
@@ -241,6 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "同名已装时加 --force 覆盖")
     parser.add_argument("--force", action="store_true",
                         help="配合 --install-skill：覆盖同名已装技能")
+    parser.add_argument("--web", action="store_true", help="启动 Web 对话页（127.0.0.1，默认端口 WEB_PORT）")
     return parser
 
 
@@ -279,6 +307,17 @@ def main():
         report, ok = skills.install_skill(args.install_skill, force=args.force)
         print(report)
         sys.exit(0 if ok else 1)
+
+    # v0.18：Web 模式分流——装配与 uvicorn 全在 webserver（L3 层内），
+    # CLI 用户不 import fastapi（缺依赖只在 --web 时报错）
+    if args.web:
+        try:
+            import webserver
+        except ImportError as e:
+            print(f"[web] 缺少 Web 依赖（{e}）。请先安装：pip install fastapi uvicorn")
+            sys.exit(1)
+        webserver.serve()
+        return
 
     # v0.15.2：LOGO 幕布先挂——此后所有启动信息（档案初始化/别名解析/
     # extensions/mcp/面板）都落在幕布之下，不再混在大字上方

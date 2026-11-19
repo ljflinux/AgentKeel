@@ -94,8 +94,14 @@ def test_executor_budget_default_aligned():
             .parameters["max_internal_iter"].default) == 20
     assert "max_iter" in inspect.signature(agent.run_agent).parameters
     src = inspect.getsource(main_mod.run_turn)
+    # v0.18 Task 7：plan 分支派发行追加 emitter/cancel_check 透传后拆成
+    # 多行——旧的单行字面量在加了任何新参数后都不可能再连续出现，pin
+    # 改为空白归一化后匹配（意图不变：入口 cap 必须真传；顺带把 v0.18
+    # 的透传参数也钉进契约）
+    flat = " ".join(src.split())
     assert ("run_plan_flow(user_input, client, cfg, history=history,"
-            " max_iter=max_iter)") in src, "plan 分支未传入口 cap"
+            " max_iter=max_iter, emitter=emitter,"
+            " cancel_check=cancel_check)") in flat, "plan 分支未传入口 cap"
 
 
 def test_executor_small_cap_unchanged():

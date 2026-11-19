@@ -8,19 +8,24 @@ v0.13.2 测试写脏真实库）：真 bug 全在组合路径，而组合路径�
 入口层"从此写进去就红。分层语义（dst_level ≤ src_level 合法，低层不
 认识高层）：
 
-  L0 纯基础设施   console / lineedit / memory / skills / router
-                  ——零本地依赖：终端、存储、技能目录、脚手架
+  L0 纯基础设施   console / lineedit / memory / skills / router / events
+                  ——零本地依赖：终端、存储、技能目录、脚手架、事件总线
   L1 基础能力层   provider / compaction / tools / soul
                   ——LLM 触点、预算口径、工具双注册表、角色
   L2 组装与编排   runtime / extensions / commands / react / mcp / agent /
                   planner / executor / subagent
                   ——环境注入、扩展机制、REPL 命令、两范式循环、MCP 客户端
-  L3 入口         main——组装与启动，依赖所有人，不设禁向
+  L3 入口         main（CLI）+ webserver（--web，v0.18）——组装与启动，
+                  依赖所有人；webserver 自身 import main 是 L3 层内合法边，
+                  反向禁向（内核层 import web 层）由
+                  test_kernel_never_imports_web_layer 单独钉住
 
 另有两条注册表纪律：
 - 每个非历史标本的 .py 必须登记层级——新文件忘登记当场红，逼着
   显式选层（不登记 = 不许进项目）
-- L3 只许 main 一个文件
+- L3 入口白名单钉死在 test_top_level_entries_pinned：main + webserver
+  双入口（v0.18 结构事件——docstring 旧话"第二个入口出现就是结构
+  事件"在此兑现）
 
 历史标本（agent-v0.1 / agent-v0.2 / demo）不参与分层——它们是教学
 对照物，冻结在各自的版本语境里，不跟现役代码一起演进。
@@ -50,14 +55,14 @@ _SCRATCH = {"parse_agent_shelf", "wr_parse", "demo_bug"}
 LAYERS = {
     # L0 纯基础设施：零本地依赖
     "console": 0, "lineedit": 0, "memory": 0, "skills": 0, "router": 0,
-    "events": 0,
+    "events": 0,                  # Task 1 已登记；保留此行使整块照抄 = 正确终态
     # L1 基础能力层：只许依赖更低层
     "provider": 1, "compaction": 1, "tools": 1, "soul": 1,
     # L2 组装与编排：可依赖 L0/L1，层内互依合法，禁 import 入口层
     "runtime": 2, "extensions": 2, "commands": 2, "react": 2, "mcp": 2,
     "agent": 2, "planner": 2, "executor": 2, "subagent": 2,
     # L3 入口
-    "main": 3,
+    "main": 3, "webserver": 3,
 }
 
 
@@ -83,10 +88,35 @@ def test_all_files_layered():
     assert not stale, f"登记表指向不存在的模块：{sorted(stale)}（请清理）"
 
 
-def test_top_level_is_main_only():
-    """L3 只许 main——入口必须唯一，第二个入口出现就是结构事件。"""
+def test_top_level_entries_pinned():
+    """L3 入口白名单：main（CLI）+ webserver（--web，v0.18 结构事件）。
+    docstring 原话"第二个入口出现就是结构事件"——这就是那个事件。"""
     tops = [name for name, lv in LAYERS.items() if lv == 3]
-    assert tops == ["main"], tops
+    assert tops == ["main", "webserver"], tops
+
+
+def test_kernel_never_imports_web_layer():
+    """L0-L2 禁 import webserver/fastapi/uvicorn（spec §3.1）：事件只上行，
+    内核不感知订阅者。webserver 自身 import main 是 L3 层内合法边。"""
+    import ast
+    banned = {"webserver", "fastapi", "uvicorn"}
+    bad = []
+    for name, lv in LAYERS.items():
+        if lv >= 3:
+            continue
+        src = ROOT / f"{name}.py"
+        if not src.exists():
+            continue
+        for node in ast.walk(ast.parse(src.read_text(encoding="utf-8"))):
+            mods = []
+            if isinstance(node, ast.Import):
+                mods = [a.name.split(".")[0] for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                mods = [node.module.split(".")[0]]
+            hit = banned & set(mods)
+            if hit:
+                bad.append(f"{name} -> {sorted(hit)}")
+    assert not bad, f"内核层 import web 层：{bad}"
 
 
 def test_dependency_direction():
