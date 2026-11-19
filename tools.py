@@ -893,7 +893,7 @@ def approval_preview(name: str, arguments: dict) -> str:
         if diff.strip():
             return diff
         if not exists:
-            # 真·新文件：盘上无此文件（OSError 兜底也算读不到 → 按新文件）
+            # 真·新文件：盘上无此文件，读取本就未发生
             return f"{path}（新文件，{len(new)} 字符）"
         # diff 为空但文件存在：原样重写或仅行尾差异——如实说，别谎称新文件
         return f"{path}（覆盖现有文件，内容无变化或仅行尾差异）"
