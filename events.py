@@ -5,7 +5,7 @@
 溢出只丢 message_delta（丢中间片段无损——最终全文以 message_done 为准）
 并给订阅者置 resync 标记；其余事件溢出视为订阅者已死。
 
-只依赖标准库（L0 纪律）：内核与 webserver 都 import 它，它不认识任何人。
+只依赖标准库（L0 纪律）。M1 接线：内核经注入的 emitter 发事件、webserver import 它做 SSE 下行——它不认识任何人。
 """
 import threading
 import time
@@ -36,13 +36,18 @@ class Subscriber:
             return False
 
     def close(self) -> None:
-        """测试/收尾用：置空哨兵让 pump 立即退出（不等人消费完）。"""
+        """测试/收尾用：置 dead + 塞 __closed__ 哨兵让 pump 退出（pump
+        消费到哨兵、或读到 dead 标志即停）。队列满时塞不进哨兵也无妨——
+        dead 已置，pump 下一次 get 后自查退出。"""
         self.dead = True
-        self.queue.put_nowait({"type": "__closed__", "seq": 0, "ts": "", "data": {}})
+        try:
+            self.queue.put_nowait({"type": "__closed__", "seq": 0, "ts": "", "data": {}})
+        except Full:
+            pass
 
 
 class EventBus:
-    """发布/订阅 + 重放缓冲。publish 线程安全（锁只护 seq 分配与快照）。"""
+    """发布/订阅 + 重放缓冲。publish 线程安全（锁内完成 seq 分配、缓冲与投递——put_nowait 永不阻塞）。"""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -53,14 +58,17 @@ class EventBus:
     def publish(self, type_: str, data: dict) -> int:
         with self._lock:
             self._seq += 1
+            # dict(data) 浅拷贝：信封进缓冲与全部订阅者共享，发布者事后
+            # 原地改 data 不得污染历史与其他订阅者（L0 地基不共享可变状态）
             event = {"type": type_, "seq": self._seq,
                      "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                     "data": data}
+                     "data": dict(data)}
             self._buffer.append(event)
-            subs = list(self._subscribers)
-        for s in subs:
-            s.offer(event)
-        return event["seq"]
+            # offer 在锁内：put_nowait 永不阻塞，换回跨发布者的逐订阅者
+            # 投递顺序保证（seq 顺序 = 投递顺序）
+            for s in self._subscribers:
+                s.offer(event)
+            return event["seq"]
 
     def subscribe(self, last_seq: int | None = None) -> Subscriber:
         """新订阅者：按位点预填重放（位点为 None = 不重放——spec §8.2
@@ -75,8 +83,17 @@ class EventBus:
                     sub.resync_needed = True
                 else:
                     for e in self._buffer:
-                        if e["seq"] > last_seq:
-                            sub.offer(e)
+                        if e["seq"] <= last_seq:
+                            continue
+                        try:
+                            sub.queue.put_nowait(e)
+                        except Full:
+                            # 预填是回放不是 live：队列装不下 → 截断重放，
+                            # 只置 resync（前端全量重建后继续消费 live），
+                            # 绝不走 offer 的 dead 分支——刚出生的订阅者
+                            # 不该因回放积压被标死（会成重连死循环）
+                            sub.resync_needed = True
+                            break
             self._subscribers.append(sub)
         return sub
 

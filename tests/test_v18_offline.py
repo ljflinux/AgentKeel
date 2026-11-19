@@ -73,3 +73,43 @@ def test_publish_never_blocks_on_dead_subscriber():
     sub = bus.subscribe()
     sub.dead = True
     bus.publish("turn_done", {})   # 不抛异常即通过
+
+def test_buffer_eviction_boundary():
+    """重放缓冲淘汰边界（真实缺口分支）：2001 条后缓冲最旧 seq=2。
+    位点 1 需重放 2000 条 > 订阅队列容量 → 截断 + resync（不标死）；
+    位点 1999 只差两条 → 正常重放。"""
+    bus = EventBus()
+    for i in range(2001):
+        bus.publish("message_delta", {"i": i})
+    assert bus.replay(0)[0]["seq"] == 2          # 淘汰生效：最旧是 seq 2
+    sub_far = bus.subscribe(last_seq=1)
+    assert sub_far.resync_needed is True
+    assert sub_far.dead is False                 # 回放积压绝不标死订阅者
+    assert sub_far.queue.qsize() == 1000         # 装满即截断
+    sub_near = bus.subscribe(last_seq=1999)
+    assert sub_near.resync_needed is False
+    got = [sub_near.queue.get_nowait() for _ in range(2)]
+    assert [e["seq"] for e in got] == [2000, 2001]
+
+def test_subscribe_future_seq_resync_but_stays_live():
+    """位点超前（服务重启后旧 Last-Event-ID）：只置 resync 不重放，
+    订阅者仍在场继续收 live。"""
+    bus = EventBus()
+    bus.publish("a", {})
+    sub = bus.subscribe(last_seq=9999)
+    assert sub.resync_needed is True
+    assert sub.queue.empty()
+    bus.publish("b", {})
+    assert sub.queue.get_nowait()["seq"] == 2
+
+def test_unsubscribe_stops_delivery():
+    bus = EventBus()
+    sub = bus.subscribe()
+    bus.unsubscribe(sub)
+    bus.publish("a", {})
+    assert sub.queue.empty()
+
+def test_close_on_full_queue_does_not_raise():
+    sub = Subscriber(maxsize=1)
+    sub.offer({"type": "turn_done", "seq": 1, "ts": "", "data": {}})
+    sub.close()      # 满队列 close 不抛（dead 标志兜底 pump 退出）
