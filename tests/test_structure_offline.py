@@ -97,8 +97,8 @@ def test_top_level_entries_pinned():
 
 def test_kernel_never_imports_web_layer():
     """L0-L2 禁 import webserver/fastapi/uvicorn（spec §3.1）：事件只上行，
-    内核不感知订阅者。webserver 自身 import main 是 L3 层内合法边。"""
-    import ast
+    内核不感知订阅者。webserver 自身 import main 是 L3 层内合法边。
+    动态 import（importlib / __import__ 字符串式）不在本闸门边界内。"""
     banned = {"webserver", "fastapi", "uvicorn"}
     bad = []
     for name, lv in LAYERS.items():

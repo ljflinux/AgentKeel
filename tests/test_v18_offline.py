@@ -615,6 +615,15 @@ def test_run_turn_injects_and_reports(monkeypatch, tmp_path):
     monkeypatch.setattr(kernel_main, "run_react", fake_react)
     monkeypatch.setattr(kernel_main, "route",
                         lambda *a, **k: NS(mode="react", reason="test"))
+    # 承重钉：cancel_check 在场 = 调用方自带取消通道，不得装键监听——
+    # 这行 if 被 revert 成无条件 start 时哨兵在实例化处即炸（worker 线程
+    # 没有终端，监听是 CLI 的器官；装了会把 KeyboardInterrupt 送进
+    # uvicorn 主线程，服务器控制台里一次误触双击 ESC 就是宕机）
+    class NoWatcherAllowed:
+        def __init__(self):
+            raise AssertionError("cancel_check 在场时不得装键监听")
+    monkeypatch.setattr(kernel_main.lineedit, "InterruptWatcher",
+                        NoWatcherAllowed)
     cfg = NS(provider="test", model="fake", context_window=100000)
     log = []
     answer, _ = kernel_main.run_turn("问题", None, cfg, "s1", [], 20,
@@ -633,8 +642,36 @@ def test_run_turn_on_fail_on_llm_error(monkeypatch, tmp_path):
     monkeypatch.setattr(kernel_main, "run_react", fake_react)
     monkeypatch.setattr(kernel_main, "route",
                         lambda *a, **k: NS(mode="react", reason="test"))
+    # CLI 路径（cancel_check 缺席）必须照旧装键监听，且 finally 对称收停
+    class RecordingWatcher:
+        def start(self): started.append("start")
+        def stop(self): started.append("stop")
+    started: list = []
+    monkeypatch.setattr(kernel_main.lineedit, "InterruptWatcher",
+                        RecordingWatcher)
     cfg = NS(provider="test", model="fake", context_window=100000)
     log = []
     answer, _ = kernel_main.run_turn("问题", None, cfg, "s1", [], 20,
                                      on_fail=log.append)
     assert answer is None and len(log) == 1 and "断了" in log[0]
+    # 载荷契约钉：on_fail 收到的是终端打印的完整文案（含 [Agent] 前缀），
+    # 不是裸 str(e)——裸异常文本会丢掉失败语境，三个失败源渲染不一致
+    assert "本轮失败" in log[0]
+    assert started == ["start", "stop"]     # 键监听对称收停
+
+def test_run_turn_on_fail_carries_advice_on_ctx_error(monkeypatch, tmp_path):
+    """超窗失败：web 用户拿到的 on_fail 载荷必须含 CLI 的可操作建议行
+    （「可缩短输入…」）——载荷 = 完整打印文案契约的另一半钉（此前
+    传裸 str(e)，web 侧零建议行，与断连路径的渲染格式也不一致）。"""
+    _isolated_db(monkeypatch, tmp_path)
+    def fake_react(*a, **k):
+        raise kernel_main.provider.ContextWindowExceededError("超窗了")
+    monkeypatch.setattr(kernel_main, "run_react", fake_react)
+    monkeypatch.setattr(kernel_main, "route",
+                        lambda *a, **k: NS(mode="react", reason="test"))
+    cfg = NS(provider="test", model="fake", context_window=100000)
+    log = []
+    answer, _ = kernel_main.run_turn("问题", None, cfg, "s1", [], 20,
+                                     on_fail=log.append)
+    assert answer is None and len(log) == 1
+    assert "超窗了" in log[0] and "可缩短输入" in log[0]

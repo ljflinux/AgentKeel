@@ -150,7 +150,12 @@ def run_turn(user_input: str, client, cfg, session_id: str,
     模式注入，CLI 全默认 None 行为不变——
     - emitter/cancel_check 原样透传内核（react/plan 已支持流式事件与
       协作式取消）；on_fail 把内核级失败（输入超限/断连/超窗）翻译成
-      回调交给 web 层发事件（终端打印文案照旧，CLI 不感知回调）
+      回调交给 web 层发事件（终端打印文案照旧，CLI 不感知回调）。
+      on_fail 载荷 = 终端打印的完整文案（含 [Agent] 前缀与可操作建议行），
+      web 层原样透出，不做二次加工
+    - 三个注入回调**不得抛异常**：on_fail 在 except 块内被调，回调抛
+      异常会顶掉优雅失败路径让裸异常穿透到 worker；cancel_check 抛
+      异常同理穿透
     - cancel_check 非 None = 调用方自带取消通道，不装键监听——
       worker 线程没有终端，键监听是 CLI 的器官不是 run_turn 的
     - KeyboardInterrupt 不发 on_fail：用户主动取消不是失败
@@ -184,17 +189,22 @@ def run_turn(user_input: str, client, cfg, session_id: str,
                                history=history, emitter=emitter,
                                cancel_check=cancel_check)
     except provider.LLMUnavailableError as e:
-        # F1/F15：断连重试耗尽——报错文案不是回答，不落库不进历史
-        print(f"\n[Agent] 本轮失败：{e}")
+        # F1/F15：断连重试耗尽——报错文案不是回答，不落库不进历史。
+        # 同一 f-string 进两个汇（终端 + on_fail）：载荷 = 完整打印文案
+        text = f"\n[Agent] 本轮失败：{e}"
+        print(text)
         if on_fail:
-            on_fail(str(e))
+            on_fail(text)
         return None, history
     except provider.ContextWindowExceededError as e:
-        # F17：单条消息超窗 fail-fast（I3）在此转成可读提示回提示符
-        print(f"\n[Agent] 本轮失败：{e}\n"
-              f"可缩短输入，或调大 LLM_CONTEXT_WINDOW 后重试。")
+        # F17：单条消息超窗 fail-fast（I3）在此转成可读提示回提示符。
+        # 建议行对 web 用户同样可操作（调大 LLM_CONTEXT_WINDOW），必须
+        # 随载荷出去——此前传裸 str(e)，web 侧丢失建议行且渲染不一致
+        text = (f"\n[Agent] 本轮失败：{e}\n"
+                f"可缩短输入，或调大 LLM_CONTEXT_WINDOW 后重试。")
+        print(text)
         if on_fail:
-            on_fail(str(e))
+            on_fail(text)
         return None, history
     except KeyboardInterrupt:
         # Ctrl+C / 双击 ESC = 取消本轮，不是退出；半截对话不落库
