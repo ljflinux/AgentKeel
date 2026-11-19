@@ -401,3 +401,63 @@ def test_approve_unknown_or_resolved_404_409(web):
     r2 = client.post(f"/api/approve/{confirm.req_id}",
                      json={"decision": "allow"})
     assert r2.status_code == 409                # 已决议
+
+
+# ─── Task 12：取消 — POST /api/cancel（协作式取消 + 审批挂起中取消）───
+
+def test_cancel_mid_turn_interrupts(web, monkeypatch):
+    state, client = web
+    def cancellable_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                             emitter=None, cancel_check=None, on_fail=None):
+        # 等取消标志（模拟流式中途），然后按真实内核语义返回 None
+        deadline = time.time() + 3
+        while not cancel_check() and time.time() < deadline:
+            time.sleep(0.02)
+        return None, hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", cancellable_run_turn)
+    got, t = _collect_events(client, state)     # collector 启动 + _wait_subscribed 在内
+    r = client.post("/api/turn", json={"message": "长任务"})
+    assert r.status_code == 202
+    deadline = time.time() + 2                  # 确定性等 busy 置位（api_turn 同步置位，护栏防 cancel 撞 409）
+    while not state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is True
+    r = client.post("/api/cancel")
+    assert r.status_code == 200
+    deadline = time.time() + 2                 # busy False = worker 收尾完毕，事件已全部入队
+    while state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is False
+    for s in list(state.bus._subscribers): s.close()
+    t.join(5.0)
+    types = [e["type"] for e in got]
+    assert "turn_interrupted" in types
+    assert types.index("turn_started") < types.index("turn_interrupted")
+
+def test_cancel_without_turn_409(web):
+    _, client = web
+    assert client.post("/api/cancel").status_code == 409
+
+def test_cancel_during_pending_approval_denies_it(web):
+    state, client = web
+    _fake_emit_capture(state)
+    confirm = webserver.WebConfirm(state, timeout_s=30.0)
+    tools.set_interactive_confirm(confirm)
+    results = []
+    gate = threading.Event()
+    def flow():
+        ok = tools.execute_tool("bash", {"command": "echo x"})
+        results.append(ok)
+        gate.set()
+    t = threading.Thread(target=flow, daemon=True)
+    t.start()
+    _wait_pending(state)                    # 确定性等审批单注册
+    assert state.pending_confirm is not None        # 审批在途
+    state.busy = True                # 模拟"turn 内审批挂起"（不经 /api/turn，端点 busy 门要先过）
+    client.post("/api/cancel")
+    t.join(3.0)
+    state.busy = False
+    assert "拒绝" in results[0]                      # pending 按 deny 决议
+    # turn 层收尾（cancel 标志 → worker 检查点 → turn_interrupted）由
+    # test_cancel_mid_turn_interrupts 的 worker 在场链路覆盖；本测试 pin 审批侧决议语义
+    assert state.cancel_flag.is_set()

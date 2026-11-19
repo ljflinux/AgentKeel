@@ -301,6 +301,17 @@ def create_app(state: AppState) -> FastAPI:
         c.resolve(body.decision)
         return {"ok": True}
 
+    @app.post("/api/cancel")
+    def api_cancel():
+        if not state.busy:
+            raise HTTPException(409, "当前没有在执行的任务")
+        state.cancel_flag.set()
+        if state.pending_confirm is not None:
+            # 审批挂起中取消 = 按 deny 决议（spec §6：取消即停止，
+            # 被取消的 turn 不应再执行任何工具）
+            state.pending_confirm.resolve("deny")
+        return {"ok": True}
+
     return app
 
 
