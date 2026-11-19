@@ -323,6 +323,7 @@ def test_confirm_seam_carries_name_and_args():
         return False
     result = execute_tool("write_file", {"path": "x.txt", "content": "hi"},
                           confirm=spy)
+    assert result.startswith("用户拒绝")   # spy 的 False 真实流入拒绝路径
     assert seen["name"] == "write_file"
     assert seen["args"] == {"path": "x.txt", "content": "hi"}
     assert "write_file" in seen["desc"]          # description 形状不变
@@ -350,3 +351,13 @@ def test_approval_preview_bash_and_other():
     assert approval_preview("bash", {"command": "ls -la"}) == "ls -la"
     other = approval_preview("recall", {"query": "k"})
     assert '"query"' in other            # 其余工具 = 参数 JSON
+
+def test_approval_preview_write_file_same_content_not_new_file(tmp_path, monkeypatch):
+    # 已存在文件写入相同内容：diff 为空 ≠ 新文件——审批面板不许说假话
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("tools.WORKSPACE_ROOT", str(tmp_path))
+    (tmp_path / "same.txt").write_text("same\n", encoding="utf-8")
+    preview = approval_preview("write_file",
+                               {"path": "same.txt", "content": "same\n"})
+    assert "新文件" not in preview
+    assert "覆盖现有文件" in preview

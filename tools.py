@@ -808,7 +808,8 @@ _TOOL_ORIGIN: dict[str, str] = {name: "core" for name in TOOL_FUNCTIONS}
 
 
 def _default_confirm(description: str, name: str = "", arguments: dict | None = None) -> bool:
-    """REPL 交互确认门：打印待执行操作，等用户 y/N（默认 N——安全侧失配）。"""
+    """REPL 交互确认门：打印待执行操作，等用户 y/N（默认 N——安全侧失配）。
+    name/arguments 是 v0.18 缝加宽带进来的，M1 CLI 不消费——富化挂账 M2。"""
     print(f"\n[confirm] Agent 请求执行：{description}")
     answer = input("           允许吗? (y/N) ").strip().lower()
     return answer in {"y", "yes"}
@@ -872,21 +873,30 @@ def parse_tool_arguments(raw) -> tuple[dict, str | None]:
 
 def approval_preview(name: str, arguments: dict) -> str:
     """审批面板的预览文本（v0.18 spec §5.2）：write_file 产出 unified
-    diff（旧内容现场读，读不到按新文件），bash 产出命令原文，其余工具
-    产出参数 JSON。M1 只由 web 模态消费；CLI 接入挂账 M2。"""
+    diff（旧内容现场读；盘上无文件才算新文件——diff 为空但文件在是
+    原样重写/仅行尾差异，如实说，不许谎称新文件），bash 产出命令原文，
+    其余工具产出参数 JSON。M1 只由 web 模态消费；CLI 接入挂账 M2。"""
     if name == "write_file":
         path = str(arguments.get("path", ""))
         new = str(arguments.get("content", ""))
+        p = _resolve_path(path)
+        exists = p.exists()
         old = ""
         try:
-            old = _resolve_path(path).read_text(encoding="utf-8", errors="replace")
+            old = p.read_text(encoding="utf-8", errors="replace") if exists else ""
         except OSError:
-            pass
+            old = ""
         diff = "\n".join(difflib.unified_diff(
             old.splitlines(), new.splitlines(),
             fromfile=f"{path}（现内容）", tofile=f"{path}（将写入）",
             lineterm=""))
-        return diff if diff.strip() else f"{path}（新文件，{len(new)} 字符）"
+        if diff.strip():
+            return diff
+        if not exists:
+            # 真·新文件：盘上无此文件（OSError 兜底也算读不到 → 按新文件）
+            return f"{path}（新文件，{len(new)} 字符）"
+        # diff 为空但文件存在：原样重写或仅行尾差异——如实说，别谎称新文件
+        return f"{path}（覆盖现有文件，内容无变化或仅行尾差异）"
     if name == "bash":
         return str(arguments.get("command", ""))
     return json.dumps(arguments, ensure_ascii=False, indent=2)
@@ -897,8 +907,9 @@ def execute_tool(name: str, arguments: dict, confirm=None,
     """根据工具名执行对应函数；write/execute 权限先过确认门。
 
     confirm 参数：确认回调 (description, name, arguments) -> bool（v0.18
-    加宽：后两个参数带默认值，旧的单参回调不受影响）。生产入口不传即走
-    REPL 交互（_default_confirm）；单测传入假回调即可覆盖允许/拒绝两条
+    加宽为三参位置调用；自带实现带默认值所以函数声明兼容，但外部旧单参
+    回调会 TypeError——须补默认参数或 *args）。生产入口不传即走 REPL
+    交互（_default_confirm）；单测传入假回调即可覆盖允许/拒绝两条
     路径。"唯一收口 + 回调注入"也是 7.6 Extensions approval 钩子的原型位。
 
     allowed_tools（v0.6）：当前角色可用的工具集合；None = 不限（主 Agent）。

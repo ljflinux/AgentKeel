@@ -122,7 +122,8 @@ def _repl_confirm(description: str, name: str = "", arguments: dict | None = Non
     唯一差异是读输入前进入 lineedit.suspended()：任务执行期的双击 ESC
     监听线程占着终端（Windows 抢控制台缓冲 / POSIX cbreak 无行缓冲），
     不让路的话用户敲的 y/Enter 会被监听线程吞掉。确认门是执行期唯一的
-    交互时刻，这是两套 stdin 读者的会合点。EOF 视为拒绝（安全侧）。"""
+    交互时刻，这是两套 stdin 读者的会合点。EOF 视为拒绝（安全侧）。
+    name/arguments 是 v0.18 缝加宽带进来的，M1 CLI 不消费——富化挂账 M2。"""
     print(f"\n[confirm] Agent 请求执行：{description}")
     with lineedit.suspended():
         try:
