@@ -5,7 +5,10 @@
   .mcp.json 的子进程与扩展目录）
 - provider 走 localhost 端点（免 key）；client/cfg 不会被真调用
   （run_turn 一律 monkeypatch）
-- tools.set_interactive_confirm 还原为用例前原值（现恒为 None）
+- tools 组（_interactive_confirm / _approve_override）save/restore——
+  Task 11 起 build_state 注册 WebConfirm（绑死 state、600s 超时），
+  allow_all 用例还会写会话档；残留会让其他套件后续 execute 级调用
+  挂死在 Event.wait
 - console.set_spinner_enabled 还原 True（build_state 关门）
 - compaction._hk_* / provider._PROFILES / subagent._* 逐项 save/restore
   （build_state 装配会改写这三处模块级全局，残留会打红 v12 等套件）
@@ -56,6 +59,7 @@ def web(monkeypatch):
     # override=False，init_profiles 稳落单档案路径（base_url=127.0.0.1:9）
     monkeypatch.setenv("LLM_PROFILES", "")
     saved_confirm = tools._interactive_confirm
+    saved_override = tools._approve_override
     saved_hk = (compaction._hk_client, compaction._hk_cfg)
     saved_profiles = (provider._PROFILES, provider._CURRENT)
     saved_ctx = (subagent._client, subagent._cfg,
@@ -66,6 +70,12 @@ def web(monkeypatch):
         yield 前抛则 yield 后清理一行不执行，必须 except 兜）。"""
         console.set_spinner_enabled(True)   # build_state 关的全局门还原（防文件排序泄漏）
         tools.set_interactive_confirm(saved_confirm)
+        tools._approve_override = saved_override
+        # tools 组自我执法：断言还原到基线（None）——跨文件泄漏在此处红，
+        # 而不是让后续套件的 execute 级调用挂死在残留 WebConfirm 的
+        # Event.wait(600s) 上
+        assert (tools._interactive_confirm is None
+                and tools._approve_override is None)
         # build_state 经 set_housekeeping / init_profiles / set_context 改写
         # 三处模块级全局，必须 save/restore（v14 套件同款纪律）：家务档残留
         # 有实证前科——v12 的 /archive 用例传入自己的假 client，却被残留
@@ -272,3 +282,115 @@ def test_turn_budget_update_accumulates(web, monkeypatch):
     assert len(budget) == 1 and budget[0]["data"].get("turn_id")
     body = client.get("/api/state").json()
     assert body["cum_prompt"] == 10 and body["cum_completion"] == 5
+
+
+# ─── Task 11：审批 — WebConfirm + POST /api/approve/{req_id}（spec §5.2）───
+# 真实 execute_tool 链（bash 真子进程，cmd shell=True 下 echo 可用）：
+# 自建 WebConfirm 实例走 set_interactive_confirm 注册位，与端点经
+# state.pending_confirm 天然同源。deny/timeout 文案断言子串已对
+# tools.py 实际拒绝文案（"用户拒绝了本次 ..."）实证。
+
+def _fake_emit_capture(state):
+    captured = []
+    state.current_emit = lambda t, d: captured.append((t, d))
+    return captured
+
+def test_approval_allow_flow(web):
+    state, client = web
+    # 默认档即要确认：_approve_override=None + bash 是 execute 级（tools.py 四态判定）
+    captured = _fake_emit_capture(state)
+    confirm = webserver.WebConfirm(state, timeout_s=2.0)
+    tools.set_interactive_confirm(confirm)
+    results = []
+    def call_tool():
+        results.append(tools.execute_tool(
+            "bash", {"command": "echo hi"}))
+    t = threading.Thread(target=call_tool, daemon=True)
+    t.start()
+    time.sleep(0.3)
+    req_id = state.pending_confirm.req_id
+    r = client.post(f"/api/approve/{req_id}", json={"decision": "allow"})
+    assert r.status_code == 200
+    t.join(3.0)
+    assert "hi" in results[0]
+    types = [x[0] for x in captured]
+    assert types == ["approval_requested", "approval_resolved"]
+    assert captured[0][1]["diff_preview"] == "echo hi"
+    assert captured[1][1]["decision"] == "allow"
+
+def test_approval_deny_blocks(web, monkeypatch):
+    state, client = web
+    captured = _fake_emit_capture(state)
+    confirm = webserver.WebConfirm(state, timeout_s=2.0)
+    tools.set_interactive_confirm(confirm)
+    results = []
+    def call_tool():
+        results.append(tools.execute_tool("bash", {"command": "echo no"}))
+    t = threading.Thread(target=call_tool, daemon=True)
+    t.start()
+    time.sleep(0.3)
+    client.post(f"/api/approve/{state.pending_confirm.req_id}",
+                json={"decision": "deny"})
+    t.join(3.0)
+    assert "[安全拦截]" not in results[0]      # deny = 工具没跑
+    assert "已拒绝" in results[0] or "拒绝" in results[0]
+
+def test_approval_allow_all_sets_session_level(web, monkeypatch):
+    state, client = web
+    _fake_emit_capture(state)
+    confirm = webserver.WebConfirm(state, timeout_s=2.0)
+    tools.set_interactive_confirm(confirm)
+    t = threading.Thread(target=lambda: tools.execute_tool(
+        "bash", {"command": "echo a"}), daemon=True)
+    t.start()
+    time.sleep(0.3)
+    r = client.post(f"/api/approve/{state.pending_confirm.req_id}",
+                    json={"decision": "allow_all"})
+    t.join(3.0)
+    assert tools._approve_override == "all"     # I9 会话档生效
+    try:
+        # 后续 execute 级调用免确认（不再触发 approval_requested）
+        assert "b" in tools.execute_tool("bash", {"command": "echo b"})
+    finally:
+        tools.set_auto_approve(None)            # 还原（conftest 不清这个；finally 防断言失败泄漏到后续用例）
+
+def test_approval_timeout_denies(web):
+    state, client = web
+    captured = _fake_emit_capture(state)
+    confirm = webserver.WebConfirm(state, timeout_s=0.2)
+    tools.set_interactive_confirm(confirm)
+    results = []
+    t = threading.Thread(target=lambda: results.append(
+        tools.execute_tool("bash", {"command": "echo t"})), daemon=True)
+    t.start()
+    t.join(5.0)
+    assert results and "拒绝" in results[0]     # 超时从严 = deny
+    assert captured[-1][0] == "approval_resolved"   # 超时照发决议事件（spec §5.2）
+    assert captured[-1][1]["decision"] == "timeout"
+
+def test_approval_state_reprojection(web):
+    state, client = web
+    captured = _fake_emit_capture(state)
+    confirm = webserver.WebConfirm(state, timeout_s=5.0)
+    tools.set_interactive_confirm(confirm)
+    t = threading.Thread(target=lambda: tools.execute_tool(
+        "bash", {"command": "echo p"}), daemon=True)
+    t.start()
+    time.sleep(0.3)
+    body = client.get("/api/state").json()
+    assert body["pending_approval"]["req_id"] == confirm.req_id
+    assert body["pending_approval"]["diff_preview"] == "echo p"
+    client.post(f"/api/approve/{confirm.req_id}", json={"decision": "deny"})
+    t.join(3.0)
+
+def test_approve_unknown_or_resolved_404_409(web):
+    state, client = web
+    assert client.post("/api/approve/deadbeef",
+                       json={"decision": "allow"}).status_code == 404
+    _fake_emit_capture(state)
+    confirm = webserver.WebConfirm(state, timeout_s=5.0)
+    confirm._begin("bash(command='x')", "bash", {"command": "x"})
+    client.post(f"/api/approve/{confirm.req_id}", json={"decision": "deny"})
+    r2 = client.post(f"/api/approve/{confirm.req_id}",
+                     json={"decision": "allow"})
+    assert r2.status_code == 409                # 已决议

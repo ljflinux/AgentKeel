@@ -52,6 +52,56 @@ class AppState:
     cum_completion: int = 0
 
 
+class WebConfirm:
+    """审批模态的服务端半边（spec §5.2）：emit approval_requested →
+    Event.wait(timeout_s) → POST /api/approve 回填。经
+    tools.set_interactive_confirm 注册进既有确认链（confirm 缝优先级
+    第二位：显式 confirm 参数 > _interactive_confirm 注册位 >
+    _default_confirm 兜底），react/subagent 的 execute_tool 调用零改动触达。"""
+
+    def __init__(self, state: "AppState", timeout_s: float = 600.0):
+        self._state = state
+        self._timeout_s = timeout_s
+        self._event = threading.Event()
+        self._decision = None
+        self._meta = None
+        self.req_id = ""
+
+    def _begin(self, description: str, name: str, arguments: dict) -> None:
+        self.req_id = uuid.uuid4().hex[:8]
+        self._meta = {"req_id": self.req_id, "name": name,
+                      "arguments": arguments,
+                      "diff_preview": tools.approval_preview(name, arguments),
+                      "description": description}
+        self._decision = None
+        self._event.clear()
+        self._state.pending_confirm = self
+        emit = self._state.current_emit
+        if emit:
+            emit("approval_requested", dict(self._meta))
+
+    def __call__(self, description: str, name: str = "",
+                 arguments: dict | None = None) -> bool:
+        self._begin(description, name, arguments or {})
+        decided = self._event.wait(timeout=self._timeout_s)
+        if not decided:                     # 超时从严 = deny
+            self._decision = "timeout"
+        self._state.pending_confirm = None
+        emit = self._state.current_emit
+        if emit:
+            emit("approval_resolved", {"req_id": self.req_id,
+                                       "decision": self._decision})
+        return self._decision in ("allow", "allow_all")
+
+    def resolve(self, decision: str) -> None:
+        self._decision = decision
+        self._event.set()
+
+    def snapshot(self) -> dict:
+        """断线重连的 /api/state 重投影（spec §5.2）。"""
+        return dict(self._meta) if self._meta else None
+
+
 def build_state() -> AppState:
     """装配（spec §3.3）：与 REPL 同序列，跳过三个交互件。另如实点名三处
     M1 豁免（后人勿当漏装配修）：extensions 的 session_start/end 钩子不
@@ -75,7 +125,7 @@ def build_state() -> AppState:
     mcp.load_tools()
     state = AppState(bus=EventBus(), history=[], session_id=session_id,
                      client=client, cfg=cfg, max_iter=max_iter)
-    tools.set_interactive_confirm(None)   # 先清 CLI 残留；Task 11 换 WebConfirm
+    tools.set_interactive_confirm(WebConfirm(state))   # 审批模态注册进确认缝（spec §5.2）
     return state
 
 
@@ -220,6 +270,27 @@ def create_app(state: AppState) -> FastAPI:
                                   args=(state, req.message, turn_id, emit))
         worker.start()
         return {"turn_id": turn_id}
+
+    class DecisionRequest(BaseModel):
+        decision: str
+
+    @app.post("/api/approve/{req_id}")
+    def api_approve(req_id: str, body: DecisionRequest):
+        # 单一事实源：审批在途单就是 state.pending_confirm（WebConfirm._begin
+        # 写入、决议后清空）——投影与决议同源，测试自建局部实例也走同一通道。
+        # 两态分界：挂起中重复决议 → 409（resolve 不清 pending，等待线程在场）；
+        # worker 收尾清空 pending 后同 req_id 重放 → 404（请求已不存在）。
+        c = state.pending_confirm
+        if c is None or c.req_id != req_id:
+            raise HTTPException(404, "没有这个待审批请求")
+        if body.decision not in ("allow", "deny", "allow_all"):
+            raise HTTPException(422, "decision 只许 allow/deny/allow_all")
+        if c._event.is_set():
+            raise HTTPException(409, "该请求已决议")
+        if body.decision == "allow_all":
+            tools.set_auto_approve("all")      # I9：会话档，四态判定生效
+        c.resolve(body.decision)
+        return {"ok": True}
 
     return app
 
