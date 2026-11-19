@@ -413,6 +413,9 @@ def test_react_emits_event_sequence(monkeypatch):
     assert events_log[-1][1]["text"] == "结论"
     # budget 累计：第二次 budget_update 的 cum_prompt >= 第一次
     assert events_log[5][1]["cum_prompt"] >= events_log[1][1]["prompt"]
+    # est 布尔：第一轮 usage 缺失走估算回退，第二轮真值不计 est
+    assert events_log[1][1]["est"] is True
+    assert events_log[5][1]["est"] is False
 
 def test_react_without_emitter_uses_non_stream(monkeypatch):
     """emitter=None（CLI）：零事件、零流式——chat_completion_stream 一旦
@@ -453,3 +456,33 @@ def test_react_cancel_mid_stream(monkeypatch):
     assert react.run_react("输入", None, _mk_cfg(), max_iterations=3,
                            emitter=lambda t, d: log.append((t, d)),
                            cancel_check=lambda: False) is None
+
+def test_react_cancel_during_tool_loop(monkeypatch):
+    """spec §6 第二检查点：工具循环头部。用户按下停止后，已排队的
+    兄弟工具一个都不许执行——检查点在首个工具前拦截，走 _interrupt
+    部分文本分支。execute_tool 哨兵把"零执行"变成硬断言（检查点被
+    摘掉时哨兵先炸，本测试即红——它是承重钉不是摆设）。"""
+    def fake_stream_two_tools(client, cfg, messages, tools=None, on_delta=None,
+                              should_cancel=None, **kw):
+        if on_delta: on_delta("半截")
+        tcs = [NS(id="c1", type="function",
+                  function=NS(name="list_dir", arguments="{}")),
+               NS(id="c2", type="function",
+                  function=NS(name="bash", arguments='{"command":"echo hi"}'))]
+        return NS(choices=[NS(message=NS(role="assistant", content=None,
+                                         reasoning_content=None,
+                                         tool_calls=tcs))], usage=None)
+    monkeypatch.setattr(react, "chat_completion_stream", fake_stream_two_tools)
+    monkeypatch.setattr(react, "maybe_compact", lambda client, cfg, messages: messages)
+    def sentinel_tool(*a, **k):
+        raise AssertionError("取消后不应执行任何工具")
+    monkeypatch.setattr(react, "execute_tool", sentinel_tool)
+    log = []
+    answer = react.run_react("输入", None, _mk_cfg(), max_iterations=3,
+                             emitter=lambda t, d: log.append((t, d)),
+                             cancel_check=lambda: True)
+    assert answer == "半截\n\n（用户中断）"
+    types = [t for t, _ in log]
+    assert "tool_call_started" not in types
+    assert "tool_call_finished" not in types
+    assert log[-1][0] == "message_done" and "（用户中断）" in log[-1][1]["text"]

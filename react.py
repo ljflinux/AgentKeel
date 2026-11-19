@@ -233,6 +233,10 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
                 prompt = provider.estimate_messages_tokens(messages[:-1])
                 completion = provider.estimate_tokens(
                     getattr(message, "content", "") or "")
+            # completion 缺失防护（v0.18 patch）：部分端点 usage 只报
+            # prompt——其余字段走 getattr 兜底，独 completion 直接进累加
+            # 算术，None 会 TypeError。prompt 到这里必非 None（真值或 est）
+            completion = completion or 0
             cum_prompt += prompt
             cum_completion += completion
             _emit("budget_update", {"prompt": prompt, "cached": cached,
@@ -295,12 +299,16 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
                                                   result, name)
                 except extensions.ExtensionBlock as e:
                     result = f"[扩展拦截] {e.reason}"
-                # ok 判据是前缀启发（v0.18）：execute_tool 的各拒绝/失败
-                # 文案都以这些前缀开头——"错误："（未知工具/无权）、
-                # "[安全拦截]"（内核危险命令层）、"[扩展拦截]"（扩展 block）、
-                # "用户拒绝"（确认门拒绝）、"工具 "（运行期失败的
-                # "工具 {name} 执行失败"）。误报漏报只影响面板颜色，不
-                # 影响回模型的事实
+                # ok 判据是前缀启发（v0.18）——覆盖面有限，别当完备判定：
+                # 元组可靠命中的只有两族：确定性拒绝（"错误："未知工具/
+                # 无权、"[安全拦截]"内核危险命令层、"[扩展拦截]"扩展
+                # block、"用户拒绝"确认门拒绝）与 execute_tool 外层包装
+                #（"工具 {name} 执行失败"）。各工具自捕异常的"××失败："
+                # 族（tools.py：Tavily 搜索失败 / 和风天气接口返回错误 /
+                # 和风天气查询失败 / 列目录失败 / 读取文件失败 / 写入失败 /
+                # 命令执行失败 / 未找到城市）**不命中前缀 → 运行期失败在
+                # 面板上假绿（ok=True）**。误报只影响面板颜色，不影响回
+                # 模型的事实（result 原样回传）；归一化收口挂账 Task 14
                 _emit("tool_call_finished", {
                     "call_index": call_index, "name": name,
                     "ok": not result.startswith(
