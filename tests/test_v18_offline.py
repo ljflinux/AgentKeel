@@ -494,10 +494,12 @@ import agent
 def test_plan_kernel_emits_phase_and_step_events(monkeypatch):
     plan = [{"id": 1, "task": "查"}, {"id": 2, "task": "写"}]
     monkeypatch.setattr(agent, "create_plan", lambda *a, **k: list(plan))
-    monkeypatch.setattr(agent, "_execute_subtask_verbose",
-                        lambda client, cfg, goal, p, cid, max_iter=20,
-                        emitter=None, cancel_check=None, counter=None:
-                        f"步骤{cid}产出")
+    counters = []
+    def fake_exec(client, cfg, goal, p, cid, max_iter=20, emitter=None,
+                  cancel_check=None, counter=None):
+        counters.append(counter)        # M1：捕获各步骤拿到的计数器
+        return f"步骤{cid}产出"
+    monkeypatch.setattr(agent, "_execute_subtask_verbose", fake_exec)
     monkeypatch.setattr(agent, "synthesize",
                         lambda client, cfg, goal, p: "综合结论")
     log = []
@@ -512,13 +514,18 @@ def test_plan_kernel_emits_phase_and_step_events(monkeypatch):
     assert log[1][1]["steps"] == [{"id": 1, "task": "查"}, {"id": 2, "task": "写"}]
     assert log[0][1]["phase"] == "planning"
     assert log[-2][1]["phase"] == "synthesizing"
+    assert counters[0] is counters[1]   # 共享计数器：call_index 跨步骤连续
 
 def test_plan_kernel_cancel_between_steps(monkeypatch):
+    """首步边界取消：cancel_check 恒 True 在第一个检查点命中——
+    _execute 未被触碰、synthesize 未到达，返回 None 且事件侧只有
+    planning 两事件、无 message_done。（非首步边界 / 步骤内 / 工具
+    循环的取消由后三个测试分钉。）"""
     plan = [{"id": 1, "task": "查"}, {"id": 2, "task": "写"}]
     monkeypatch.setattr(agent, "create_plan", lambda *a, **k: list(plan))
     def fake_exec(client, cfg, goal, p, cid, max_iter=20, emitter=None,
                   cancel_check=None, counter=None):
-        return None                     # 步骤内取消的信号
+        return None                     # 首检查点先命中，本假体实际不会执行
     monkeypatch.setattr(agent, "_execute_subtask_verbose", fake_exec)
     monkeypatch.setattr(agent, "synthesize",
                         lambda *a, **k: "不应到达")
@@ -526,3 +533,62 @@ def test_plan_kernel_cancel_between_steps(monkeypatch):
     answer = agent.run_agent("目标", None, None, cancel_check=lambda: True,
                              emitter=lambda t, d: log.append((t, d)))
     assert answer is None               # 取消 = None，事件侧不会有 message_done
+    assert [t for t, _ in log] == ["phase_started", "plan_created"]
+
+
+def test_plan_kernel_cancel_between_steps_midway(monkeypatch):
+    """步骤间检查点在非首步触发：步骤 1 完成，步骤 2 被拦——零 step 事件、
+    零 message_done（兑现"取消不发收尾事件"的注释）。"""
+    plan = [{"id": 1, "task": "查"}, {"id": 2, "task": "写"}]
+    monkeypatch.setattr(agent, "create_plan", lambda *a, **k: list(plan))
+    monkeypatch.setattr(agent, "_execute_subtask_verbose", lambda *a, **k: "步骤1产出")
+    monkeypatch.setattr(agent, "synthesize", lambda *a, **k: "不应到达")
+    flips = iter([False, True, True])
+    log = []
+    answer = agent.run_agent("目标", None, None, cancel_check=lambda: next(flips),
+                             emitter=lambda t, d: log.append((t, d)))
+    assert answer is None
+    assert [t for t, _ in log] == ["phase_started", "plan_created",
+                                   "step_started", "step_finished"]
+    assert "message_done" not in [t for t, _ in log]
+
+
+def test_plan_kernel_cancel_in_step(monkeypatch):
+    """步骤内取消传播：cancel_check 恒 False，None 只能来自 _execute 的
+    取消出口——钉 run_agent 对步骤内 None 的短路（:106-110）。"""
+    plan = [{"id": 1, "task": "查"}, {"id": 2, "task": "写"}]
+    monkeypatch.setattr(agent, "create_plan", lambda *a, **k: list(plan))
+    monkeypatch.setattr(agent, "_execute_subtask_verbose", lambda *a, **k: None)
+    monkeypatch.setattr(agent, "synthesize", lambda *a, **k: "不应到达")
+    log = []
+    answer = agent.run_agent("目标", None, None, cancel_check=lambda: False,
+                             emitter=lambda t, d: log.append((t, d)))
+    assert answer is None
+    assert [t for t, _ in log] == ["phase_started", "plan_created", "step_started"]
+
+
+def test_plan_kernel_cancel_in_tool_loop(monkeypatch):
+    """_execute 工具循环头检查点（生产中最真实的取消线——用户在子任务
+    磨 20 轮工具循环时按停止，命中的正是这一行）。剧本客户端回一个
+    tool_call 决策（guard 套件同款形态），cancel_check 命中 → 返回
+    None，哨兵工具一次都不跑，零工具事件。"""
+    def fake_chat(client, cfg, messages, tools=None, **kw):
+        tc = NS(id="c1", type="function",
+                function=NS(name="list_dir", arguments="{}"))
+        return NS(choices=[NS(message=NS(role="assistant", content=None,
+                                         tool_calls=[tc]))], usage=None)
+    monkeypatch.setattr(agent, "chat_completion", fake_chat)
+    def sentinel_tool(*a, **k):
+        raise AssertionError("取消后不应执行任何工具")
+    monkeypatch.setattr(agent, "execute_tool", sentinel_tool)
+    subtasks = [{"id": 1, "task": "查", "status": "in_progress", "output": ""}]
+    log = []
+    answer = agent._execute_subtask_verbose(
+        None, _mk_cfg(), "总目标", subtasks, 1, max_iter=3,
+        emitter=lambda t, d: log.append((t, d)),
+        cancel_check=lambda: True)
+    assert answer is None
+    types = [t for t, _ in log]
+    assert "tool_call_started" not in types
+    assert "tool_call_finished" not in types
+    assert log == []                    # 检查点先于首个工具事件
