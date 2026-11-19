@@ -130,6 +130,7 @@ class Spinner:
 
     TTY 终端：后台线程每 0.1s 重写一行「帧符 + 文本 + (Ns)」；
     非 TTY：进入时打印一次静态行，退出无输出（重定向/测试安全）。
+    禁用（set_spinner_enabled(False)，web 模式）：零打印零线程。
     """
 
     # braille 转轮帧（utf-8 终端）/ ASCII 兜底帧（GBK 等旧编码控制台——

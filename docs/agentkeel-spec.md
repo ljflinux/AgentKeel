@@ -1005,4 +1005,5 @@ save/restore（tests/test_v13_3_offline.py 的 _capture_startup 是
 | 24 | manager（sessions/_routes） | mcp | load_tools 建 / call_tool 读 / shutdown 清（_reset_for_test 同款收口） | /mcp 投影、tools/call 路由 | 模块级单例 MCPManager（mcp.py:499）；failed server 留册供 /mcp 显示原因（v0.15） |
 | 25 | ext_api | mcp | 模块级建一次 ExtensionAPI("mcp")，load_tools 经其 register_tool 落笔三表 | /status 工具来源标签 | 门面与 manager 成对；写的即第 8 行三表（v0.15） |
 | 26 | _override | router | set_mode（/route 处理器；"auto" 由处理器映射为 None 清挡） | effective_route_mode()（route() 与启动面板同源消费） | 手动挡：None=未指定（env/默认档决定）；优先级 _override > ROUTE_MODE > react 默认档（v0.16 建立；v0.17 patch 默认档 auto→react，auto 降为显式选择） |
+| 27 | _spinner_enabled | console | set_spinner_enabled（webserver 启动时关，Task 8） | Spinner.__enter__ 总闸 | web 模式零行内动画（worker 线程与 uvicorn 日志共用 stdout）；测试直改+还原（v0.18） |
 
