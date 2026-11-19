@@ -113,3 +113,18 @@ def test_close_on_full_queue_does_not_raise():
     sub = Subscriber(maxsize=1)
     sub.offer({"type": "turn_done", "seq": 1, "ts": "", "data": {}})
     sub.close()      # 满队列 close 不抛（dead 标志兜底 pump 退出）
+
+def test_replay_overflow_never_dead_marks():
+    """回放溢出绝不标死订阅者（Fix 1 的直接回归钉）：在重放范围第 1001
+    条（恰越队列容量）放一条非 delta——旧实现经 offer() 走 dead 分支
+    把刚出生的订阅者标死（重连死循环），修复后截断 + resync。"""
+    bus = EventBus()
+    for _ in range(1002):
+        bus.publish("message_delta", {"i": 0})
+    bus.publish("turn_started", {})              # seq 1003 = 重放第 1001 条
+    for _ in range(999):
+        bus.publish("message_delta", {"i": 0})   # 补到 seq 2002，缓冲 = 3..2002
+    sub = bus.subscribe(last_seq=2)              # 需重放 2000 条 > 队列容量 1000
+    assert sub.dead is False                     # 回放积压绝不标死
+    assert sub.resync_needed is True             # 截断走 resync
+    assert sub.queue.qsize() == 1000
