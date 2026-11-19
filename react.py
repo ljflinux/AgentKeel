@@ -20,11 +20,13 @@ import time
 
 from compaction import maybe_compact
 from console import is_verbose
-from provider import chat_completion, fit_context
+from provider import (chat_completion, chat_completion_stream, fit_context,
+                      message_to_dict, StreamCancelled)
 from runtime import build_system_prompt
 from soul import Soul, max_subagent_depth, tools_for_soul
 from tools import TOOL_FUNCTIONS, TOOL_SCHEMA, execute_tool, parse_tool_arguments
 import extensions
+import provider
 
 
 def fmt_elapsed(seconds: float) -> str:
@@ -75,8 +77,9 @@ BUDGET_NUDGE = ("〔预算提示〕迭代预算只剩 3 轮（每一步都可能
 def run_react(user_input: str, client, cfg, max_iterations: int,
               soul: Soul | None = None,
               history: list[dict] | None = None,
-              depth: int = 0) -> str:
-    """运行 ReAct 循环，返回最终回答文本。
+              depth: int = 0,
+              emitter=None, cancel_check=None) -> str | None:
+    """运行 ReAct 循环，返回最终回答文本；中途取消且零输出时返回 None。
 
     参数：
         user_input     用户本轮输入
@@ -93,6 +96,16 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
                        由 delegate 按"父深度 + 1"传入。深度决定两件事——
                        工具表里有没有 delegate（I12 深度公式）、以及
                        花名册注不注入（有 delegate 才需要选人）
+        emitter        （v0.18）非 None = web 事件模式：LLM 走流式并按
+                       emitter(type_, data) 发事件（message_delta /
+                       message_done / budget_update / tool_call_started /
+                       tool_call_finished）；None = CLI 行为一字不变
+                       （非流式 + 零事件）
+        cancel_check   （v0.18）协作式取消探针：每个 chunk 消费前（经
+                       should_cancel 透传给 provider）与每个工具执行前
+                       各问一次；命中就地收尾——部分文本带"（用户中断）"
+                       标记返回，零文本返回 None。StreamCancelled 在本层
+                       捕获，绝不穿透到 worker 层（spec §6）
     """
     # Soul 参数化：同一份循环代码，不同的大脑与工具范围。
     # SubAgent 的 allowed_tools 在两处生效——schema 裁剪（模型看不到）
@@ -125,6 +138,24 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
     # 独立计时——嵌套派生时子层有自己的 started，不与父层混算
     started = time.monotonic()
     nudged = False   # v0.13.1 预算提示只注入一次
+    streamed: list[str] = []      # 流式累计（中断收尾要部分全文）
+    call_index = 0                # 工具调用序号（turn 内单调）
+    cum_prompt = 0
+    cum_completion = 0
+
+    def _emit(type_, data):
+        if emitter is not None:
+            emitter(type_, data)
+
+    def _interrupt():
+        """取消收尾（spec §6）：有部分文本 → message_done 带标记并返回；
+        零文本 → 返回 None。StreamCancelled 在本层捕获，不穿透。"""
+        partial = "".join(streamed)
+        if partial.strip():
+            text = partial + "\n\n（用户中断）"
+            _emit("message_done", {"text": text})
+            return text
+        return None
 
     for iteration in range(1, max_iterations + 1):
         # L3 压缩先行（v0.8）：估算用量超阈值时把中段历史摘要化——
@@ -165,12 +196,50 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
             messages = extensions.transform("before_llm_request", messages)
         except extensions.ExtensionBlock as e:
             return f"[扩展拦截] {e.reason}"
-        response = chat_completion(client, cfg, messages, tools=tool_schema)
-        message = response.choices[0].message
+        # LLM 调用双轨（v0.18，spec §7）：emitter 在场 = web 事件模式，
+        # 走流式并逐片发 message_delta；None = CLI，原非流式路径一字不变。
+        # 关键一步（两轨同责）：把 assistant 消息原样追加进历史——若它是
+        # 工具调用决策，后续 tool 消息要靠它携带的 tool_call_id 配对（I1）。
+        # 流式拼装出的 SimpleNamespace 不是 SDK 模型，回填前须转纯 dict
+        #（message_to_dict）；CLI 路径照旧原样 append SDK 消息
+        if emitter is not None:
+            try:
+                response = chat_completion_stream(
+                    client, cfg, messages, tools=tool_schema,
+                    on_delta=lambda t: (streamed.append(t),
+                                        _emit("message_delta", {"text": t})),
+                    should_cancel=cancel_check)
+            except StreamCancelled:
+                return _interrupt()   # 取消就地收尾（spec §6）：部分文本带标记返回 / 零文本 None
+            message = response.choices[0].message
+            messages.append(message_to_dict(message))
+        else:
+            response = chat_completion(client, cfg, messages, tools=tool_schema)
+            message = response.choices[0].message
+            messages.append(message)
 
-        # 关键一步：把 assistant 消息原样追加进历史。
-        # 若它是工具调用决策，后续 tool 消息要靠它携带的 tool_call_id 配对（I1）
-        messages.append(message)
+        # 预算事件（spec §4.2）：usage 在场发真值，缺失回退本地估算
+        # （est=True，估算宁高勿低的口径不变）。家务调用（压缩摘要）不
+        # 经过这里，天然不发预算事件。此时 assistant 消息已 append 到
+        # 队尾，估算 prompt 用 messages[:-1]（只算输入侧）
+        if emitter is not None:
+            usage = getattr(response, "usage", None)
+            prompt = getattr(usage, "prompt_tokens", None) if usage else None
+            completion = getattr(usage, "completion_tokens", None) if usage else None
+            details = getattr(usage, "prompt_tokens_details", None) if usage else None
+            cached = getattr(details, "cached_tokens", None) if details else None
+            est = prompt is None
+            if est:
+                prompt = provider.estimate_messages_tokens(messages[:-1])
+                completion = provider.estimate_tokens(
+                    getattr(message, "content", "") or "")
+            cum_prompt += prompt
+            cum_completion += completion
+            _emit("budget_update", {"prompt": prompt, "cached": cached,
+                                    "completion": completion,
+                                    "cum_prompt": cum_prompt,
+                                    "cum_completion": cum_completion,
+                                    "est": est})
 
         # 没有工具调用 = 模型认为信息够了，给出最终回答 → 循环出口。
         # content 兜底：部分模型会返回 content=None（违反 I7 非空回答），
@@ -179,7 +248,9 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
             # v0.10 完成总结：几轮迭代、烧了多久——观测性的出口侧对账
             print(f"  [done] {iteration} 轮迭代 · "
                   f"耗时 {fmt_elapsed(time.monotonic() - started)}")
-            return message.content or "（模型本次返回了空回答，请重试或换个问法。）"
+            answer = message.content or "（模型本次返回了空回答，请重试或换个问法。）"
+            _emit("message_done", {"text": answer})
+            return answer
 
         # v0.10 进度显示：n/max + 已耗时 + 进度条（分母 max_iterations，
         # 见 _progress_bar 的说明）。安静模式（v0.11）整行折叠——每轮
@@ -194,12 +265,23 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
         # 逐个执行工具并以 tool 角色回填。
         # tool_call_id 是调用与结果的配对凭证——顺序可以乱，配对不能断（I1）
         for tool_call in message.tool_calls:
+            # 协作式取消检查点（v0.18，spec §6）：每个工具执行前问一次——
+            # 命中则与流式路径同款就地收尾（部分文本带标记 / 零文本 None）
+            if cancel_check is not None and cancel_check():
+                return _interrupt()
+            call_index += 1
+            t0 = time.monotonic()
             # 参数解析防护：畸形/截断的 JSON 不崩循环，作为 tool 结果反馈给模型
             args, parse_error = parse_tool_arguments(tool_call.function.arguments)
             if parse_error:
                 result = parse_error
             else:
                 name = tool_call.function.name
+                # tool_call_started 先于扩展改写发射（v0.18）：arguments
+                # 是模型原始入参（"模型发起的调用"口径），不是扩展改写后
+                # 的形态——web 面板展示的是"模型想干什么"，别当 bug"修"
+                _emit("tool_call_started", {"call_index": call_index,
+                                            "name": name, "arguments": args})
                 # tool_call / after_tool_result 钩子（v0.9）：确认门**之前**
                 # 给扩展拦截/改写入参的机会（被 block 的操作不弹确认框）；
                 # 结果在 L1 截断**之后**再过一道扩展（脱敏/审计/改写）。
@@ -213,6 +295,18 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
                                                   result, name)
                 except extensions.ExtensionBlock as e:
                     result = f"[扩展拦截] {e.reason}"
+                # ok 判据是前缀启发（v0.18）：execute_tool 的各拒绝/失败
+                # 文案都以这些前缀开头——"错误："（未知工具/无权）、
+                # "[安全拦截]"（内核危险命令层）、"[扩展拦截]"（扩展 block）、
+                # "用户拒绝"（确认门拒绝）、"工具 "（运行期失败的
+                # "工具 {name} 执行失败"）。误报漏报只影响面板颜色，不
+                # 影响回模型的事实
+                _emit("tool_call_finished", {
+                    "call_index": call_index, "name": name,
+                    "ok": not result.startswith(
+                        ("错误", "[安全拦截]", "[扩展拦截]", "用户拒绝", "工具 ")),
+                    "duration_ms": int((time.monotonic() - t0) * 1000),
+                    "result": result})
             # 工具结果行（v0.11 分叉）：详细模式 = 完整参数 + 结果全文
             #（教学观测面——"模型看到了什么"一屏可见）；安静模式 = 只打
             # 工具名 + 参数摘要 + 耗时，**结果正文不上屏**——几十页的
@@ -233,4 +327,5 @@ def run_react(user_input: str, client, cfg, max_iterations: int,
     # 兜底出口：给显式失败文案而不是静默返回 None（不变量 I4）
     print(f"  [done] 达到 {max_iterations} 轮上限 · "
           f"耗时 {fmt_elapsed(time.monotonic() - started)}")
+    _emit("message_done", {"text": BUDGET_EXHAUSTED})
     return BUDGET_EXHAUSTED

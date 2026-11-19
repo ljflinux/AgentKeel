@@ -361,3 +361,95 @@ def test_approval_preview_write_file_same_content_not_new_file(tmp_path, monkeyp
                                {"path": "same.txt", "content": "same\n"})
     assert "新文件" not in preview
     assert "覆盖现有文件" in preview
+
+
+# ══ react 内核事件注入（v0.18 GUI M1 Task 5）═════════════════════════════
+import react
+# chat_completion_stream / StreamCancelled 已在本文件 Task 3 区块 import，
+# 直接复用（勿重复 import——同一名字二次绑定只是噪音）
+
+def _stream_script_reply(content):
+    return [[_chunk(_d(content=content))]]
+
+def _mk_cfg():
+    return NS(provider="test", model="fake", context_window=100000,
+              timeout=None, stream_usage=True)
+
+def test_react_emits_event_sequence(monkeypatch):
+    """turn 内事件全集一次跑通：两轮 LLM——第一轮回 tool_calls，第二轮
+    回纯文本。期望事件类型序列 pin 死。"""
+    calls = {"n": 0}
+    def fake_stream(client, cfg, messages, tools=None, on_delta=None,
+                    should_cancel=None, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            if on_delta: on_delta("让我查")
+            tc = NS(index=0, id="c1", function=NS(name="list_dir", arguments="{}"))
+            return NS(choices=[NS(message=NS(role="assistant", content=None,
+                                             reasoning_content=None,
+                                             tool_calls=[NS(id="c1", type="function",
+                                                            function=NS(name="list_dir", arguments="{}"))]))],
+                      usage=None)
+        if on_delta: on_delta("结论")
+        return NS(choices=[NS(message=NS(role="assistant", content="结论",
+                                         reasoning_content=None, tool_calls=None))],
+                  usage=NS(prompt_tokens=10, completion_tokens=2,
+                           prompt_tokens_details=NS(cached_tokens=None)))
+    monkeypatch.setattr(react, "chat_completion_stream", fake_stream)
+    monkeypatch.setattr(react, "maybe_compact", lambda client, cfg, messages: messages)
+    events_log = []
+    answer = react.run_react("测试输入", None, _mk_cfg(), max_iterations=3,
+                             emitter=lambda t, d: events_log.append((t, d)))
+    assert answer == "结论"
+    types = [t for t, _ in events_log]
+    assert types == ["message_delta", "budget_update",
+                     "tool_call_started", "tool_call_finished",
+                     "message_delta", "budget_update",
+                     "message_done"]
+    started = events_log[2][1]
+    assert started["name"] == "list_dir" and started["call_index"] == 1
+    finished = events_log[3][1]
+    assert finished["duration_ms"] >= 0 and "result" in finished
+    assert events_log[-1][1]["text"] == "结论"
+    # budget 累计：第二次 budget_update 的 cum_prompt >= 第一次
+    assert events_log[5][1]["cum_prompt"] >= events_log[1][1]["prompt"]
+
+def test_react_without_emitter_uses_non_stream(monkeypatch):
+    """emitter=None（CLI）：零事件、零流式——chat_completion_stream 一旦
+    被触碰即 fail（哨兵），chat_completion 被正常调用。"""
+    def sentinel(*a, **k):
+        raise AssertionError("emitter=None 不应走流式路径")
+    def fake_non_stream(client, cfg, messages, tools=None, **kw):
+        msg = NS(role="assistant", content="直答", tool_calls=None)
+        return NS(choices=[NS(message=msg)], usage=None)
+    monkeypatch.setattr(react, "chat_completion_stream", sentinel)
+    monkeypatch.setattr(react, "chat_completion", fake_non_stream)
+    monkeypatch.setattr(react, "maybe_compact", lambda client, cfg, messages: messages)
+    log = []
+    answer = react.run_react("输入", None, _mk_cfg(), max_iterations=3,
+                             emitter=None)
+    assert answer == "直答"
+    assert log == []
+
+def test_react_cancel_mid_stream(monkeypatch):
+    """流式中途取消：部分文本 → message_done 带（用户中断）标记并返回；
+    零文本 → 返回 None。异常不穿透。"""
+    def fake_stream_cancel(client, cfg, messages, tools=None, on_delta=None,
+                           should_cancel=None, **kw):
+        on_delta("半截")
+        raise StreamCancelled("取消")
+    monkeypatch.setattr(react, "chat_completion_stream", fake_stream_cancel)
+    monkeypatch.setattr(react, "maybe_compact", lambda client, cfg, messages: messages)
+    log = []
+    answer = react.run_react("输入", None, _mk_cfg(), max_iterations=3,
+                             emitter=lambda t, d: log.append((t, d)),
+                             cancel_check=lambda: False)
+    assert answer == "半截\n\n（用户中断）"
+    assert log[-1][0] == "message_done" and "（用户中断）" in log[-1][1]["text"]
+    # 零输出取消
+    def fake_stream_cancel_silent(*a, **k):
+        raise StreamCancelled("取消")
+    monkeypatch.setattr(react, "chat_completion_stream", fake_stream_cancel_silent)
+    assert react.run_react("输入", None, _mk_cfg(), max_iterations=3,
+                           emitter=lambda t, d: log.append((t, d)),
+                           cancel_check=lambda: False) is None
