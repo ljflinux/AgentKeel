@@ -148,3 +148,145 @@ def test_spinner_gate_default_on(capsys):
     with console.Spinner("思考中"):
         pass
     assert "思考中" in capsys.readouterr().out
+
+
+# ══ provider 流式（v0.18 GUI M1 Task 3）══════════════════════════════════
+import httpx
+import openai
+from types import SimpleNamespace as NS
+
+import provider
+from provider import LLMUnavailableError, StreamCancelled, chat_completion_stream
+
+_CFG_STREAM = NS(provider="test", model="fake", context_window=1000,
+                 timeout=None, stream_usage=True)
+
+
+def _chunk(delta=None, usage=None):
+    return NS(choices=[NS(delta=delta if delta is not None else NS())], usage=usage)
+
+
+def _d(content=None, reasoning=None, tool_calls=None):
+    return NS(content=content, reasoning_content=reasoning, tool_calls=tool_calls)
+
+
+def _tc(index, id=None, name=None, arguments=None):
+    return NS(index=index, id=id,
+              function=NS(name=name, arguments=arguments))
+
+
+class FakeStreamClient:
+    """剧本客户端：每项是 chunk 列表或异常实例；记录每次 create 的 kwargs。"""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = 0
+        self.kwargs_log = []
+        self.chat = NS(completions=NS(create=self._create))
+
+    def _create(self, **kwargs):
+        self.calls += 1
+        self.kwargs_log.append(kwargs)
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        def _gen():
+            # 列表内的异常实例转 raise（模拟流中途断连）——直接 yield 出去
+            # 会被 _absorb_chunk 当 chunk 静默吞掉，"中途抛错"就表达不出来了
+            for c in step:
+                if isinstance(c, Exception):
+                    raise c
+                yield c
+        return _gen()                 # generator 有 .close()（真 SDK Stream 同款接口）
+
+
+def _bad_request():
+    req = httpx.Request("POST", "https://example.com/v1/chat/completions")
+    return openai.BadRequestError("stream_options 不支持",
+                                  response=httpx.Response(400, request=req),
+                                  body=None)
+
+
+def _conn_error():
+    req = httpx.Request("POST", "https://example.com/v1/chat/completions")
+    return openai.APIConnectionError(request=req)
+
+
+def test_stream_content_accumulates_in_order():
+    cli = FakeStreamClient([[_chunk(_d(content="你")), _chunk(_d(content="好"))]])
+    seen = []
+    r = chat_completion_stream(cli, _CFG_STREAM, [], on_delta=seen.append)
+    assert r.choices[0].message.content == "你好"
+    assert seen == ["你", "好"]
+
+def test_reasoning_stays_out_of_content():
+    cli = FakeStreamClient([[_chunk(_d(reasoning="思考"),),
+                             _chunk(_d(content="答案"))]])
+    seen = []
+    r = chat_completion_stream(cli, _CFG_STREAM, [], on_delta=seen.append)
+    assert r.choices[0].message.content == "答案"
+    assert r.choices[0].message.reasoning_content == "思考"
+    assert seen == ["答案"]          # 思考不进打字机
+
+def test_tool_calls_assembled_by_index():
+    cli = FakeStreamClient([[
+        _chunk(_d(tool_calls=[_tc(0, id="c1", name="bash", arguments="")])),
+        _chunk(_d(tool_calls=[_tc(0, arguments='{"comm')])),
+        _chunk(_d(tool_calls=[_tc(0, arguments='and":"ls"}')])),
+    ]])
+    r = chat_completion_stream(cli, _CFG_STREAM, [])
+    tc = r.choices[0].message.tool_calls[0]
+    assert tc.id == "c1" and tc.function.name == "bash"
+    assert tc.function.arguments == '{"command":"ls"}'
+    d = provider.message_to_dict(r.choices[0].message)
+    assert d["tool_calls"][0]["function"]["arguments"] == '{"command":"ls"}'
+
+def test_retry_before_first_token(monkeypatch):
+    monkeypatch.setattr(provider, "LLM_RETRY_WAIT", 0)   # 避免真睡 2s（test_provider_retry.py 同款惯例）
+    cli = FakeStreamClient([_conn_error(),
+                            [_chunk(_d(content="ok"))]])
+    r = chat_completion_stream(cli, _CFG_STREAM, [])
+    assert r.choices[0].message.content == "ok"
+    assert cli.calls == 2
+
+def test_no_retry_after_first_token():
+    cli = FakeStreamClient([[_chunk(_d(content="你")), _conn_error()]])
+    try:
+        chat_completion_stream(cli, _CFG_STREAM, [])
+        raise AssertionError("应当抛 LLMUnavailableError")
+    except LLMUnavailableError:
+        pass
+    assert cli.calls == 1            # 已有输出不重试
+
+def test_cancel_mid_stream_raises_stream_cancelled():
+    cli = FakeStreamClient([[_chunk(_d(content="a")),
+                             _chunk(_d(content="b")),
+                             _chunk(_d(content="c"))]])
+    flags = iter([False, True, True])
+    try:
+        chat_completion_stream(cli, _CFG_STREAM, [],
+                               should_cancel=lambda: next(flags))
+        raise AssertionError("应当抛 StreamCancelled")
+    except StreamCancelled:
+        pass
+
+def test_usage_present_and_absent():
+    usage = NS(prompt_tokens=10, completion_tokens=5,
+               prompt_tokens_details=NS(cached_tokens=3))
+    cli = FakeStreamClient([[_chunk(_d(content="x"), usage=usage)]])
+    r = chat_completion_stream(cli, _CFG_STREAM, [])
+    assert r.usage.prompt_tokens == 10
+    cli2 = FakeStreamClient([[_chunk(_d(content="x"))]])
+    r2 = chat_completion_stream(cli2, _CFG_STREAM, [])
+    assert r2.usage is None
+
+def test_include_usage_probe_downgrades_once():
+    def picky_create(**kwargs):
+        if "stream_options" in kwargs:
+            raise _bad_request()
+        return (c for c in [_chunk(_d(content="x"))])
+    cli = FakeStreamClient([])
+    cli.chat = NS(completions=NS(create=picky_create))
+    r = chat_completion_stream(cli, _CFG_STREAM, [])
+    assert r.choices[0].message.content == "x"
+    assert _CFG_STREAM.stream_usage is False   # 探测结果记进 cfg

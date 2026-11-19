@@ -29,6 +29,7 @@ import re
 import time
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 from dotenv import load_dotenv
 import openai
@@ -81,6 +82,8 @@ class ProviderConfig:
     model: str
     context_window: int    # 该模型的上下文窗口（token）
     timeout: float | None = None   # 【v0.9】单次调用超时秒数；None = SDK 默认 600s
+    stream_usage: bool = True     # 【v0.18】流式 usage 探测结果：端点拒收
+                                  # stream_options 时置 False，每档案每进程只探测一次
 
 
 def _infer_provider(base_url: str) -> str:
@@ -360,6 +363,24 @@ class LLMUnavailableError(RuntimeError):
     """
 
 
+# 瞬态错误清单（chat_completion 与 chat_completion_stream 共用——重试
+# 语义的单一事实源，两路各写一份必然漂移）
+_TRANSIENT_ERRORS = (openai.APIConnectionError,     # 断连/SSL 被掐/DNS 失败
+                     openai.APITimeoutError,        # SDK 读超时（默认 600s）
+                     openai.InternalServerError)    # 5xx 服务端故障
+
+
+def _raise_deterministic(e) -> None:
+    raise LLMUnavailableError(
+        f"LLM 调用被拒绝，未重试（{type(e).__name__}: {e}）") from e
+
+
+def _raise_exhausted(last_error) -> None:
+    raise LLMUnavailableError(
+        f"LLM 连续 {LLM_MAX_ATTEMPTS} 次调用失败"
+        f"（{type(last_error).__name__}: {last_error}）。请检查网络后重试。")
+
+
 def chat_completion(client, cfg, messages, tools=None, temperature=None,
                     max_tokens=None):
     """统一的 LLM 调用入口：打印进度 → 瞬态错误重试 → 失败翻译为领域异常。
@@ -433,9 +454,7 @@ def chat_completion(client, cfg, messages, tools=None, temperature=None,
                 else:
                     print(f"  [llm] {time.time() - started:.1f}s")
             return response
-        except (openai.APIConnectionError,        # 断连/SSL 被掐/DNS 失败
-                openai.APITimeoutError,            # SDK 读超时（默认 600s）
-                openai.InternalServerError) as e:  # 5xx 服务端故障
+        except _TRANSIENT_ERRORS as e:
             last_error = e
             if attempt < LLM_MAX_ATTEMPTS:
                 wait = LLM_RETRY_WAIT * attempt
@@ -445,12 +464,168 @@ def chat_completion(client, cfg, messages, tools=None, temperature=None,
             # 确定性错误（429 限流/余额不足、401 认证失败、参数错误）：
             # 重试无意义——立即翻译冒泡，快速失败比干等三次更有信息量
             #（本项目还靠 429 实证端点计费边界，见 SPEC AC4）
-            raise LLMUnavailableError(
-                f"LLM 调用被拒绝，未重试（{type(e).__name__}: {e}）") from e
+            _raise_deterministic(e)
 
-    raise LLMUnavailableError(
-        f"LLM 连续 {LLM_MAX_ATTEMPTS} 次调用失败"
-        f"（{type(last_error).__name__}: {last_error}）。请检查网络后重试。")
+    _raise_exhausted(last_error)
+
+
+class StreamCancelled(RuntimeError):
+    """流式生成期间调用方请求取消（should_cancel 探针为 True）。
+
+    在 provider 层定义（L1）：react（L2）import 它做就地收尾；异常不
+    穿透到 worker 层——取消/失败的判别以 cancel 标志位为准（spec §6）。
+    """
+
+
+def _open_stream(client, cfg, messages, tools=None, temperature=None,
+                 max_tokens=None):
+    """构造流式请求。stream_options 探测（spec §7.3）：cfg.stream_usage
+    为 True 时带上 include_usage；端点在 create 阶段回 400 → 上层去掉
+    该参数重建，并把结果记进 cfg（每档案每进程只探测一次）。"""
+    kwargs = {"model": cfg.model, "messages": messages, "stream": True}
+    if tools:
+        kwargs["tools"] = tools
+    if temperature is not None:
+        kwargs["temperature"] = temperature
+    if max_tokens is not None:
+        kwargs["max_tokens"] = max_tokens
+    if getattr(cfg, "stream_usage", True):
+        kwargs["stream_options"] = {"include_usage": True}
+    return client.chat.completions.create(**kwargs)
+
+
+def _absorb_chunk(chunk, acc, on_delta) -> None:
+    """单 chunk 三通道吸收（spec §7.1）：content 进打字机，reasoning
+    独立累积不混入，tool_calls 按 index 增量拼接（id/name 首片、
+    arguments 碎片流）。任何片段出现都算"已输出"（重试收窄的判据）。"""
+    if getattr(chunk, "usage", None):
+        acc.usage = chunk.usage
+    if not getattr(chunk, "choices", None):
+        return
+    delta = chunk.choices[0].delta
+    reasoning = getattr(delta, "reasoning_content", None)
+    if reasoning:
+        acc.reasoning += reasoning
+    content = getattr(delta, "content", None)
+    if content:
+        acc.content += content
+        acc.output_seen = True
+        if on_delta:
+            on_delta(content)
+    for tc in getattr(delta, "tool_calls", None) or []:
+        slot = acc.tool_calls.setdefault(
+            tc.index, {"id": "", "name": "", "arguments": ""})
+        if getattr(tc, "id", None):
+            slot["id"] = tc.id
+        fn = getattr(tc, "function", None)
+        if fn:
+            if getattr(fn, "name", None):
+                slot["name"] = fn.name
+            if getattr(fn, "arguments", None):
+                slot["arguments"] += fn.arguments
+        acc.output_seen = True
+
+
+def chat_completion_stream(client, cfg, messages, tools=None, temperature=None,
+                           max_tokens=None, on_delta=None, should_cancel=None):
+    """chat_completion 的流式变体（v0.18，spec §7）：返回与 chat_completion
+    同形状的 response-like（choices[0].message 已拼装完整 + usage），下游
+    消费代码零改动（messages 回填用 message_to_dict 转 dict）。
+
+    重试收窄（spec §7.2）：首个片段到达前瞬态错误照旧 3 次线性退避；
+    已有任何片段后任何错误立即翻译为 LLMUnavailableError——重试 = 重发
+    delta = 屏幕重复文本。取消检查（spec §6）：每个 chunk 消费前问
+    should_cancel()，True 则关流抛 StreamCancelled。
+
+    本函数不用 Spinner——流本身就是进度。
+    """
+    last_error = None
+    for attempt in range(1, LLM_MAX_ATTEMPTS + 1):
+        # ── 建流阶段：错误分类与 chat_completion 同清单 ──
+        try:
+            stream = _open_stream(client, cfg, messages, tools, temperature,
+                                  max_tokens)
+        except openai.BadRequestError as e:
+            # include_usage 探测（仅当还没降级过）：去参重建一次，结果记 cfg
+            if getattr(cfg, "stream_usage", True):
+                cfg.stream_usage = False
+                stream = _open_stream(client, cfg, messages, tools, temperature,
+                                      max_tokens)
+            else:
+                _raise_deterministic(e)
+        except _TRANSIENT_ERRORS as e:
+            last_error = e
+            if attempt < LLM_MAX_ATTEMPTS:
+                wait = LLM_RETRY_WAIT * attempt
+                print(f"  [llm] 调用失败（{type(e).__name__}），{wait}s 后重试…")
+                time.sleep(wait)
+                continue
+            _raise_exhausted(last_error)
+        except openai.OpenAIError as e:
+            _raise_deterministic(e)
+
+        # ── 消费阶段 ──
+        acc = SimpleNamespace(content="", reasoning="", tool_calls={},
+                              usage=None, output_seen=False)
+        try:
+            for chunk in stream:
+                if should_cancel is not None and should_cancel():
+                    stream.close()
+                    raise StreamCancelled("流式生成被调用方取消")
+                _absorb_chunk(chunk, acc, on_delta)
+        except StreamCancelled:
+            raise
+        except _TRANSIENT_ERRORS as e:
+            if acc.output_seen:
+                # 已有输出：不重试（重发 = 屏幕重复文本）
+                raise LLMUnavailableError(
+                    f"LLM 调用失败（{type(e).__name__}: {e}）。"
+                    f"流式已输出部分内容，未重试。") from e
+            last_error = e
+            if attempt < LLM_MAX_ATTEMPTS:
+                wait = LLM_RETRY_WAIT * attempt
+                print(f"  [llm] 调用失败（{type(e).__name__}），{wait}s 后重试…")
+                time.sleep(wait)
+                continue
+            _raise_exhausted(last_error)
+        except openai.OpenAIError as e:
+            _raise_deterministic(e)
+
+        # ── 拼装 response-like ──
+        tool_calls = None
+        if acc.tool_calls:
+            tool_calls = [SimpleNamespace(
+                id=slot["id"], type="function",
+                function=SimpleNamespace(name=slot["name"],
+                                         arguments=slot["arguments"]))
+                for _, slot in sorted(acc.tool_calls.items())]
+        message = SimpleNamespace(role="assistant",
+                                  content=acc.content or None,
+                                  reasoning_content=acc.reasoning or None,
+                                  tool_calls=tool_calls)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)],
+                               usage=acc.usage)
+
+    raise LLMUnavailableError("LLM 流式调用未能完成（意外退出重试循环）。")
+
+
+def message_to_dict(message) -> dict:
+    """assistant 消息 → 纯 dict（messages 回填用）：流式拼装出的
+    SimpleNamespace 不是 SDK 模型，直接 append 回 messages 会在下一次
+    create 的序列化时翻车；dict 是 openai SDK 与 provider.message_field
+    都原生认的形状（非流式路径的 SDK 对象也顺手支持）。"""
+    if isinstance(message, dict):
+        return message
+    d = {"role": getattr(message, "role", "assistant"),
+         "content": getattr(message, "content", None)}
+    tcs = getattr(message, "tool_calls", None)
+    if tcs:
+        d["tool_calls"] = [
+            {"id": tc.id, "type": "function",
+             "function": {"name": tc.function.name,
+                          "arguments": tc.function.arguments}}
+            for tc in tcs]
+    return d
 
 
 def estimate_tokens(text: str) -> int:
