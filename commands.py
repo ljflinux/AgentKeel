@@ -40,7 +40,7 @@ _current_session: str | None = None
 # 版本单一事实源（v0.15.1 从 main 迁入）：横幅渲染在下面的 startup_panel，
 # 版本跟着展示走——升版只改这一处（改名轮发现横幅还印着 v0.7 的老问题：
 # 同一件事只写一份）。mcp.CLIENT_INFO 的 semver 与它双源，升版一并动
-VERSION = "v0.17"
+VERSION = "v0.18"
 
 # 启动 LOGO（v0.15.2）：ANSI Shadow 字体 "AGENTKEEL"，6 行大字 + 76 列
 # 底边横线（"幕布"一个整体：横线是大字的收边，也把大字与下面的信息区

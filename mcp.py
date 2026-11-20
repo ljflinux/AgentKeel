@@ -33,7 +33,7 @@ CONFIG_PATH = ROOT / ".mcp.json"
 
 LEGACY_VERSION = "2025-06-18"    # 有状态代最后一版（initialize 握手）
 MODERN_VERSION = "2026-07-28"    # 无状态现行版（server/discover）
-CLIENT_INFO = {"name": "agentkeel", "version": "0.17"}    # 版本与 commands.VERSION 双源维护：升版时一并更新（v0.15.1 起 VERSION 在 commands）
+CLIENT_INFO = {"name": "agentkeel", "version": "0.18"}    # 版本与 commands.VERSION 双源维护：升版时一并更新（v0.15.1 起 VERSION 在 commands）
 
 DISCOVER_TIMEOUT = 10.0   # 探测超时：沉默的 legacy server 靠它回退（spec §6）。
                           # v0.17 patch 3→10：原 3s 的"stdio 本地 spawn 已极
