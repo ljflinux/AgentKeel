@@ -9,6 +9,90 @@
 
 ---
 
+## v0.18 — Web GUI M1：SSE 流式对话页 + 内核事件化（2026-11-20）
+
+主题一句话：**CLI 与 GUI 同内核并存——`--web` 只是换交互面**。终端
+REPL 之外多一块浏览器对话页：SSE 流式打字机、工具卡、计划步骤清单、
+审批模态（diff 预览 + allow/deny/allow_all）、协作式取消、断线重连
+重放/resync、离线 CDN 降级。完整设计见
+`docs/superpowers/specs/2026-11-11-gui-m1-design.md`（14 任务分 4 chunk
+全闭环，逐任务执行纪要与挂账在 plan 文档 `docs/superpowers/plans/
+2026-11-11-gui-m1.md` 各任务补遗，共 44 个 commit）。
+
+**回答的问题**：流式输出、富卡片、审批模态这些"现代 Agent 体验"要不要
+造第二套内核？答案是不造——内核（react/agent/planner/provider/tools/
+main.run_turn）加缝不加分叉：三条新缝全部是可选参数默认 None（CLI 路径
+零感知），Web 服务层（webserver.py）与 REPL 走同一条装配序列，交互差异
+收口在三处可跳过的终端件上（启动面板/按键监听/终端确认门）。
+
+- **内核事件化（react/agent/planner/main）**：run_react/run_plan/run_turn
+  新增 emitter(type_, data)（事件上行）/ cancel_check()（协作式取消
+  探针）/ on_fail(reason)（失败归类回调）三个可选注入缝；不带 --web
+  不 import fastapi（缺依赖只在 --web 时报错指路）——CLI 行为一字不变
+- **react 流式双轨（8572160）**：emitter 在场走 provider 新收口
+  chat_completion_stream（stream_options include_usage 每档案探测一次，
+  端点拒收自动降级并记档）；取消探针逐 chunk 问一次；reasoning 不混入
+  答案正文；usage 缺失走估算（budget_update.est=True，宁高勿低口径不变）
+- **重试收窄（provider）**：流式重试窗口收窄到首 token 前——已有任何
+  片段（含 reasoning-only）后任何错误立即翻译 LLMUnavailableError，
+  不重发（重发 = 屏幕重复文本，宁可失败）
+- **plan 内核粗粒度事件 + 三档取消检查点（9bf7fb6）**：phase_started/
+  plan_created/step_started/step_finished 四事件；步骤间/步骤内/工具
+  循环三处 cancel_check；被取消的步骤无终态事件是 16 事件表既定
+  （前端按 started/finished 差集推导）
+- **审批缝加宽（tools，486ae8f，本版唯一破坏性协议改动）**：confirm
+  回调契约 description 单参 → (description, name, arguments) 三参——
+  web 模态的 diff 预览（write_file 产 unified diff、bash 产命令原文，
+  approval_preview）无从构建则缝必须加宽；内置 2 处 + 7 个测试文件
+  35 处假回调机械迁移；CLI 打印行为一字不变（diff_preview 是 web 的
+  事，CLI 不加行保输出形状 pin）
+- **WebConfirm 审批模态服务端半边（78fbf33）**：emit approval_requested
+  → Event.wait(600s) → POST /api/approve 回填 allow/deny/allow_all，
+  超时从严 = deny；allow_all 走 set_auto_approve("all")（会话档，I9
+  三要件语义与 CLI /approve all 同源）；经 set_interactive_confirm
+  注册进既有确认链——react/subagent 的 execute_tool 零改动触达
+- **协作式取消（8bc2669 + ed5b7f3/27dcae2）**：POST /api/cancel 置
+  cancel_flag + 审批挂起中按 deny 决议（取消即停止，被取消的 turn
+  不再执行任何工具）；StreamCancelled 在 react 层捕获绝不穿透 worker；
+  旗每 turn 在 busy_lock 内重绑（防单次取消毒化后续所有 turn）
+- **事件总线（events.py，L0 新模块）**：Event{type,seq,ts,data} 统一
+  信封，seq 进程内单调自增 = 重放与去重唯一凭证；订阅者有界队列溢出
+  只丢 message_delta（最终全文以 message_done 为准）并置 resync，其余
+  事件溢出判死——发布永不阻塞
+- **SSE 下行 + 对话页（c3c46ef + be70a44/a60dd10）**：/api/events
+  Last-Event-ID 重放、缺口/慢订阅者 resync、15s 注释行 keepalive；
+  webapp/index.html 单文件零构建，marked CDN 不可达降级 `<pre>` 纯
+  文本不白屏。工具卡与计划清单只在 turn 进行期可见（不入 history，
+  收尾随全清消失——计划既定简化，live 验收知悉项不当 bug 报）
+- **执行期逮住的跨层缺陷**：计划文本的页面 dispatcher 把 SSE 完整信封
+  当载荷直传（fn(JSON.parse(e.data))）——五类前端功能对真实后端全废且
+  spec 评审按计划比对天然放行；a60dd10 修复 + 契约测试钉住，教训沉淀
+  素材库 5.10.9（跨层契约必须契约测试钉住，字段名核对替代不了）
+- **明确不做/挂账 M2**：web 斜杠命令（/ 开头 422）、CLI 接 diff 预览、
+  WEB_PORT 非法值友好报错、tool_call_finished 的 ok 前缀归一化、前端
+  sanitize（marked→DOMPurify）与 Minor 9 条、信封契约测试的无头浏览器
+  形态、审批 wait 循环感知取消旗、WebConfirm 超时竞态残余窗的小锁收口
+- **版本**：commands.VERSION / mcp.CLIENT_INFO 未随本版 bump（仍 v0.17）
+  ——升版属代码面改动，记入收尾待办
+- **测试**：新增 tests/test_v18_offline.py 39 项（事件总线信封/重放/
+  溢出纪律、流式拼装、重试收窄、取消、审批缝契约与 approval_preview、
+  react/plan 事件序列 pin、run_turn 注入与失败载荷）+ 
+  tests/test_v18_web_offline.py 22 项（装配与 /api/state 投影、SSE
+  重放/resync/信封形状、turn 生命周期、审批四流、取消三态与不毒化）；
+  test_structure_offline.py 新增 1 项（L0-L2 禁 import web 层）+ LAYERS
+  登记 events(L0)/webserver(L3)。全仓 **25 套 360 项全绿**（pytest；
+  v18 两套件按模块头声明为 pytest 专用、无 standalone 入口，其余 23 套
+  沿例可双跑）；live 验收（真实 key：GLM/MiniMax 真流式、审批模态
+  全链路、断线重连）挂账待用户配合执行
+
+学习要点（素材库 5.10.9）：协作式取消 = 标志位不靠异常穿透（探针在
+内核自选的检查点问一次）；重试收窄 = 重试幂等性以"无可观察输出"为
+前提，流式打破前提则重试条件跟着收窄；加宽既有缝先量迁移面（缝是
+契约不是参数）；跨层契约要契约测试钉住——计划文本自身可能是缺陷源，
+按计划比对的评审有结构性盲区。
+
+---
+
 ## v0.17 patch — MCP 握手自愈：uvx 慢启动三连翻车（2026-11-11）
 
 **回答的问题**：用户连开三次程序，fetch server（uvx 拉起的 modern

@@ -83,10 +83,12 @@ python main.py --archive "总结这个项目的技术栈"      # 单发后顺手
 **审批与换档速查**（免确认 / 模型档，各有三个入口）：
 
 ```bash
-# ── 免确认三档：off=非 read 全确认 / write=仅写文件免 / all=全免 ──
+# ── 免确认三档：off=非 read 全确认 / write=仅写文件免 / all=全免（三档是会话级）──
 /approve all                            # REPL 内切换，本会话有效
-AGENT_AUTO_APPROVE=all python main.py "任务"   # 单发一次性（内联 env 优先于 .env）
-# .env 写 AGENT_AUTO_APPROVE=all = 每次启动的默认（面板显示 审批=all(.env)）
+AGENT_AUTO_APPROVE=write python main.py "任务"  # 单发一次性（内联 env 优先于 .env）
+# .env 写 AGENT_AUTO_APPROVE=write = 每次启动的默认（面板显示 审批=write(.env)）
+# 环境变量白名单按权限级别收集、只认级别名 write——「all」全免是会话级专属
+# （显式命令 + 醒目警告 + 仅本会话，I9）；.env 里写 all 不豁免任何级别
 # 安全底线：rm -rf / 等危险清单在确认门之前恒拦，任何档位都免不了
 
 # ── 模型档三入口（v0.14 命名档案制）──
@@ -100,9 +102,9 @@ python main.py --model mini "任务"      # 单发/REPL 指定启动档，非法
 
 | Shell | 写法 |
 |-------|------|
-| cmd.exe | `set "AGENT_AUTO_APPROVE=all" && python main.py "任务"` |
-| PowerShell | `$env:AGENT_AUTO_APPROVE='all'; python main.py "任务"` |
-| Git Bash / Linux | `AGENT_AUTO_APPROVE=all python main.py "任务"` |
+| cmd.exe | `set "AGENT_AUTO_APPROVE=write" && python main.py "任务"` |
+| PowerShell | `$env:AGENT_AUTO_APPROVE='write'; python main.py "任务"` |
+| Git Bash / Linux | `AGENT_AUTO_APPROVE=write python main.py "任务"` |
 
 两个坑：① cmd 的 `set VAR=value && …` 会把尾部空格一起存进值里，习惯
 `set "VAR=value"` 带引号形式（本项目读取侧已 strip 防御，别处未必）；
@@ -148,6 +150,26 @@ python main.py --install-skill ./某技能 --force              # 同名冲突�
   （外部 server 的工具面不可预知，放权必须显式）；soul 白名单显式写
   `mcp__` 名才放开
 
+**Web 模式**（v0.18）：CLI 与 GUI 同内核并存——`--web` 只是换交互面，
+装配序列与 REPL 完全一致（档案/记忆/SubAgent/技能/扩展/MCP 全相同），
+只是跳过三件终端交互件（启动面板/按键监听/终端确认门，最后这件改注册
+浏览器审批模态）：
+
+```bash
+python main.py --web          # 浏览器开 http://127.0.0.1:8000
+```
+
+- SSE 流式打字机、工具卡、计划步骤清单、审批模态（diff 预览 +
+  allow/deny/allow_all）、取消按钮、断线重连重放（Last-Event-ID）+
+  resync 全量重建；markdown 渲染走 marked CDN，离线降级纯文本不白屏
+- 依赖 fastapi/uvicorn（requirements.txt 已含；CLI 用户不需要——不带
+  `--web` 不 import fastapi，缺依赖只在 `--web` 时报错并指路安装命令）
+- 端口用环境变量 `WEB_PORT` 换（默认 8000，见 .env.example；监听
+  127.0.0.1 本机回环）
+- Web 输入暂不支持斜杠命令（`/` 开头返回 422，挂账 M2）；审批免确认
+  档位与 CLI 同一套规则——.env 的 AGENT_AUTO_APPROVE 有 Web 模式坑，
+  见 .env.example 同名键的注释
+
 ## 运行入口
 
 | 入口 | 形态 | 用途 |
@@ -164,14 +186,24 @@ main.py            统一入口：REPL + Router 派发（v0.4）；--resume 会�
                    每轮派发前过 L3 历史压缩（v0.8）；
                    CLI 单发 + run_turn 派发收口（v0.12）；
                    _print_logo 启动 LOGO 幕布（v0.15.2）+ _print_startup 开关面板（v0.13.3）；
-                   MCP 启动接入 + 三出口 shutdown（v0.15 / v0.15.2 复审加固）
+                   MCP 启动接入 + 三出口 shutdown（v0.15 / v0.15.2 复审加固）；
+                   --web 分流 Web 模式（v0.18）
 commands.py        REPL 命令层（v0.13.4 从 main 拆出）：COMMANDS 注册表 +
                    十二个斜杠命令处理器 + /archive 共用的 archive_session +
                    当前会话状态——机制与内容分家
 lineedit.py        终端输入工程（v0.12）：行编辑（↑↓历史/←→光标）+ 双击 ESC
                    中断监听 + suspended() 让路原语；无终端环境降级 input()
+events.py          事件总线（v0.18，L0 纯基础设施）：Event{type,seq,ts,data}
+                   统一信封 + 发布/订阅 + 重放缓冲（seq = 重连重放与前端
+                   去重的唯一凭证；订阅者溢出只丢 message_delta 并置 resync）
+webserver.py       Web 服务层（v0.18，L3）：FastAPI + uvicorn——/api/state
+                   七键投影 + /api/events SSE 下行 + /api/turn worker +
+                   /api/approve 审批回填 + /api/cancel；装配与 REPL 同序列
+webapp/            对话页（v0.18）：index.html 单文件零构建——SSE 打字机/
+                   工具卡/计划清单/审批模态，CDN 不可达降级纯文本
 react.py           ReAct 内核：推理→行动→观察循环（v0.6 起接受 Soul 参数化；
-                   v0.8 起循环内先压缩后滑窗）
+                   v0.8 起循环内先压缩后滑窗；v0.18 起接受 emitter/
+                   cancel_check 注入——流式事件 + 协作式取消）
 router.py          范式路由器：M0 启发式 / M1 LLM 判别，兜底 react；
                    /route 手动挡（v0.16；v0.17 patch 默认档 react——
                    _override > ROUTE_MODE > react，auto 显式选择）
@@ -204,10 +236,12 @@ agent-v0.1.py      ReAct 历史入口（薄壳，内核在 react.py）
 agent-v0.2.py      v0.2 历史标本（绑定旧 zai-sdk，保留作教学对照）
 provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫（唯一 SDK 触点）；
                    预算公共口径（v0.8）+ /context 分类报表 context_report +
-                   命名档案制（v0.14）：LLM_PROFILES 多组端点 + /model 切换
+                   命名档案制（v0.14）：LLM_PROFILES 多组端点 + /model 切换；
+                   chat_completion_stream 流式收口（v0.18，重试收窄至首 token 前）
 tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行；
                    另含权限分级表与确认门（v0.5）、L1 结果截断收口（v0.7）、
-                   确认回调可注入（v0.12，终端感知确认）
+                   确认回调可注入（v0.12，终端感知确认）；confirm 缝加宽
+                   三参 + approval_preview diff 预览（v0.18）
 demo.py            messages 演化逐步演示
 tests/             离线单测
 docs/
@@ -244,6 +278,7 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 | v0.15.2 | 启动 LOGO——ANSI Shadow "AGENTKEEL" 纯常量（GBK 可编码），仪式与投影分流：/banner 重看不带大字、幕布收边横线、退出告别语 Goodbye!、复审加固退出清理（SPEC F39） |
 | v0.16 | /route 路由手动挡——auto/react/plan 三档 + ROUTE_MODE 环境默认 + 面板第 9 项，范式选择权交还用户（I6 精确化：兜底只属于 auto 档） |
 | v0.17 | 提示词面审计——工具描述/工作纪律/路由任务类型学（M0 执行动词对冲 + M1 三问判据与 few-shot）/摘要提示 + architect/dev/reviewer 三 Soul；教训写进模型每次都看得到的地方 |
+| v0.18 | Web GUI M1——SSE 流式对话页 + FastAPI 服务层 + 内核事件化（emitter/cancel_check/on_fail 三缝注入、confirm 审批缝加宽、协作式取消），CLI 一字不变 |
 
 详细变更与学习要点见 **[ReleaseNotes.md](ReleaseNotes.md)**。
 
@@ -255,6 +290,8 @@ ReleaseNotes.md    各版本迭代记录（学习者从这里跟踪版本编号�
 
 ## 声明
 
-- 教学项目：无并发、无持久化、无流式——每处省略都是刻意的，演进锚点见 SPEC §2/§18
+- 教学项目：无持久化、无任务级并发、无流式——每处省略都是刻意的
+  （v0.18 Web 模式是「无流式」的第一个例外：流式 + 每 turn 一个工作
+  线程，CLI 路径仍单线程同步），演进锚点见 SPEC §2/§18
 - `.env` 与 `*API*Key*.txt` 已被 `.gitignore` 覆盖，请勿提交密钥
 - 欢迎对照 [ReleaseNotes.md](ReleaseNotes.md) 按版本号逐个 checkout 阅读，体会每个设计决策的"为什么"
