@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 import compaction
 import console
 import main
+import memory
 import provider
 import subagent
 import tools
@@ -149,6 +150,7 @@ def kernel_state(monkeypatch, tmp_path):
     saved_profiles = (provider._PROFILES, provider._CURRENT)
     try:
         provider.init_profiles()
+        memory.init_db()                              # 真落库路径可走（tmp 库，同 _isolated_db 前例）
         assert provider.current_profile() == "default"   # 隔离保证自我执法（同 web:68 纪律）
         yield
     finally:
@@ -177,14 +179,14 @@ def _run_turn_capture(monkeypatch, override, inner="react"):
     if inner == "plan":
         monkeypatch.setattr(main, "run_plan_flow",
                             lambda *a, **k: called.__setitem__(
-                                "inner", "plan") or (None, []))
+                                "inner", "plan") or None)
         monkeypatch.setattr(main, "run_react",
                             lambda *a, **k: (_ for _ in ()).throw(
                                 AssertionError("override=plan 却进了 react")))
     else:
         monkeypatch.setattr(main, "run_react",
                             lambda *a, **k: called.__setitem__(
-                                "inner", "react") or ("ok", []))
+                                "inner", "react") or "ok")
         monkeypatch.setattr(main, "run_plan_flow",
                             lambda *a, **k: (_ for _ in ()).throw(
                                 AssertionError("预期 react 却进了 plan")))
@@ -205,7 +207,8 @@ def test_route_override_plan_goes_direct(kernel_state, monkeypatch):
 
 
 def test_route_override_react_goes_direct(kernel_state, monkeypatch):
-    _, line, inner = _run_turn_capture(monkeypatch, "react")
+    route_called, line, inner = _run_turn_capture(monkeypatch, "react")
+    assert route_called == 0                      # 跳过判别（同 plan 孪生断言）
     assert "mode=react" in line and "per-turn override (react)" in line
     assert inner == "react"
 
