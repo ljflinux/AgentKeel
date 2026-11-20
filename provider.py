@@ -318,6 +318,17 @@ def profile_cfg(name: str) -> ProviderConfig | None:
     return p.cfg if p else None
 
 
+def profile_client_cfg(name: str) -> tuple[OpenAI, ProviderConfig] | None:
+    """指定档案的 (client, cfg)（Desktop 批 spec §4 增量 #6）。
+
+    返回 _PROFILES 里启动时建好的缓存 client——零构造，与档案切换
+    零构造的设计取舍一致；未知名返回 None（调用方 422）。/model 的
+    profile_cfg 只给 cfg（展示面），本函数是 override 换算的公开入口，
+    不触私有 _PROFILES。"""
+    p = _PROFILES.get(name)
+    return (p.client, p.cfg) if p else None
+
+
 def active() -> tuple[OpenAI, ProviderConfig]:
     """当前档案的 (client, cfg)。REPL 主循环每轮现取——/model 的切换
     在轮边界生效，正在跑的轮次不受影响。"""

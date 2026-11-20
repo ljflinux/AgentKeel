@@ -88,3 +88,38 @@ def test_format_message_with_attachments_lists_paths():
     assert out.startswith("检查错误处理\n\n[用户附加了以下文件路径，可用 read_file 查看内容]")
     assert "- D:\\VibeCoding\\AgentKeel\\provider.py" in out
     assert "- C:\\Users\\me\\Desktop\\note.txt" in out
+
+
+# ── Task 2: provider.profile_client_cfg ──────────────────────────────
+
+@pytest.fixture()
+def two_profiles(monkeypatch):
+    """双档案 env 下 init_profiles，验返回缓存 client；save/restore 同 web。"""
+    import mcp, extensions
+    monkeypatch.setattr(mcp, "load_tools", lambda: [])
+    monkeypatch.setattr(extensions, "load_all", lambda **k: None)
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_MODEL", "fake")
+    monkeypatch.setenv("LLM_PROFILES", "a,b")
+    monkeypatch.setenv("LLM_A_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_A_MODEL", "fake-a")
+    monkeypatch.setenv("LLM_B_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_B_MODEL", "fake-b")
+    saved_profiles = (provider._PROFILES, provider._CURRENT)
+    saved_hk = (compaction._hk_client, compaction._hk_cfg)
+    try:
+        provider.init_profiles()
+        yield
+    finally:
+        provider._PROFILES, provider._CURRENT = saved_profiles
+        compaction._hk_client, compaction._hk_cfg = saved_hk
+
+
+def test_profile_client_cfg_returns_cached_client(two_profiles):
+    client, cfg = provider.profile_client_cfg("b")
+    assert cfg.model == "fake-b"
+    assert client is provider._PROFILES["b"].client   # 缓存零构造，非新建
+
+
+def test_profile_client_cfg_unknown_name_is_none(two_profiles):
+    assert provider.profile_client_cfg("nope") is None
