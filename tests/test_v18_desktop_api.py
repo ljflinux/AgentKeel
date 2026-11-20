@@ -105,10 +105,12 @@ def two_profiles(monkeypatch):
     monkeypatch.setenv("LLM_A_MODEL", "fake-a")
     monkeypatch.setenv("LLM_B_BASE_URL", "http://127.0.0.1:9/v1")
     monkeypatch.setenv("LLM_B_MODEL", "fake-b")
+    monkeypatch.setenv("LLM_DEFAULT_PROFILE", "a")   # 钉死启动档，防 .env 灌入
     saved_profiles = (provider._PROFILES, provider._CURRENT)
     saved_hk = (compaction._hk_client, compaction._hk_cfg)
     try:
         provider.init_profiles()
+        assert provider.current_profile() == "a"      # 隔离保证自我执法，同 web:68
         yield
     finally:
         provider._PROFILES, provider._CURRENT = saved_profiles
@@ -119,6 +121,9 @@ def test_profile_client_cfg_returns_cached_client(two_profiles):
     client, cfg = provider.profile_client_cfg("b")
     assert cfg.model == "fake-b"
     assert client is provider._PROFILES["b"].client   # 缓存零构造，非新建
+    assert cfg is provider._PROFILES["b"].cfg         # 零构造对 tuple 两个成员都成立
+    assert (provider.profile_client_cfg(provider.current_profile())
+            == provider.active())                     # override 现档 ≡ active()（Task 5 契约）
 
 
 def test_profile_client_cfg_unknown_name_is_none(two_profiles):

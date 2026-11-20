@@ -324,7 +324,7 @@ def profile_client_cfg(name: str) -> tuple[OpenAI, ProviderConfig] | None:
     返回 _PROFILES 里启动时建好的缓存 client——零构造，与档案切换
     零构造的设计取舍一致；未知名返回 None（调用方 422）。/model 的
     profile_cfg 只给 cfg（展示面），本函数是 override 换算的公开入口，
-    不触私有 _PROFILES。"""
+    调用方无须触私有 _PROFILES。"""
     p = _PROFILES.get(name)
     return (p.client, p.cfg) if p else None
 
