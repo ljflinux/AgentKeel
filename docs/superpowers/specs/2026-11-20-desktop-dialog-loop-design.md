@@ -37,7 +37,8 @@ v0.18 GUI M1 已交付完整事件流内核：16 种事件统一信封、SSE 流
 3. Composer 输入框复合组件：＋添加文件（路径注入）、模式选择（per-turn override）、
    模型选择（per-turn override）、发送/停止
 4. 后端最小增量：CORS 白名单、`/api/turn` 可选字段扩展、`/api/state` 增补、
-   附件格式化纯函数
+   附件格式化纯函数（详单见 §4，涉 `webserver.py` / `main.py` / `provider.py`
+   三个文件）
 5. 四层测试（Python 单测 / 渲染进程组件与事件矩阵 / 主进程单测 / E2E 冒烟 1 条）
 
 ### 2.2 明确不做（YAGNI 清单，第二批再议）
@@ -53,6 +54,7 @@ v0.18 GUI M1 已交付完整事件流内核：16 种事件统一信封、SSE 流
 | 草稿持久化 | 内存态即可 |
 | MessageList 虚拟滚动 | 单会话轮次量级小 |
 | MCP/技能/连接器管理页 | 第二批以后 |
+| electron-builder 打包 | 第二批（§7 同款决策） |
 | E2E 全量矩阵 | 首批仅 1 条冒烟 |
 
 ## 3. 总体架构
@@ -80,19 +82,37 @@ M1 有界队列（订阅队列 1000 + 重放缓冲 2000）的语义保持原样�
 
 1. **端口**：`net` 模块取本机空闲端口，以 `WEB_PORT=<port>` env spawn
    `python main.py --web`（`windowsHide: true`）
-2. **就绪探测**：轮询 `GET /api/state`，HTTP 200 即就绪；上限 30s，超时进壳内
-   错误屏并提供重试按钮
-3. **收尾**：app 退出时以 `taskkill /pid <pid> /T /F` 杀整棵进程树。
-   不用 `child.kill()`——Windows 下它只杀直接子进程，uvicorn 孙进程会泄漏
-4. Python 运行时：首批用系统 PATH 里的 python（spawn 前探测 `python --version`，
+2. **工作区**：spawn env 显式设 `AGENT_WORKSPACE`——默认用户主目录（覆盖从
+   桌面/下载目录选附件的常见场景），dev 模式可用启动参数覆盖为项目目录。
+   不设它的后果是文件三工具失去沙箱边界（`tools.py` 注释明言 None=不限制、
+   不推荐），故必须显式设置。该变量在内核里有**三处效应**，桌面端一并继承：
+   ① list_dir/read_file/write_file 的沙箱边界；② bash 命令的 cwd 取自它
+   （`tools.py`：有值则 cwd=工作区根，否则进程 CWD）——设为主目录后桌面端
+   bash 在 `C:\Users\<user>` 下执行，相对路径语义随之改变；③ system prompt
+   的工作目录行注入的正是它（`runtime.py`）。bash 本身**无硬边界**（可经命令
+   触达工作区外，与 CLI 同水位）——这正是 dev 模式把它覆盖为项目目录的
+   实际意义
+3. **就绪探测**：轮询 `GET /api/state`，HTTP 200 即就绪；上限 60s（MCP server
+   uvx 冷启动经 v0.17 自愈 patch 后单 server 握手窗已达 10s，多 server 叠加
+   可超 30s），超时进壳内错误屏并提供重试按钮
+4. **收尾**：app 退出时以 `taskkill /pid <pid> /T /F` 杀整棵进程树。
+   不用 `child.kill()`——Windows 下它只杀直接子进程；真正会泄漏的孙进程是
+   MCP server 子进程树（`mcp.py` Popen 的 client→cmd.exe→uvx 多层）。
+   `/F` 会跳过 python 侧 finally（`mcp.shutdown()`），由 `/T` 兜住子树，
+   可接受
+5. Python 运行时：首批用系统 PATH 里的 python（spawn 前探测 `python --version`，
    失败进错误屏提示）；PyInstaller 内嵌打包后置
+6. 单实例锁：首批不做——多开会起两个 sidecar 各自独立可用，无共享状态冲突；
+   取舍记录在案，第二批随会话管理再议
 
 ### 3.3 安全基线
 
 | 项 | 决策 |
 |---|---|
-| Electron 加固 | `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；preload 仅暴露窗口控制与文件选择器极小面 |
-| CORS | sidecar 加 `CORSMiddleware`，白名单仅两个 origin：`null`（生产 file:// 场景 Origin 头即 "null"）与 `http://localhost:5173`（electron-vite dev HMR）。**不开 `*`**——否则任意本地网页都能打 loopback API |
+| Electron 加固 | `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；首批用系统窗口边框（`frame` 默认值），应用内 TitleBar 只是徽章区、不自绘窗口控制，preload 因此仅暴露 `pickFiles()` 等极小面 |
+| CSP | renderer 加载页注入严格 CSP（脚本/连接源白名单到自身与 loopback sidecar，禁 remote 资源），具体值由实现计划钉死 |
+| 外链导航门 | `setWindowOpenHandler` 拒绝新窗口并交 `shell.openExternal`；`will-navigate` 拦截到非本地地址同样交系统浏览器——LLM 回答带 URL 是常态，链接点击不得让窗口导航到远程内容（react-markdown 只解决脚本注入，不解决导航） |
+| CORS | sidecar 加 `CORSMiddleware`，白名单仅两个 origin：`null`（生产 file:// 场景 Origin 头即 "null"）与 `http://localhost:5173`（electron-vite dev HMR），并显式 `allow_private_network=True`——Chromium 的 Private Network Access 对 public→local 请求会发带 `Access-Control-Request-Private-Network: true` 的 preflight，默认 400 拒绝，而 file:// 渲染进程 → 127.0.0.1 恰是最严的 public→local 转换；本服务仅绑 127.0.0.1，放行 PNA 安全无损。**不开 `*`**。残余风险如实记录：`Origin: null` 不区分「我们的页面」与用户双击打开的任意本地 HTML（后者 Origin 同为 "null"），单用户本地 + 令牌后置（§2.2）是自洽决策，令牌认证彻底关闭此面 |
 | 令牌认证 | 首批不做（见 2.2）；规范 7 的 loopback+令牌整体归第二批 |
 | markdown 渲染 | `react-markdown`（默认不产生 raw HTML 注入），依赖全部本地打包，**不依赖 CDN**（webapp 的 marked CDN 降级逻辑桌面端不需要），离线可用 |
 | 档案名单 | `/api/state` 增补的 `available_profiles` 仅含档案名，**绝不含 key/base_url**（既有安全纪律：profile listing 不打印 key） |
@@ -108,7 +128,7 @@ AgentKeel/
 │   │   ├── main/
 │   │   │   ├── index.ts        # 窗口创建 + 应用生命周期
 │   │   │   └── sidecar.ts      # SidecarManager
-│   │   ├── preload/index.ts    # contextBridge：窗口控制 + pickFiles()
+│   │   ├── preload/index.ts    # contextBridge：pickFiles() 等极小面（系统边框，无自绘窗口控制）
 │   │   └── renderer/src/
 │   │       ├── App.tsx
 │   │       ├── stores/         # Zustand：agentStore / uiStore
@@ -116,7 +136,9 @@ AgentKeel/
 │   │       ├── api/            # fetch 封装 + SSE 连接管理
 │   │       └── events/         # applyEvent：16 事件 → store 分发（纯函数）
 │   └── tests/
-├── webserver.py                # 后端增量（见 §4）
+├── webserver.py                # 后端增量 1-4（见 §4）
+├── main.py                     # 后端增量 5（run_turn 可选参数，见 §4.2）
+├── provider.py                 # 后端增量 6（公开换算函数，见 §4.2）
 ├── webapp/index.html           # 保留不动，浏览器轻量入口
 └── tests/test_v18_desktop_api.py  # 后端增量测试（新文件）
 ```
@@ -126,14 +148,42 @@ Dev 工作流：`cd desktop && pnpm dev` = electron-vite 起 renderer HMR（5173
 
 ## 4. 后端增量（全部向后兼容）
 
-CLI 与 webapp 一字不变的依据：以下全部是**可选字段/新增只读字段**，不传即原行为。
+向后兼容的准确表述：**CLI 行为不变**——新增的可选参数/新函数默认值走原路径，
+CLI 调用点零改动；webapp 零改动的依据：请求体新字段全部可选，不传即原行为。
+被改文件：`webserver.py`、`main.py`、`provider.py`（后两者仅加可选参数与新函数）。
 
 | # | 改动 | 说明 |
 |---|---|---|
-| 1 | `webserver.py` 加 `CORSMiddleware` | `allow_origins=["null", "http://localhost:5173"]`；实现上若 CORSMiddleware 对字面量 `"null"` 语义有出入，以测试断言为准（§7） |
-| 2 | `POST /api/turn` 请求体扩展 | `{message, attachments?, route_mode?, profile?}`；`route_mode`/`profile` 为本轮 override：worker 以 `request.route_mode or state.route_mode`（profile 同理）传给 `run_turn`，**不改全局状态** |
-| 3 | `GET /api/state` 增补 | `available_profiles`（LLM_PROFILES 解析出的档案名列表）+ `route_modes`（三档名单）——前端不写死路由器知识，避免漂移 |
+| 1 | `webserver.py` 加 `CORSMiddleware` | `allow_origins=["null", "http://localhost:5173"]` + `allow_private_network=True`（§3.3 PNA 论证）；origin 匹配与 PNA preflight 行为均以测试断言钉死（§6④） |
+| 2 | `POST /api/turn` 请求体扩展 | `{message, attachments?, route_mode?, profile?}`，语义见 §4.2；**非法值 422**：`route_mode ∉ route_modes` 或 `profile ∉ available_profiles` 时 422 拒绝——UI 下拉挡得住，API 不吞垃圾值 |
+| 3 | `GET /api/state` 增补 | `available_profiles`（LLM_PROFILES 解析出的档案名列表，复用 `provider.profile_names()`）+ `route_modes`（三档名单）——前端不写死路由器知识，避免漂移 |
 | 4 | `format_message_with_attachments(message, attachments)` 纯函数 | 附件路径格式化进模型消息，格式约定（可由实现计划精化）：无附件时原样返回；有附件时在正文后追加 `[用户附加了以下文件路径，可用 read_file 查看内容]` 与逐行路径列表 |
+| 5 | `main.run_turn` 新增可选参数 `route_mode_override=None` | `run_turn` 现签名 `(user_input, client, cfg, session_id, history, max_iter, emitter, cancel_check, on_fail)` 无 route/profile 入口——路由在内核内部经 `router.route()` 读全局档位，按名字传不进去。keyword-only 追加 `route_mode_override`，非 None 时本轮直接采用（跳过全局档位判别），None 走原路径（CLI 零感知） |
+| 6 | `provider.py` 新增公开函数 `profile_client_cfg(name)` | 返回指定档案的 `(client, cfg)`——直接返回 `_PROFILES` 里启动时建好的**缓存 client，零构造**（与档案切换零构造的设计取舍一致），未知名返回 None。现有 `profile_cfg()` 只给 cfg（/model 列表在用，不动其签名），worker 做 profile override 需要 client 对象，须新增公开换算入口而非触私有 `_PROFILES` |
+
+### 4.2 per-turn override 机制（钉死）
+
+worker 收到带 override 的请求时：
+
+- **profile override**：worker 侧换算——`provider.profile_client_cfg(request.profile)`
+  得 `(client, cfg)` 替换本轮调用参数，再调 `kernel.run_turn(...)`；不进内核签名。
+  已知边界：历史压缩 housekeeping 在 `build_state` 时绑启动档案的 client，
+  override 轮触发的压缩仍走启动档案——首批接受，记录在案
+- **route override**：`kernel.run_turn(..., route_mode_override=request.route_mode)`
+  进内核（增量 #5）。语义钉死：override ∈ {react, plan} 时本轮直达对应内核
+  （跳过判别）；override = "auto" 时**走既有 `route()` 判别**——auto 不是内核名，
+  是判别路径，与 v0.17「auto 是显式选择」的语义同构
+- **override 日志归因**（验收 #5 的证据机制，否则现有日志形状证不出 override）：
+  现有归因行打的是全局档案（`main.py` 收尾行用 `provider.current_profile()`）
+  与全局路由（`[router] mode=... | reason`）——override 轮须携带来源标注，
+  如归因行 `profile=<name>(override)`、router reason 注明 per-turn override；
+  纳入 §6① 测试断言
+- 两者都只影响本轮，**不改全局状态**；顶栏全局徽章不动，本轮 UI 显示 override 值
+  由前端本地记录
+- 已知边界（同类绑定，首批一并接受）：compaction housekeeping 绑启动档案的
+  client；**delegate/subagent 的 client/cfg 同样在启动时经 `set_context` 绑定**
+  （rebind 只存在于 REPL 轮边界的 change-detection，web worker 不做）——
+  override 轮里 delegate 出去的子代理仍跑启动档案
 
 安全论证：attachments 仅是文本提示，真正读取文件仍走既有工具审批分级（read/write
 权限语义不变），附件不扩大任何安全面。
@@ -156,18 +206,27 @@ CLI 与 webapp 一字不变的依据：以下全部是**可选字段/新增只�
 └────────────────────────────────────────────┘
 ```
 
-窗口默认 1200×800，最小 900×600；深色主题延续 M1 webapp 配色；应用名 AgentKeel，
-图标首批用占位。
+窗口默认 1200×800，最小 900×600；**系统窗口边框**（首批不自绘标题栏与窗口控制，
+无边框自绘归第二批）；深色主题延续 M1 webapp 配色；应用名 AgentKeel，图标首批用
+占位。
 
 ### 5.2 Composer 细节（用户点名的重点）
 
 **＋添加文件（路径注入）**
 
-- 点选：preload 暴露 `pickFiles()` → 主进程 `dialog.showOpenDialog`（多选）
+- 点选：preload 暴露 `pickFiles()` → 主进程 `dialog.showOpenDialog`（多选），
+  默认过滤器「文本/代码文件」且可切「全部文件」——`read_file` 是 utf-8 文本读取
+  （有行数上限），docx/pdf 等二进制会读出乱码，附件 chip 的 tooltip 如实提示
+  「以文本读入」；首批不做内容解析与格式转换
 - 拖拽：Electron 新版已移除 `File.path`，取路径用 `webUtils.getPathForFile`，
   与点选行为对齐
 - 选中 → 附件 chip 行（文件名 + 绝对路径 tooltip + × 删除；有附件才显示该行）
-- 发送时进 `POST /api/turn` 的 `attachments` 字段（§4.4 纯函数格式化），不拼正文
+- **工作区外附件不做事前硬校验**：路径注入后 Agent 调 `read_file` 若被沙箱
+  （§3.2 `AGENT_WORKSPACE`）拒绝，工具失败结果照常呈现（ToolCard 失败自动展开
+  是 M1 已有行为）——预期行为就是「Agent 如实报告读不了」，首批不在前端复制
+  一份沙箱判断
+- 发送时进 `POST /api/turn` 的 `attachments` 字段（§4 增量 #4 纯函数格式化），
+  不拼正文
 
 **模式选择 / 模型选择（per-turn override）**
 
@@ -200,15 +259,15 @@ CLI 与 webapp 一字不变的依据：以下全部是**可选字段/新增只�
 |---|---|---|
 | `turn_started` | 开流式槽 | UserBubble + AssistantBubble（含 thinking-hint） |
 | `message_delta` | 流式追加，清 hint | AssistantBubble 流式渲染 |
-| `message_done` | 流式槽转正式消息 | react-markdown 定稿 |
+| `message_done` | 流式槽转正式消息（**无流式槽时现开槽再定稿**——plan 档一次性答案、服务端补发路径，M1 webapp 同款防御） | react-markdown 定稿 |
 | `turn_done` | busy=false，refreshState | Composer 复位 |
 | `turn_error` | 错误定稿 + busy=false | 错误态气泡 |
-| `turn_interrupted` | 中断标记 + busy=false | 中断态气泡（有 message_done 先到则跳过补标记，防双气泡——M1 同款） |
+| `turn_interrupted` | 中断标记 + busy=false + refreshState（与 turn_done 同口径：被取消轮的计划卡/工具卡随重建消失，M1 webapp 同款） | 中断态气泡（有 message_done 先到则跳过补标记，防双气泡——M1 同款） |
 | `tool_call_started` | 工具卡 opened | ToolCard「执行中…」（同时清 thinking-hint） |
 | `tool_call_finished` | 工具卡定稿 | ToolCard 耗时/失败态，失败自动展开 |
 | `phase_started` | 忽略（M1 同款） | — |
-| `plan_created` | 计划清单初始化 | PlanCard ◻ 列表 |
-| `step_started` / `step_finished` | 步骤状态机 | PlanCard ▶ / ☑（同时清 thinking-hint） |
+| `plan_created` | 计划清单初始化 | PlanCard ◻ 列表（同时清 thinking-hint） |
+| `step_started` / `step_finished` | 步骤状态机 | PlanCard ▶ / ☑（不清 hint——与 M1 webapp 对齐：只在 plan_created 与 tool_call_started 清） |
 | `budget_update` | 徽章更新 | TitleBar tokens（含「估」标记） |
 | `approval_requested` | pendingApproval=payload | ApprovalModal（diff 预览 + 允许/拒绝/本会话全允许） |
 | `approval_resolved` | pendingApproval=null | 模态关闭 |
@@ -236,9 +295,9 @@ SSE 连接管理（EventSource、Last-Event-ID 自动重连）在 `api/` 层薄�
 
 | 层 | 工具 | 覆盖 |
 |---|---|---|
-| Python（pytest，现有体系） | 新文件 `tests/test_v18_desktop_api.py` | ① `/api/turn` 三可选字段 per-turn override（**不传=原行为的向后兼容断言**——webapp 零改动的依据）② `format_message_with_attachments` 纯函数 ③ `/api/state` 增补字段 + **安全断言：响应绝不含 key/base_url** ④ CORS：`null` 与 `http://localhost:5173` 放行、其余 origin 拒绝 |
-| 渲染进程 | vitest + @testing-library/react | **`applyEvent` 16 事件逐个驱动 store 断言（矩阵主体）**；组件：thinking-hint 占位/清除、ToolCard 失败自动展开、ApprovalModal 三按钮、Composer 三件套交互、resync 重建、滚动跟随/暂停/浮标 |
-| 主进程 | vitest（mock child_process） | sidecar spawn 参数（WEB_PORT env、windowsHide）、健康检查轮询与超时错误屏、taskkill 进程树收尾 |
+| Python（pytest，现有体系） | 新文件 `tests/test_v18_desktop_api.py` | ① `/api/turn` 三可选字段 per-turn override（**不传=原行为的向后兼容断言**——webapp 零改动的依据）+ override 生效路径（route override ∈ {react,plan} 直达 / = "auto" 走判别、profile 经 `profile_client_cfg` 换算）+ **override 日志归因断言**（§4.2 来源标注）② 非法 `route_mode`/`profile` 值 422 ③ `format_message_with_attachments` 纯函数 ④ `/api/state` 增补字段 + **安全断言：响应绝不含 key/base_url** ⑤ CORS：`null` 与 `http://localhost:5173` 放行、其余 origin 拒绝，**含 PNA preflight 断言**（带 `Access-Control-Request-Private-Network: true` 的 OPTIONS 须 200 而非 400） |
+| 渲染进程 | vitest + @testing-library/react | **`applyEvent` 16 事件逐个驱动 store 断言（矩阵主体）**，含边界：`message_done` 无流式槽时到达（现开槽定稿）、`turn_interrupted` 的 refreshState 口径；组件：thinking-hint 占位/清除（plan_created/tool_call_started 清、step_* 不清）、ToolCard 失败自动展开、ApprovalModal 三按钮、Composer 三件套交互、resync 重建、滚动跟随/暂停/浮标 |
+| 主进程 | vitest（mock child_process） | sidecar spawn 参数（WEB_PORT env、**AGENT_WORKSPACE env**、windowsHide）、健康检查轮询与超时错误屏、taskkill 进程树收尾 |
 | E2E 冒烟 | Playwright Electron，仅 1 条 | 启动 → 假 LLM sidecar → 发问 → 流式 → 定稿。假 LLM 装配沿用 .tmp 复现台纪律（env 显式覆盖、假 key `sk-fake-dummy`、.tmp 库、mcp/extensions no-op）；审批链路由组件测试覆盖 |
 
 既有纪律全部沿用：红态先行（新测试先证 FAIL 再修）、fixture 假 key
@@ -250,12 +309,13 @@ SSE 连接管理（EventSource、Last-Event-ID 自动重连）在 `api/` 层薄�
 |---|---|
 | UI 主参照 | WorkBuddy（截图 6 张 + 官方文档）；对话流按 M1 事件体系组件化；输入框区域做足细节（用户确认） |
 | 架构方案 | 方案 A「薄壳直连」——Electron 壳 + React 渲染进程直连 M1 /api/*；否决 v1 契约先行（后端工作量翻倍、违反最小闭环）与 WebView 纯套壳（无三件套、不满足核心诉求） |
-| 附件 | 路径注入（零后端存储），否决真上传（需新端点+存储管理，第二批再议） |
-| 模式/模型切换 | per-turn override 进 /api/turn 请求体，不改全局状态 |
+| 附件 | 路径注入（零后端存储），否决真上传（需新端点+存储管理，第二批再议）；工作区外附件不做前端硬校验，Agent read_file 失败如实呈现（§5.2） |
+| 模式/模型切换 | per-turn override：profile 在 worker 侧经 `profile_client_cfg` 换算，route 经 `run_turn` 新可选参数进内核（§4.2）；非法值 422 |
 | Node 工具链 | 本机已验证：Node v24.12.0 / npm 11.6.2 / pnpm 11.9.0 |
 | 脚手架 | electron-vite（Electron + React + TS 官方推荐模板） |
-| 打包 | dev 模式为主；electron-builder 免安装 exe 作为收尾任务，不阻塞核心闭环 |
-| sidecar 服务形态 | 复用 `python main.py --web`（uvicorn，127.0.0.1 绑定），不新增服务入口 |
+| 打包 | **移出本批**（YAGNI）：dev 模式交付，electron-builder 免安装 exe 归第二批 |
+| 窗口边框 | 首批系统边框 + 应用内徽章 TitleBar；无边框自绘归第二批 |
+| sidecar 服务形态 | 复用 `python main.py --web`（uvicorn，127.0.0.1 绑定），不新增服务入口；spawn 显式设 `AGENT_WORKSPACE`（默认用户主目录，§3.2） |
 
 ## 8. 与 PC Client 规范 V1.0 的关系
 
@@ -263,8 +323,9 @@ SSE 连接管理（EventSource、Last-Event-ID 自动重连）在 `api/` 层薄�
 
 - **已被 M1 交付、本批直接复用**：16 事件总线、SSE 重放/resync、审批、协作式取消、
   CLI+web 共用 Runtime（即规范 §6.1 目标架构的当前形态）
-- **本批覆盖规范的一部分**：§7 Electron 安全基线的加固项（令牌认证除外）、
-  §8 Desktop UI 中的对话流与输入框组件、§13 测试矩阵的子集
+- **本批覆盖规范的一部分**：§7 Electron 安全基线的加固项（contextIsolation 沙箱、
+  CSP、外链导航门——令牌认证除外）、§8 Desktop UI 中的对话流与输入框组件、
+  §13 测试矩阵的子集
 - **本批明确后置**：多会话（§5 领域模型 Session）、Run 状态机外化（M1 内核即状态机）、
   v1 契约层（§6.4）、持久化安全（Phase 3）、Windows 产品化（Phase 4）
 
@@ -274,7 +335,11 @@ SSE 连接管理（EventSource、Last-Event-ID 自动重连）在 `api/` 层薄�
 2. 发问 → thinking-hint 占位 → 流式打字 → markdown 定稿，全程无「卡住」感知
 3. 工具调用出 ToolCard、计划模式出 PlanCard、写文件触发 ApprovalModal 三按钮
 4. ＋添加文件后发问，Agent 收到含路径的提示消息并能 read_file 读到内容
-5. 模式/模型下拉选择后发问，本轮以 override 值执行（服务端日志可证），全局默认不变
+   （常见位置如桌面/下载目录均须可读——`AGENT_WORKSPACE` 默认用户主目录的
+   覆盖验证）
+5. 模式/模型下拉选择后发问，本轮以 override 值执行——服务端日志的归因行
+   携带 override 来源标注可自证（§4.2），全局默认不变；非法值经 API 直发被
+   422 拒绝
 6. 停止按钮中止运行中的 turn；busy 期间可继续输入草稿
 7. Python 侧全套测试绿 + 前端 vitest 绿 + E2E 冒烟通过；CLI 行为与 webapp 页面
    与改动前完全一致（回归断言）
