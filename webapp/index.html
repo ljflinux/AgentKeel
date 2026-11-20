@@ -28,6 +28,9 @@
   .bubble.md code { background:#0c1116; padding:1px 5px; border-radius:4px; }
   .bubble.md pre { background:#0c1116; padding:10px; border-radius:8px;
                    overflow-x:auto; }
+  .thinking-hint { color:var(--dim); font-style:italic;
+                   animation:thinkpulse 1.4s ease-in-out infinite; }
+  @keyframes thinkpulse { 0%,100%{opacity:.35} 50%{opacity:1} }
   details.tool { border:1px solid #2b3540; border-radius:8px;
                  margin:8px 0; background:#141a20; }
   details.tool summary { padding:6px 12px; cursor:pointer; color:var(--dim);
@@ -114,13 +117,19 @@ function beginAssistant() {
   d.className = "msg assistant";
   d.innerHTML = `<div class="who">Agent</div>`;
   const b = document.createElement("div");
-  b.className = "bubble"; b.textContent = "";
+  b.className = "bubble";
+  // 占位：reasoning delta 不进正文流（provider 设计），GLM thinking /
+  // 历史压缩静默期可达数十秒——零内容空气泡会被感知成「卡住」
+  const hint = document.createElement("span");
+  hint.className = "thinking-hint"; hint.textContent = "（思考中…）";
+  b.appendChild(hint);
   d.appendChild(b); feed.appendChild(d);
-  streamingEl = { wrap: d, bubble: b };
+  streamingEl = { wrap: d, bubble: b, hint };
   streamingText = "";
 }
 function appendDelta(t) {
   if (!streamingEl) beginAssistant();
+  if (streamingEl.hint) { streamingEl.hint.remove(); streamingEl.hint = null; }
   streamingText += t;
   streamingEl.bubble.textContent = streamingText;
   scrollDown();
@@ -137,6 +146,7 @@ const toolCards = {};
 function toolCard(d) {
   const key = d.call_index;
   if (d.type === "tool_call_started") {
+    if (streamingEl && streamingEl.hint) { streamingEl.hint.remove(); streamingEl.hint = null; }
     const el = document.createElement("details");
     el.className = "tool";
     el.innerHTML = `<summary>🔧 ${escapeHtml(d.name)}（执行中…）</summary>
@@ -156,6 +166,7 @@ function toolCard(d) {
 
 function planCard(d) {
   if (d.type === "plan_created") {
+    if (streamingEl && streamingEl.hint) { streamingEl.hint.remove(); streamingEl.hint = null; }
     const el = document.createElement("div");
     el.className = "plan-steps";
     el.innerHTML = "计划：" + d.steps.map(s =>

@@ -26,6 +26,7 @@ client.get("/api/events")，主线程触发完事件后对 state.bus._subscriber
 不在本套覆盖内。
 """
 import os
+import re
 import sys
 import threading
 import time
@@ -527,3 +528,20 @@ def test_cancel_does_not_poison_next_turn(web, monkeypatch):
     assert types == ["turn_started", "turn_interrupted",
                      "turn_started", "message_done", "turn_done"]
     assert state.history[-1]["content"] == "B 完成"   # B 正常并轮
+
+def test_webapp_has_thinking_placeholder():
+    """防回归（live 验收 #164）：流式静默窗口必须有占位提示。
+
+    turn_started 即开气泡，但 reasoning delta 不下发 message_delta
+    （provider 设计：思考内容不进正文流）→ GLM thinking / 历史压缩等
+    静默期可达数十秒，页面只有一个零内容空气泡，用户感知「卡住不动」
+    （live 二问卡住报告的观感根因）。占位修复属纯前端静态文件，本套
+    无浏览器；此处钉住页面必须含 thinking-hint 占位类（CSS + 元素
+    各至少一处），且首 delta 清除逻辑（appendDelta 附近引用 hint）
+    ——静态形状断言，防占位被无意删掉。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    html = open(os.path.join(root, "webapp", "index.html"),
+                encoding="utf-8").read()
+    assert "thinking-hint" in html                     # 占位类名
+    assert html.count("thinking-hint") >= 2            # CSS 规则 + 元素 class
+    assert re.search(r"appendDelta[\s\S]{0,500}\bhint\b", html)  # 首 delta 清除
