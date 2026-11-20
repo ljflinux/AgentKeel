@@ -34,6 +34,20 @@ WEB_HOST = "127.0.0.1"
 APP_DIR = Path(__file__).resolve().parent
 
 
+def format_message_with_attachments(message: str,
+                                    attachments: list[str]) -> str:
+    """附件路径注入格式化（Desktop 批 spec §4 增量 #4）。
+
+    路径注入纪律：附件只是文本提示，Agent 用 read_file 工具自读内容——
+    不上传文件、不拼正文；沙箱与审批分级仍是既有工具面，附件不扩大
+    任何安全面。"""
+    if not attachments:
+        return message
+    lines = "\n".join(f"- {p}" for p in attachments)
+    return (f"{message}\n\n"
+            f"[用户附加了以下文件路径，可用 read_file 查看内容]\n{lines}")
+
+
 @dataclass
 class AppState:
     """web 进程的会话状态（spec §3.3：进程内 history 是单一事实源）。"""
