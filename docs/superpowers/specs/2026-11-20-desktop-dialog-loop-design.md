@@ -158,7 +158,7 @@ CLI 调用点零改动；webapp 零改动的依据：请求体新字段全部可
 | 2 | `POST /api/turn` 请求体扩展 | `{message, attachments?, route_mode?, profile?}`，语义见 §4.2；**非法值 422**：`route_mode ∉ route_modes` 或 `profile ∉ available_profiles` 时 422 拒绝——UI 下拉挡得住，API 不吞垃圾值 |
 | 3 | `GET /api/state` 增补 | `available_profiles`（LLM_PROFILES 解析出的档案名列表，复用 `provider.profile_names()`）+ `route_modes`（三档名单）——前端不写死路由器知识，避免漂移 |
 | 4 | `format_message_with_attachments(message, attachments)` 纯函数 | 附件路径格式化进模型消息，格式约定（可由实现计划精化）：无附件时原样返回；有附件时在正文后追加 `[用户附加了以下文件路径，可用 read_file 查看内容]` 与逐行路径列表 |
-| 5 | `main.run_turn` 新增可选参数 `route_mode_override=None` | `run_turn` 现签名 `(user_input, client, cfg, session_id, history, max_iter, emitter, cancel_check, on_fail)` 无 route/profile 入口——路由在内核内部经 `router.route()` 读全局档位，按名字传不进去。keyword-only 追加 `route_mode_override`，非 None 时本轮直接采用（跳过全局档位判别），None 走原路径（CLI 零感知） |
+| 5 | `main.run_turn` 新增可选参数 `route_mode_override=None` | `run_turn` 现签名 `(user_input, client, cfg, session_id, history, max_iter, emitter, cancel_check, on_fail)` 无 route/profile 入口——路由在内核内部经 `router.route()` 读全局档位，按名字传不进去。keyword-only 追加 `route_mode_override`，非 None 时本轮采用 override（react/plan 直达、auto 走判别——见 §4.2），None 走原路径（CLI 零感知） |
 | 6 | `provider.py` 新增公开函数 `profile_client_cfg(name)` | 返回指定档案的 `(client, cfg)`——直接返回 `_PROFILES` 里启动时建好的**缓存 client，零构造**（与档案切换零构造的设计取舍一致），未知名返回 None。现有 `profile_cfg()` 只给 cfg（/model 列表在用，不动其签名），worker 做 profile override 需要 client 对象，须新增公开换算入口而非触私有 `_PROFILES` |
 
 ### 4.2 per-turn override 机制（钉死）
