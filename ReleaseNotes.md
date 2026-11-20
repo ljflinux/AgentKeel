@@ -33,12 +33,15 @@ main.run_turn）加缝不加分叉：三条新缝全部是可选参数默认 Non
   chat_completion_stream（stream_options include_usage 每档案探测一次，
   端点拒收自动降级并记档）；取消探针逐 chunk 问一次；reasoning 不混入
   答案正文；usage 缺失走估算（budget_update.est=True，宁高勿低口径不变）
-- **重试收窄（provider）**：流式重试窗口收窄到首 token 前——已有任何
-  片段（含 reasoning-only）后任何错误立即翻译 LLMUnavailableError，
-  不重发（重发 = 屏幕重复文本，宁可失败）
-- **plan 内核粗粒度事件 + 三档取消检查点（9bf7fb6）**：phase_started/
-  plan_created/step_started/step_finished 四事件；步骤间/步骤内/工具
-  循环三处 cancel_check；被取消的步骤无终态事件是 16 事件表既定
+- **重试收窄（provider）**：流式重试窗口收窄到首个**可观察**片段前——
+  已有任何 content/tool_calls 片段后任何错误立即翻译 LLMUnavailableError，
+  不重发（重发 = 屏幕重复文本，宁可失败）；reasoning 不算——不进打字机
+  不进气泡，重发没有可见重复文本的代价，reasoning-only 后瞬态错误仍可
+  重试（成对专测各钉一半，见素材库 5.10.9）
+- **plan 内核粗粒度事件 + 取消检查点（9bf7fb6）**：phase_started/
+  plan_created/step_started/step_finished 四事件；取消 = 步骤间/工具
+  循环头两处 cancel_check 探针 + 步骤内短路传导（内层取消返回 None
+  层层上浮，非独立探针）；被取消的步骤无终态事件是 16 事件表既定
   （前端按 started/finished 差集推导）
 - **审批缝加宽（tools，486ae8f，本版唯一破坏性协议改动）**：confirm
   回调契约 description 单参 → (description, name, arguments) 三参——

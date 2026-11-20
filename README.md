@@ -83,7 +83,7 @@ python main.py --archive "总结这个项目的技术栈"      # 单发后顺手
 **审批与换档速查**（免确认 / 模型档，各有三个入口）：
 
 ```bash
-# ── 免确认三档：off=非 read 全确认 / write=仅写文件免 / all=全免（三档是会话级）──
+# ── 免确认三档：off=非 read 全确认 / write=仅写文件免 / all=全免（/approve 切换是会话级；env 只是启动默认档）──
 /approve all                            # REPL 内切换，本会话有效
 AGENT_AUTO_APPROVE=write python main.py "任务"  # 单发一次性（内联 env 优先于 .env）
 # .env 写 AGENT_AUTO_APPROVE=write = 每次启动的默认（面板显示 审批=write(.env)）
@@ -156,7 +156,7 @@ python main.py --install-skill ./某技能 --force              # 同名冲突�
 浏览器审批模态）：
 
 ```bash
-python main.py --web          # 浏览器开 http://127.0.0.1:8000
+python main.py --web          # 终端打印地址，浏览器打开 http://127.0.0.1:8000
 ```
 
 - SSE 流式打字机、工具卡、计划步骤清单、审批模态（diff 预览 +
@@ -237,7 +237,7 @@ agent-v0.2.py      v0.2 历史标本（绑定旧 zai-sdk，保留作教学对照
 provider.py        Provider 层：配置驱动多厂商 + 上下文窗口守卫（唯一 SDK 触点）；
                    预算公共口径（v0.8）+ /context 分类报表 context_report +
                    命名档案制（v0.14）：LLM_PROFILES 多组端点 + /model 切换；
-                   chat_completion_stream 流式收口（v0.18，重试收窄至首 token 前）
+                   chat_completion_stream 流式收口（v0.18，重试收窄至首个可观察片段前）
 tools.py           工具双注册表：TOOL_SCHEMA 喂 LLM，TOOL_FUNCTIONS 供执行；
                    另含权限分级表与确认门（v0.5）、L1 结果截断收口（v0.7）、
                    确认回调可注入（v0.12，终端感知确认）；confirm 缝加宽
