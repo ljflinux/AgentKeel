@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 import compaction
 import console
+import main
 import provider
 import subagent
 import tools
@@ -128,3 +129,99 @@ def test_profile_client_cfg_returns_cached_client(two_profiles):
 
 def test_profile_client_cfg_unknown_name_is_none(two_profiles):
     assert provider.profile_client_cfg("nope") is None
+
+
+# ── Task 3: run_turn route_mode_override ─────────────────────────────
+
+@pytest.fixture()
+def kernel_state(monkeypatch, tmp_path):
+    """最小 run_turn 环境：只 init_profiles，不起 TestClient。
+
+    AGENT_MEMORY_DB 必须指 tmp_path——fake 返回成功 answer 后 run_turn
+    成功路径会 memory.log_message 落库，不隔离就写脏真实库（v0.13.2
+    成文教训，test_v18_offline._isolated_db 同款）。"""
+    monkeypatch.setenv("AGENT_MEMORY_DB", str(tmp_path / "mem.db"))
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_MODEL", "fake")
+    monkeypatch.setenv("LLM_PROFILES", "")
+    monkeypatch.setenv("LLM_DEFAULT_PROFILE", "")   # 防 .env 灌入非空默认档（Task 2 评审同款教训）
+    saved_hk = (compaction._hk_client, compaction._hk_cfg)
+    saved_profiles = (provider._PROFILES, provider._CURRENT)
+    try:
+        provider.init_profiles()
+        assert provider.current_profile() == "default"   # 隔离保证自我执法（同 web:68 纪律）
+        yield
+    finally:
+        compaction._hk_client, compaction._hk_cfg = saved_hk
+        provider._PROFILES, provider._CURRENT = saved_profiles
+
+
+def _run_turn_capture(monkeypatch, override, inner="react"):
+    """跑一轮 run_turn，捕获路由决策行与实际进的内核。
+    返回 (route_called, router_line, inner_used)。
+
+    patch 目标是 main 命名空间的 route——main.py L64 `from router import
+    route` 已把函数绑进 main，patch router.route 拦不到（仓库先例
+    test_v12_offline / test_v18_offline 同款）。两个内核入口都 patch
+    且非预期入口抛错——fail-fast，不让错误派发白耗断连重试。"""
+    import io, contextlib
+    import router
+    called = {"route": 0, "inner": None}
+    client, cfg = provider.active()
+
+    def fake_route(user_input, client=None, cfg=None):
+        called["route"] += 1
+        return router.Decision(mode="react", reason="fake-discriminated")
+
+    monkeypatch.setattr(main, "route", fake_route)
+    if inner == "plan":
+        monkeypatch.setattr(main, "run_plan_flow",
+                            lambda *a, **k: called.__setitem__(
+                                "inner", "plan") or (None, []))
+        monkeypatch.setattr(main, "run_react",
+                            lambda *a, **k: (_ for _ in ()).throw(
+                                AssertionError("override=plan 却进了 react")))
+    else:
+        monkeypatch.setattr(main, "run_react",
+                            lambda *a, **k: called.__setitem__(
+                                "inner", "react") or ("ok", []))
+        monkeypatch.setattr(main, "run_plan_flow",
+                            lambda *a, **k: (_ for _ in ()).throw(
+                                AssertionError("预期 react 却进了 plan")))
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        main.run_turn("任务", client, cfg, "sid", [], 20,
+                      route_mode_override=override)
+    line = next((l for l in buf.getvalue().splitlines()
+                 if l.startswith("[router]")), "")
+    return called["route"], line, called["inner"]
+
+
+def test_route_override_plan_goes_direct(kernel_state, monkeypatch):
+    route_called, line, inner = _run_turn_capture(monkeypatch, "plan", inner="plan")
+    assert route_called == 0                      # 跳过判别
+    assert "per-turn override (plan)" in line     # 归因纪律：reason 带来源
+    assert inner == "plan"
+
+
+def test_route_override_react_goes_direct(kernel_state, monkeypatch):
+    _, line, inner = _run_turn_capture(monkeypatch, "react")
+    assert "mode=react" in line and "per-turn override (react)" in line
+    assert inner == "react"
+
+
+def test_route_override_auto_uses_discrimination(kernel_state, monkeypatch):
+    route_called, line, _ = _run_turn_capture(monkeypatch, "auto")
+    assert route_called == 1                      # auto 走既有判别链
+    assert "fake-discriminated" in line
+
+
+def test_route_override_none_uses_discrimination(kernel_state, monkeypatch):
+    route_called, _, _ = _run_turn_capture(monkeypatch, None)
+    assert route_called == 1                      # None = CLI 原行为
+
+
+def test_route_override_illegal_value_treated_as_unset(kernel_state, monkeypatch):
+    # 内核层宽容（"bogus" 不在 {react,plan} → 走判别）；API 层 422 拦（Task 5）
+    route_called, _, _ = _run_turn_capture(monkeypatch, "bogus")
+    assert route_called == 1

@@ -61,7 +61,7 @@ import skills                                    # v0.13：Skills 能力层（�
 import subagent                                  # SubAgent 派生（v0.6/v0.9 多层）
 import tools                                     # v0.10：/status 的工具视图
 from react import fmt_elapsed, run_react         # ReAct 推理-行动循环
-from router import route
+from router import route, Decision
 from runtime import build_system_prompt
 
 # （v0.15.1：VERSION 迁往 commands.py——横幅渲染收拢到 startup_panel 后
@@ -135,7 +135,8 @@ def _repl_confirm(description: str, name: str = "", arguments: dict | None = Non
 
 def run_turn(user_input: str, client, cfg, session_id: str,
              history: list, max_iter: int,
-             emitter=None, cancel_check=None, on_fail=None) -> tuple[str | None, list]:
+             emitter=None, cancel_check=None, on_fail=None, *,
+             route_mode_override: str | None = None) -> tuple[str | None, list]:
     """一轮任务的完整派发（v0.12 从 REPL 抽出）——对话模式与 CLI 单发
     模式共用的收口：pre-flight → L3 压缩 → 路由 → 内核 → 打印 → 落库。
 
@@ -159,6 +160,11 @@ def run_turn(user_input: str, client, cfg, session_id: str,
     - cancel_check 非 None = 调用方自带取消通道，不装键监听——
       worker 线程没有终端，键监听是 CLI 的器官不是 run_turn 的
     - KeyboardInterrupt 不发 on_fail：用户主动取消不是失败
+
+    v0.19（Desktop 批，spec §4.2）：route_mode_override 为 per-turn 路由
+    覆盖——"react"/"plan" 直达对应内核（reason 标 per-turn override）；
+    "auto"/None/其他值走既有 route() 判别链（auto 是判别路径不是内核，
+    与 v0.17「auto 是显式选择」同构）。CLI 不传 = 行为逐字节不变。
     """
     round_started = time.monotonic()
     watcher = None
@@ -176,7 +182,11 @@ def run_turn(user_input: str, client, cfg, session_id: str,
             return None, history
         # v0.8 L3：历史超阈值先压缩（结果经返回值跨轮复用——见 docstring）
         history = compact_history(client, cfg, history)
-        decision = route(user_input, client, cfg)
+        if route_mode_override in ("react", "plan"):
+            decision = Decision(mode=route_mode_override,
+                                reason=f"per-turn override ({route_mode_override})")
+        else:
+            decision = route(user_input, client, cfg)
         print(f"[router] mode={decision.mode} | {decision.reason}")
         if decision.mode == "plan":
             # v0.17 patch（素材库 5.10.8）：plan 分支同样传入口 cap——此前
