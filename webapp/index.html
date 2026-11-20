@@ -238,7 +238,7 @@ function connect() {
     message_done: d => finishMessage(d.text),
     turn_done: async () => { setBusy(false); refreshState(); },
     turn_error: d => { finishMessage("❌ " + d.reason); setBusy(false); },
-    turn_interrupted: () => { finishMessage("（用户中断）"); setBusy(false); },
+    turn_interrupted: () => { if (streamingEl) finishMessage("（用户中断）"); setBusy(false); refreshState(); },   // 有 message_done 先到（部分文本取消）则 streamingEl 已 null，跳过补标记防双气泡；零文本取消才补；refreshState 让取消后 plan 清单随重建消失（与 turn_done 同口径）
     tool_call_started: d => toolCard(d),
     tool_call_finished: d => toolCard(d),
     phase_started: () => {},
