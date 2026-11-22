@@ -291,8 +291,7 @@ def _patch_worker_run_turn(monkeypatch, capture):
         capture["message"] = user_input
         capture["client"] = cli
         capture["route_mode_override"] = k.get("route_mode_override")
-        return "答", hist + [{"role": "user", "content": user_input},
-                             {"role": "assistant", "content": "答"}]
+        return "答", hist   # 与 CLI 契约同口径：不含问答对，worker 负责并轮
     monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
 
 
@@ -342,6 +341,17 @@ def test_turn_unknown_profile_422(web):
     _, client = web
     r = client.post("/api/turn", json={"message": "x", "profile": "nope"})
     assert r.status_code == 422
+
+
+def test_turn_route_mode_auto_accepted(web, monkeypatch):
+    """auto 是合法显式选择（spec §4.2）——API 放行直达内核判别链。"""
+    state, client = web
+    cap = {}
+    _patch_worker_run_turn(monkeypatch, cap)
+    r = client.post("/api/turn", json={"message": "x", "route_mode": "auto"})
+    assert r.status_code == 202
+    _drain_worker(state)
+    assert cap["route_mode_override"] == "auto"
 
 
 @pytest.fixture()

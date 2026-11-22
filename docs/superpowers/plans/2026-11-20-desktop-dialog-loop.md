@@ -531,8 +531,7 @@ def _patch_worker_run_turn(monkeypatch, capture):
         capture["message"] = user_input
         capture["client"] = cli
         capture["route_mode_override"] = k.get("route_mode_override")
-        return "答", hist + [{"role": "user", "content": user_input},
-                             {"role": "assistant", "content": "答"}]
+        return "答", hist   # 与 CLI 契约同口径：不含问答对，worker 负责并轮
     monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
 
 

@@ -300,7 +300,7 @@ def create_app(state: AppState) -> FastAPI:
         if req.message.startswith("/"):
             raise HTTPException(422, "web 输入暂不支持斜杠命令（挂账 M2）")
         if req.route_mode is not None and req.route_mode not in router.ROUTE_MODES:
-            raise HTTPException(422, "route_mode 只许 auto/react/plan")
+            raise HTTPException(422, f"route_mode 只许 {'/'.join(router.ROUTE_MODES)}，收到 '{req.route_mode}'")
         if req.profile is not None and req.profile not in provider.profile_names():
             raise HTTPException(422, f"未知档案 '{req.profile}'（.env 的 LLM_PROFILES）")
         with state.busy_lock:
