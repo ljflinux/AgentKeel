@@ -28,6 +28,7 @@ from events import EventBus
 from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 
 WEB_HOST = "127.0.0.1"
@@ -202,6 +203,21 @@ def _worker(state: AppState, message: str, turn_id: str, emit) -> None:
 
 def create_app(state: AppState) -> FastAPI:
     app = FastAPI(title="AgentKeel Web")
+
+    # Desktop 批（spec §3.3）：渲染进程（file:// → Origin "null"）与 dev
+    # HMR（electron-vite 5173）直连 loopback。不开 *——白名单外 origin
+    # 一律无放行头。allow_private_network：Chromium PNA 对 public→local
+    # 发带 Access-Control-Request-Private-Network 的 preflight，默认 400
+    # 拒——file:// → 127.0.0.1 恰是最严的 public→local，须显式放行
+    #（服务仅绑 127.0.0.1，放行安全无损）。残余：Origin "null" 不区分
+    # 我们的页面与任意本地 HTML（令牌认证第二批关闭此面，spec §2.2）
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["null", "http://localhost:5173"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+        allow_private_network=True,
+    )
 
     @app.get("/")
     def index():

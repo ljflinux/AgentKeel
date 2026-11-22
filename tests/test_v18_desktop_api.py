@@ -228,3 +228,40 @@ def test_route_override_illegal_value_treated_as_unset(kernel_state, monkeypatch
     # 内核层宽容（"bogus" 不在 {react,plan} → 走判别）；API 层 422 拦（Task 5）
     route_called, _, _ = _run_turn_capture(monkeypatch, "bogus")
     assert route_called == 1
+
+
+# ── Task 4: CORS + PNA ───────────────────────────────────────────────
+
+def _preflight(client, origin, pna=True):
+    h = {"Origin": origin, "Access-Control-Request-Method": "POST"}
+    if pna:
+        h["Access-Control-Request-Private-Network"] = "true"
+    return client.options("/api/turn", headers=h)
+
+
+def test_cors_null_origin_preflight_with_pna(web):
+    _, client = web
+    r = _preflight(client, "null")
+    assert r.status_code == 200
+    assert r.headers["access-control-allow-origin"] == "null"
+    assert r.headers.get("access-control-allow-private-network") == "true"
+
+
+def test_cors_dev_origin_allowed(web):
+    _, client = web
+    r = _preflight(client, "http://localhost:5173")
+    assert r.status_code == 200
+    assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_cors_foreign_origin_rejected(web):
+    _, client = web
+    r = _preflight(client, "http://evil.example")
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_cors_simple_get_null_origin_ok(web):
+    _, client = web
+    r = client.get("/api/state", headers={"Origin": "null"})
+    assert r.status_code == 200
+    assert r.headers["access-control-allow-origin"] == "null"
