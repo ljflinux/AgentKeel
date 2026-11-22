@@ -265,3 +265,18 @@ def test_cors_simple_get_null_origin_ok(web):
     r = client.get("/api/state", headers={"Origin": "null"})
     assert r.status_code == 200
     assert r.headers["access-control-allow-origin"] == "null"
+
+
+def test_cors_foreign_origin_simple_get_no_allow_header(web):
+    # 简单请求路径同样不发放行头（EventSource 走的就是这条，无 preflight）
+    _, client = web
+    r = client.get("/api/state", headers={"Origin": "http://evil.example"})
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_cors_pna_grant_conditional_on_request_header(web):
+    # 放行 PNA 头以请求先声明为前提——不无条件喷 Access-Control-Allow-Private-Network
+    _, client = web
+    r = _preflight(client, "null", pna=False)
+    assert r.status_code == 200
+    assert "access-control-allow-private-network" not in r.headers

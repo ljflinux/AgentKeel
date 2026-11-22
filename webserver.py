@@ -210,7 +210,8 @@ def create_app(state: AppState) -> FastAPI:
     # 发带 Access-Control-Request-Private-Network 的 preflight，默认 400
     # 拒——file:// → 127.0.0.1 恰是最严的 public→local，须显式放行
     #（服务仅绑 127.0.0.1，放行安全无损）。残余：Origin "null" 不区分
-    # 我们的页面与任意本地 HTML（令牌认证第二批关闭此面，spec §2.2）
+    # 我们的页面与任意本地 HTML——含公网网页 <iframe sandbox> 发出的
+    # Origin "null"（令牌认证第二批关闭此面，spec §2.2）
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["null", "http://localhost:5173"],
