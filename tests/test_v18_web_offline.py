@@ -202,7 +202,7 @@ def test_sse_envelope_shape_and_page_unwraps(web):
 def test_turn_happy_path_sequence(web, monkeypatch):
     state, client = web
     def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
-                      emitter=None, cancel_check=None, on_fail=None):
+                      emitter=None, cancel_check=None, on_fail=None, **kwargs):
         emitter("message_delta", {"text": "你"})
         emitter("message_done", {"text": "你好"})
         return "你好", hist        # 与 CLI 契约同口径：不含问答对，worker 负责并轮
@@ -248,7 +248,7 @@ def test_turn_failure_keeps_compressed_history(web, monkeypatch):
     点名的口径缺陷）。"""
     state, client = web
     def failing_run_turn(user_input, cli, cfg, sid, hist, max_iter,
-                         emitter=None, cancel_check=None, on_fail=None):
+                         emitter=None, cancel_check=None, on_fail=None, **kwargs):
         return None, [{"role": "user", "content": "compressed"}]
     monkeypatch.setattr(webserver.kernel, "run_turn", failing_run_turn)
     got, t = _collect_events(client, state)
@@ -270,7 +270,7 @@ def test_turn_on_fail_emits_turn_error(web, monkeypatch):
     turn_done 收尾（失败已归类，非异常路径）。"""
     state, client = web
     def failing_run_turn(user_input, cli, cfg, sid, hist, max_iter,
-                         emitter=None, cancel_check=None, on_fail=None):
+                         emitter=None, cancel_check=None, on_fail=None, **kwargs):
         on_fail("boom: 连接中断")
         return None, hist
     monkeypatch.setattr(webserver.kernel, "run_turn", failing_run_turn)
@@ -292,7 +292,7 @@ def test_turn_budget_update_accumulates(web, monkeypatch):
     事件 data 带 turn_id，投影落在 /api/state。"""
     state, client = web
     def budget_run_turn(user_input, cli, cfg, sid, hist, max_iter,
-                        emitter=None, cancel_check=None, on_fail=None):
+                        emitter=None, cancel_check=None, on_fail=None, **kwargs):
         emitter("budget_update", {"prompt": 10, "completion": 5})
         return "ok", hist
     monkeypatch.setattr(webserver.kernel, "run_turn", budget_run_turn)
@@ -428,7 +428,7 @@ def test_approve_unknown_or_resolved_404_409(web):
 def test_cancel_mid_turn_interrupts(web, monkeypatch):
     state, client = web
     def cancellable_run_turn(user_input, cli, cfg, sid, hist, max_iter,
-                             emitter=None, cancel_check=None, on_fail=None):
+                             emitter=None, cancel_check=None, on_fail=None, **kwargs):
         # 等取消标志（模拟流式中途），然后按真实内核语义返回 None；
         # 到期未置旗 → worker 走 turn_error → 精确等值断言红（fail loud）
         deadline = time.time() + 3
@@ -487,7 +487,7 @@ def test_cancel_does_not_poison_next_turn(web, monkeypatch):
     即收 turn_interrupted。断言 pin B 正常 turn_done。"""
     state, client = web
     def cancellable_run_turn(user_input, cli, cfg, sid, hist, max_iter,
-                             emitter=None, cancel_check=None, on_fail=None):
+                             emitter=None, cancel_check=None, on_fail=None, **kwargs):
         # 等取消标志（模拟流式中途），然后按真实内核语义返回 None；
         # 到期未置旗 → worker 走 turn_error → 精确等值断言红（fail loud）
         deadline = time.time() + 3
@@ -511,7 +511,7 @@ def test_cancel_does_not_poison_next_turn(web, monkeypatch):
     # 同一 state 再发 B（毒化回归的场景前提）：旗若跨 turn 存活，
     # B 的 fake 不查旗也会被 worker 收尾的旗检查拦成 turn_interrupted
     def plain_run_turn(user_input, cli, cfg, sid, hist, max_iter,
-                       emitter=None, cancel_check=None, on_fail=None):
+                       emitter=None, cancel_check=None, on_fail=None, **kwargs):
         return "B 完成", hist       # 与 CLI 契约同口径：不含问答对，worker 负责并轮
     monkeypatch.setattr(webserver.kernel, "run_turn", plain_run_turn)
     r = client.post("/api/turn", json={"message": "任务B"})
