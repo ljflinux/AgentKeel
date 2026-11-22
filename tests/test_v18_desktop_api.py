@@ -414,3 +414,64 @@ def test_turn_profile_override_uses_converted_client(dual_web, monkeypatch,
     _drain_worker(state)
     assert cap["client"] is provider._PROFILES["b"].client
     assert "profile=b(override)" in capsys.readouterr().out
+
+
+# ── Task 6: /api/state 增补 + 安全断言 ───────────────────────────────
+
+def test_state_has_selector_lists(web):
+    _, client = web
+    r = client.get("/api/state")
+    assert r.status_code == 200
+    s = r.json()
+    assert s["route_modes"] == ["auto", "react", "plan"]
+    assert s["available_profiles"] == ["default"]   # web fixture 单档案
+
+
+def test_state_never_leaks_credentials(web):
+    """安全断言（spec §3.3：profile listing 不打印 key）。
+    护栏测试——现行 /api/state 已不含 key/base_url/sk- 字样，诞生即绿；
+    防未来增键时不慎把凭证漏进响应。"""
+    import json as _json
+    _, client = web
+    raw = _json.dumps(client.get("/api/state").json()).lower()
+    assert "api_key" not in raw
+    assert "base_url" not in raw
+    assert "sk-" not in raw
+
+
+def test_build_state_assembly_env_overrides(web, monkeypatch, tmp_path):
+    """装配源隔离缝（spec §6 mcp/extensions no-op 的兑现）：env 指向
+    workdir 空配置时 build_state 用之；未设时装配源与现状逐字节相同。
+    借 web fixture 的全套隔离与还原执法（三道防线 + 五处模块级全局
+    save/restore 都长在 fixture 里——绕开它 build_state 会改写全局
+    无还原）；fixture 不拦 memory.db 轴，测试体另设 AGENT_MEMORY_DB
+    指 tmp（fixture 自身首遍装配与 v0.18 现行套件同水位）。"""
+    import extensions
+    import mcp
+    import webserver
+
+    empty_cfg = tmp_path / "empty_mcp.json"
+    empty_cfg.write_text('{"mcpServers": {}}', encoding="utf-8")
+    empty_ext = tmp_path / "empty_ext"
+    empty_ext.mkdir()
+    seen: dict = {}
+    # 弹性签名 spy：接得住实现侧无参/单参两种调用形态
+    monkeypatch.setattr(mcp, "load_tools",
+                        lambda *a, **k: seen.setdefault("mcp", a[0] if a else None))
+    monkeypatch.setattr(extensions, "load_all",
+                        lambda **k: seen.setdefault("ext", k.get("directory")))
+    monkeypatch.setenv("AGENT_MEMORY_DB", str(tmp_path / "mem.db"))
+    monkeypatch.setenv("AGENTKEEL_MCP_CONFIG", str(empty_cfg))
+    monkeypatch.setenv("AGENTKEEL_EXTENSIONS_DIR", str(empty_ext))
+    webserver.build_state()
+    assert seen["mcp"] == empty_cfg
+    assert seen["ext"] == empty_ext
+
+    # 未设 → 默认装配源：mcp 不传参 → 函数默认参 None → 模块内 CONFIG_PATH；
+    # extensions 不带 directory 键（函数默认 EXTENSIONS_DIR）——现状不变的证据
+    monkeypatch.delenv("AGENTKEEL_MCP_CONFIG")
+    monkeypatch.delenv("AGENTKEEL_EXTENSIONS_DIR")
+    seen.clear()
+    webserver.build_state()
+    assert seen["mcp"] is None
+    assert seen["ext"] is None   # None = spy 收到未带 directory 的调用

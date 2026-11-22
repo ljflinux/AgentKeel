@@ -145,8 +145,19 @@ def build_state() -> AppState:
     session_id = uuid.uuid4().hex[:8]
     subagent.set_context(client, cfg, max_iter, session_id=session_id)
     subagent.register()
-    extensions.load_all(commands=commands.COMMANDS)
-    mcp.load_tools()
+    # 装配源 env 覆盖（E2E 隔离缝，spec §6 no-op 纪律兑现）：env 未设时
+    # 两个 else 分支与原两行逐字节相同（连零参调用形态都同——既有
+    # test_v18_web_offline 的零参 no-op spy 不破）——CLI/webapp 零行为变化
+    ext_dir = os.getenv("AGENTKEEL_EXTENSIONS_DIR")
+    if ext_dir:
+        extensions.load_all(commands=commands.COMMANDS, directory=Path(ext_dir))
+    else:
+        extensions.load_all(commands=commands.COMMANDS)
+    mcp_cfg = os.getenv("AGENTKEEL_MCP_CONFIG")
+    if mcp_cfg:
+        mcp.load_tools(Path(mcp_cfg))
+    else:
+        mcp.load_tools()
     state = AppState(bus=EventBus(), history=[], session_id=session_id,
                      client=client, cfg=cfg, max_iter=max_iter)
     tools.set_interactive_confirm(WebConfirm(state))   # 审批模态注册进确认缝（spec §5.2）
@@ -241,7 +252,9 @@ def create_app(state: AppState) -> FastAPI:
                 "route_mode": mode,
                 "profile": provider.current_profile(),
                 "cum_prompt": state.cum_prompt,
-                "cum_completion": state.cum_completion}
+                "cum_completion": state.cum_completion,
+                "route_modes": list(router.ROUTE_MODES),
+                "available_profiles": provider.profile_names()}
 
     @app.get("/api/events")
     def api_events(request: Request):
