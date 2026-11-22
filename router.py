@@ -104,6 +104,11 @@ class Decision:
     reason: str    # 人话版的判断依据
 
 
+# 三档名单（v0.19 Desktop 批抽出）：/api/turn 422 校验与 /api/state
+# 的单一事实源——前端不写死路由器知识，避免漂移（spec §4 增量 #3）
+ROUTE_MODES = ("auto", "react", "plan")
+
+
 def route(user_input: str, client=None, cfg=None) -> Decision:
     """路由入口：默认档 react 直达（零判别开销）；显式选了 auto 才走
     M0 启发式先行、拿不准且有 client 时升级 M1 LLM 判别。

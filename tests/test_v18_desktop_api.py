@@ -280,3 +280,127 @@ def test_cors_pna_grant_conditional_on_request_header(web):
     r = _preflight(client, "null", pna=False)
     assert r.status_code == 200
     assert "access-control-allow-private-network" not in r.headers
+
+
+# ── Task 5: /api/turn 扩展 + 422 + worker 接线 ───────────────────────
+
+def _patch_worker_run_turn(monkeypatch, capture):
+    """替换 webserver 内核入口，捕获本轮实际参数。"""
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None, **k):
+        capture["message"] = user_input
+        capture["client"] = cli
+        capture["route_mode_override"] = k.get("route_mode_override")
+        return "答", hist + [{"role": "user", "content": user_input},
+                             {"role": "assistant", "content": "答"}]
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+
+
+def _drain_worker(state, timeout_s=5.0):
+    """等 worker 收尾；超时 assert 报红——fail loud，不静默放过卡死。"""
+    import time as _t
+    deadline = _t.monotonic() + timeout_s
+    while _t.monotonic() < deadline:
+        if not state.busy:
+            return
+        _t.sleep(0.05)
+    assert not state.busy, "worker 5s 未收尾（卡死现场，勿静默放过）"
+
+
+def test_turn_accepts_override_fields(web, monkeypatch):
+    state, client = web
+    cap = {}
+    _patch_worker_run_turn(monkeypatch, cap)
+    r = client.post("/api/turn", json={
+        "message": "干活", "attachments": ["D:\\a.py"],
+        "route_mode": "plan", "profile": "default"})
+    assert r.status_code == 202
+    _drain_worker(state)
+    assert cap["message"].startswith("干活\n\n[用户附加了以下文件路径")
+    assert cap["route_mode_override"] == "plan"
+
+
+def test_turn_without_new_fields_is_unchanged(web, monkeypatch):
+    """向后兼容断言（webapp 零改动的依据）：旧形状请求行为不变。"""
+    state, client = web
+    cap = {}
+    _patch_worker_run_turn(monkeypatch, cap)
+    r = client.post("/api/turn", json={"message": "纯文本"})
+    assert r.status_code == 202
+    _drain_worker(state)
+    assert cap["message"] == "纯文本"
+    assert cap["route_mode_override"] is None
+
+
+def test_turn_bad_route_mode_422(web):
+    _, client = web
+    r = client.post("/api/turn", json={"message": "x", "route_mode": "bogus"})
+    assert r.status_code == 422
+
+
+def test_turn_unknown_profile_422(web):
+    _, client = web
+    r = client.post("/api/turn", json={"message": "x", "profile": "nope"})
+    assert r.status_code == 422
+
+
+@pytest.fixture()
+def dual_web(monkeypatch, tmp_path):
+    """双档案版 web fixture：env 在 build_state **之前**设好。
+
+    save/restore 项同 web fixture（执法 assert 仅 web fixture 承载，
+    dual_web 用例不触 confirm 缝），差异仅 env 与断言——
+    .env 的 LLM_DEFAULT_PROFILE 可能 ∉ {a,b}，init_profiles 告警后落
+    首档 a（无害打印），故断言 current_profile()=="a" 而非 "default"。
+    不复用 web fixture 中途改 env：build_state 之后再改写档案表是
+    自相矛盾的装配（spec 评审同款教训）。"""
+    import mcp, extensions, commands
+    monkeypatch.setattr(mcp, "load_tools", lambda: [])
+    monkeypatch.setattr(extensions, "load_all", lambda **k: None)
+    monkeypatch.setenv("AGENT_MEMORY_DB", str(tmp_path / "mem.db"))
+    monkeypatch.setenv("LLM_PROFILES", "a,b")
+    monkeypatch.setenv("LLM_DEFAULT_PROFILE", "a")   # 钉死启动档，防 .env 灌入（Task 2 评审同款）
+    monkeypatch.setenv("LLM_A_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_A_MODEL", "fake-a")
+    monkeypatch.setenv("LLM_B_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_B_MODEL", "fake-b")
+    saved_confirm = tools._interactive_confirm
+    saved_override = tools._approve_override
+    saved_hk = (compaction._hk_client, compaction._hk_cfg)
+    saved_profiles = (provider._PROFILES, provider._CURRENT)
+    saved_ctx = (subagent._client, subagent._cfg,
+                 subagent._max_iterations, subagent._session_id)
+
+    def _restore():
+        console.set_spinner_enabled(True)
+        tools.set_interactive_confirm(saved_confirm)
+        tools._approve_override = saved_override
+        compaction._hk_client, compaction._hk_cfg = saved_hk
+        provider._PROFILES, provider._CURRENT = saved_profiles
+        subagent._client, subagent._cfg, subagent._max_iterations, subagent._session_id = saved_ctx
+
+    try:
+        state = webserver.build_state()
+        assert provider.current_profile() == "a"
+        app = webserver.create_app(state)
+        client = TestClient(app)
+    except BaseException:
+        _restore()
+        raise
+    yield state, client
+    _restore()
+
+
+def test_turn_profile_override_uses_converted_client(dual_web, monkeypatch,
+                                                     capsys):
+    """profile override 换算 + 归因行（spec §4.2 / §6① 断言）：
+    override=b 轮走 b 的缓存 client，归因行带 (override) 标注。
+    capsys 能抓到 worker 线程的 print——sys.stdout 替换是进程级全局。"""
+    state, client = dual_web
+    cap = {}
+    _patch_worker_run_turn(monkeypatch, cap)
+    r = client.post("/api/turn", json={"message": "x", "profile": "b"})
+    assert r.status_code == 202
+    _drain_worker(state)
+    assert cap["client"] is provider._PROFILES["b"].client
+    assert "profile=b(override)" in capsys.readouterr().out

@@ -153,7 +153,9 @@ def build_state() -> AppState:
     return state
 
 
-def _worker(state: AppState, message: str, turn_id: str, emit) -> None:
+def _worker(state: AppState, message: str, turn_id: str, emit,
+            route_mode: str | None = None,
+            profile: str | None = None) -> None:
     """turn 生命周期（spec §3.2）：started/interrupted/error/done 归本层；
     内部事件由内核经 emit 上行。取消/失败判别以 cancel 标志位为准，
     异常不跨层（spec §6）。"""
@@ -168,11 +170,15 @@ def _worker(state: AppState, message: str, turn_id: str, emit) -> None:
         emit(type_, data)
     try:
         emit("turn_started", {"message": message})
+        client, cfg = state.client, state.cfg
+        if profile is not None:
+            client, cfg = provider.profile_client_cfg(profile)   # 422 已挡未知名
+            print(f"[turn {turn_id}] profile={profile}(override)")
         answer, new_history = kernel.run_turn(
-            message, state.client, state.cfg, state.session_id,
+            message, client, cfg, state.session_id,
             state.history, state.max_iter,
             emitter=emit_tracked, cancel_check=state.cancel_flag.is_set,
-            on_fail=on_fail)
+            on_fail=on_fail, route_mode_override=route_mode)
         # 与 CLI REPL 同口径：压缩后的 history 无条件收（失败轮也收——
         # run_turn 失败路径返回的就是压缩后列表，REPL 无条件重绑保留；
         # 只成功才收会让 web 失败轮每轮重新摘要，即 run_turn docstring
@@ -285,11 +291,18 @@ def create_app(state: AppState) -> FastAPI:
 
     class TurnRequest(BaseModel):
         message: str
+        attachments: list[str] = []
+        route_mode: str | None = None    # per-turn override（spec §4.2）
+        profile: str | None = None       # per-turn override（spec §4.2）
 
     @app.post("/api/turn", status_code=202)
     def api_turn(req: TurnRequest):
         if req.message.startswith("/"):
             raise HTTPException(422, "web 输入暂不支持斜杠命令（挂账 M2）")
+        if req.route_mode is not None and req.route_mode not in router.ROUTE_MODES:
+            raise HTTPException(422, "route_mode 只许 auto/react/plan")
+        if req.profile is not None and req.profile not in provider.profile_names():
+            raise HTTPException(422, f"未知档案 '{req.profile}'（.env 的 LLM_PROFILES）")
         with state.busy_lock:
             if state.busy:
                 raise HTTPException(409, "已有任务在执行")
@@ -311,8 +324,10 @@ def create_app(state: AppState) -> FastAPI:
             state.bus.publish(type_, {**data, "turn_id": turn_id})
 
         state.current_emit = emit
+        message = format_message_with_attachments(req.message, req.attachments)
         worker = threading.Thread(target=_worker, daemon=True,
-                                  args=(state, req.message, turn_id, emit))
+                                  args=(state, message, turn_id, emit,
+                                        req.route_mode, req.profile))
         worker.start()
         return {"turn_id": turn_id}
 
