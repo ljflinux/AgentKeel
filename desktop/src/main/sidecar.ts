@@ -26,11 +26,27 @@ async function getFreePort(): Promise<number> {
   })
 }
 
+/** 活性判据（评审 C1）：pid 存在且 exitCode/signalCode 均为 null 才算
+ *  活着——ENOENT 无 pid、早亡已置 exitCode/signalCode，任一不满足即跳过
+ *  收树，避免对 pid 复用者空杀/误杀。谓词顺带把 pid 收窄成 number，
+ *  调用方无需再判 undefined。 */
+function isAlive(
+  child: ChildProcess | null
+): child is ChildProcess & { pid: number } {
+  return !!child?.pid && child.exitCode === null && child.signalCode === null
+}
+
 /** Python sidecar 生命周期：spawn → 健康探测 → taskkill 收树。
  *  刻意只用 node API、不 import electron——vitest 直接可测（单测 mock
  *  child_process + stub fetch 即可，无需起真 Electron）。 */
 export class SidecarManager {
   private child: ChildProcess | null = null
+  /** I3 世代守卫：start/stop 每次进出都推进；in-flight start 在关键点
+   *  比对世代，被 stop/restart 打断即放弃，不与后续生命周期打架 */
+  private epoch = 0
+  /** M1 轮询取消：start 失败/被打断置位，waitReady 每轮循环开头检查，
+   *  置位即返回——输家不再对死端口空轮到 deadline */
+  private pollCancelled = false
   private readonly command: string
   private readonly args: string[]
   private readonly cwd: string
@@ -69,11 +85,20 @@ export class SidecarManager {
   }
 
   async start(): Promise<number> {
+    // I3 隐式清理：上一个 child 若还活着先收树——顺序双 start 不再覆盖泄漏
+    if (isAlive(this.child)) await this.killTree(this.child.pid)
+    this.child = null
+    this.pollCancelled = false
+    const myEpoch = ++this.epoch
     try {
       await this.probeRuntime()
     } catch (e) {
       this.onStatus?.({ phase: 'error', error: String(e) })
       throw e
+    }
+    // 世代已变（stop/restart 插入）→ 放弃；sidecar 尚未起，直接 throw
+    if (myEpoch !== this.epoch) {
+      throw new Error('start 已被 stop/restart 打断（探测后放弃）')
     }
     const port = this.port ?? (await getFreePort())
     this.onStatus?.({ phase: 'starting', port })
@@ -100,15 +125,32 @@ export class SidecarManager {
           child.on('error', (e) =>
             reject(e instanceof Error ? e : new Error(String(e)))
           )
-          child.on('exit', () =>
-            reject(new Error('sidecar 进程在就绪探测期间退出'))
+          // I2：打包态无控制台，退出码/信号是唯一取证，必须进错误文案
+          child.on('exit', (code, signal) =>
+            reject(
+              new Error(
+                `sidecar 进程在就绪探测期间退出（code=${code}, signal=${signal}）`
+              )
+            )
           )
         })
       ])
     } catch (e) {
+      // C1：超时/异常路径活性清理——树还活着就收掉再放弃，否则 python +
+      // MCP 子树全泄漏，且句柄置 null 后 stop() 变 no-op、消费方无自救。
+      // 用局部 child（不读 this.child——后者可能已被并发改写）
+      this.pollCancelled = true // M1：输家 waitReady 即刻停轮
+      if (isAlive(child)) await this.killTree(child.pid)
       this.child = null
       this.onStatus?.({ phase: 'error', port, error: String(e) })
       throw e
+    }
+    // race settle 后世代已变（stop 打断）→ C1 同款活性清理 + 放弃
+    if (myEpoch !== this.epoch) {
+      this.pollCancelled = true
+      if (isAlive(child)) await this.killTree(child.pid)
+      this.child = null
+      throw new Error('start 已被 stop/restart 打断（就绪后放弃）')
     }
     this.onStatus?.({ phase: 'ready', port })
     return port
@@ -122,37 +164,46 @@ export class SidecarManager {
   /** Windows 主场：taskkill /T /F 杀整棵树——真正会泄漏的孙进程是 MCP
    *  server 子树（mcp.py Popen 的 client→cmd.exe→uvx 多层），child.kill()
    *  只杀直接子进程。/F 跳过 python 侧 finally（mcp.shutdown()），由 /T
-   *  兜住子树，可接受（spec §3.2 同款取舍）。非 win 分支只求不炸。 */
+   *  兜住子树，可接受（spec §3.2 同款取舍）。非 win 分支只求不炸。
+   *  stop() 与 start() 的失败清理共用本方法（评审 C1）。 */
+  private killTree(pid: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const killer = spawn(
+        'taskkill',
+        ['/pid', String(pid), '/T', '/F'],
+        { windowsHide: true, stdio: 'ignore' }
+      )
+      killer.on('exit', () => resolve())
+      killer.on('error', () => resolve()) // taskkill 不存在也不卡退出
+    })
+  }
+
   async stop(): Promise<void> {
+    this.epoch++ // I3：推进世代，打断 in-flight start
     const child = this.child
     this.child = null
     if (!child?.pid) return
     if (process.platform === 'win32') {
-      await new Promise<void>((resolve) => {
-        const killer = spawn(
-          'taskkill',
-          ['/pid', String(child.pid), '/T', '/F'],
-          { windowsHide: true, stdio: 'ignore' }
-        )
-        killer.on('exit', () => resolve())
-        killer.on('error', () => resolve()) // taskkill 不存在也不卡退出
-      })
+      await this.killTree(child.pid)
     } else {
       child.kill('SIGTERM')
     }
   }
 
   /** 轮询 GET /api/state 直到 200（M1 就绪口径）。500ms 间隔、deadline
-   *  上限；连接拒绝与 5xx 同等对待（都算「未就绪」继续等）。 */
+   *  上限；连接拒绝、5xx 与单请求超时 abort 同等对待（都算「未就绪」
+   *  继续等）；start 已失败/被打断时循环取消标志即时停轮（评审 M1）。 */
   private async waitReady(port: number): Promise<void> {
     const url = `http://127.0.0.1:${port}/api/state`
     const deadline = Date.now() + this.readinessTimeoutMs
     while (Date.now() < deadline) {
+      if (this.pollCancelled) return
       try {
-        const r = await fetch(url)
+        // I1：单请求 2s 硬超时——单个挂死请求不再击穿整体 deadline
+        const r = await fetch(url, { signal: AbortSignal.timeout(2000) })
         if (r.ok) return
       } catch {
-        /* 未起或未就绪，继续轮询 */
+        /* 未起/未就绪/单请求 abort，继续轮询 */
       }
       await sleep(500)
     }

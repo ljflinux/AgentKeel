@@ -14,13 +14,18 @@ import { SidecarManager } from '../src/main/sidecar'
 import type { SidecarStatus } from '../src/shared/types'
 
 /** 可触发事件的假进程：on 注册 / fire 手动触发。
- *  实现有两类 spawn 要分流：运行时探测（args[0]==='--version'）与
- *  工作 spawn（['main.py','--web']）；error/exit 路径靠 fire 驱动 */
+ *  exitCode/signalCode 补齐真实 ChildProcess 字段——实现的活性判据
+ *  （pid + 双 null）靠它们区分「活着」与「早亡/ENOENT」（评审 C1）。
+ *  实现有三类 spawn 要分流：运行时探测（args[0]==='--version'）、
+ *  工作 spawn（['main.py','--web']）与收树 taskkill（args[0]==='/pid'）；
+ *  error/exit 路径靠 fire 驱动 */
 function fakeProcess() {
   const handlers = new Map<string, Array<(...a: unknown[]) => void>>()
   return {
-    pid: 4321,
+    pid: 4321 as number | undefined,
     killed: false,
+    exitCode: null as number | null,
+    signalCode: null as string | null,
     kill: vi.fn(),
     on: (ev: string, cb: (...a: unknown[]) => void) => {
       const arr = handlers.get(ev) ?? []
@@ -33,11 +38,13 @@ function fakeProcess() {
   }
 }
 
-/** 默认桩：探测异步 exit(0)（通过）；工作 spawn 正常起、不发事件 */
+/** 默认桩：探测异步 exit(0)（通过）；工作 spawn 正常起、不发事件；
+ *  taskkill 异步 exit(0)（收树即返回，killTree 才能兑现） */
 function stubHappyPath(): void {
   spawnMock.mockImplementation((_cmd: unknown, args: string[]) => {
     const p = fakeProcess()
     if (args[0] === '--version') queueMicrotask(() => p.fire('exit', 0))
+    if (args[0] === '/pid') queueMicrotask(() => p.fire('exit', 0))
     return p
   })
 }
@@ -110,6 +117,25 @@ describe('SidecarManager', () => {
     expect(statuses.at(-1)).toMatchObject({ phase: 'error' })
   })
 
+  it('超时 reject 后活性清理：taskkill 收整棵树（评审 C1 泄漏修复）', async () => {
+    stubHappyPath()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('fetch failed')
+      })
+    )
+    const m = new SidecarManager({ ...baseOpts, readinessTimeoutMs: 100 })
+    await expect(m.start()).rejects.toThrow(/就绪/)
+    // 假进程 pid 4321 且双 null（活）——超时放弃前必须收树，
+    // 否则 python + MCP 子树全泄漏（评审 C1 主场景）
+    expect(spawnMock).toHaveBeenCalledWith(
+      'taskkill',
+      ['/pid', '4321', '/T', '/F'],
+      expect.objectContaining({ windowsHide: true })
+    )
+  })
+
   it('python --version 探测失败 → start reject 且不触工作 spawn（spec §3.2.5）', async () => {
     spawnMock.mockImplementation((_cmd: unknown, args: string[]) => {
       const p = fakeProcess()
@@ -129,11 +155,13 @@ describe('SidecarManager', () => {
   it('spawn ENOENT（child error 事件）→ start reject 而非 uncaught 崩溃', async () => {
     stubHappyPath()
     // Node 语义：spawn 失败发 child 'error' 事件，无监听者即 uncaught
-    // exception——评审 I2 的主进程崩溃点，此用例钉住「有监听者」
+    // exception——评审 I2 的主进程崩溃点，此用例钉住「有监听者」。
+    // 真 ENOENT 的 child 无 pid（句柄不可杀），活性判据必须据此跳过收树
     spawnMock.mockImplementation((_cmd: unknown, args: string[]) => {
       const p = fakeProcess()
       if (args[0] === '--version') queueMicrotask(() => p.fire('exit', 0))
       else {
+        p.pid = undefined
         queueMicrotask(() => p.fire('error', new Error('spawn python ENOENT')))
       }
       return p
@@ -148,6 +176,54 @@ describe('SidecarManager', () => {
     const m = new SidecarManager({ ...baseOpts, onStatus: (s) => statuses.push(s) })
     await expect(m.start()).rejects.toThrow(/ENOENT/)
     expect(statuses.at(-1)).toMatchObject({ phase: 'error' })
+    // C1：ENOENT 无 pid——绝不空杀（taskkill /pid undefined 误伤无辜进程）
+    expect(spawnMock.mock.calls.filter((c) => c[0] === 'taskkill')).toHaveLength(0)
+  })
+
+  it('工作进程早亡（exit）→ reject 带退出码取证且不误杀（I2 + C1 活性判据）', async () => {
+    spawnMock.mockImplementation((_cmd: unknown, args: string[]) => {
+      const p = fakeProcess()
+      if (args[0] === '--version') queueMicrotask(() => p.fire('exit', 0))
+      else {
+        // 早亡：先置 exitCode 再发事件——真实 Node 语义；活性判据必须
+        // 据此跳过收树（该 pid 可能已被复用，误杀就是杀别人）
+        queueMicrotask(() => {
+          p.exitCode = 1
+          p.fire('exit', 1, null)
+        })
+      }
+      return p
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('fetch failed')
+      })
+    )
+    const statuses: SidecarStatus[] = []
+    const m = new SidecarManager({
+      ...baseOpts,
+      readinessTimeoutMs: 3000,
+      onStatus: (s) => statuses.push(s)
+    })
+    // I2：打包态无控制台，退出码/信号是唯一取证，必须进错误文案
+    await expect(m.start()).rejects.toThrow(/code=1/)
+    expect(statuses.at(-1)).toMatchObject({ phase: 'error' })
+    expect(spawnMock.mock.calls.filter((c) => c[0] === 'taskkill')).toHaveLength(0)
+  })
+
+  it('顺序双 start：第二次先 taskkill 收掉第一个 child 再起（I3 隐式清理）', async () => {
+    stubHappyPath()
+    const m = new SidecarManager({ ...baseOpts })
+    await m.start()
+    spawnMock.mockClear()
+    // 不 stop 直接再 start——上一个 child 若不先收掉就是覆盖泄漏
+    await expect(m.start()).resolves.toBe(49152)
+    expect(spawnMock).toHaveBeenCalledWith(
+      'taskkill',
+      ['/pid', '4321', '/T', '/F'],
+      expect.objectContaining({ windowsHide: true })
+    )
   })
 
   it('stop 用 taskkill /T /F 杀整棵树（Windows 主场）', async () => {
