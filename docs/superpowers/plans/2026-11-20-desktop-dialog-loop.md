@@ -4503,6 +4503,29 @@ describe('ChatApp 装配', () => {
     expect(await screen.findByText('范式 react')).toBeTruthy()
   })
 
+  it('turn_error → turnOverride 归零（不走 refreshState 链，徽章标注同步终局）', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify(SNAP1), { status: 200 })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const store = createAgentStore()
+    render(<ChatApp store={store} port={49152} />)
+    // 先等初次 refreshState 落地再置 override——否则 refreshState 会把它
+    // 先洗成 null，断言失去判别力（测不出特判的有无）
+    await screen.findByText('范式 auto')
+    store.setState({ turnOverride: { routeMode: 'plan' } })
+    act(() => {
+      FakeEventSource.last!.emit('turn_error', {
+        type: 'turn_error',
+        seq: 3,
+        ts: '',
+        data: { reason: 'boom' }
+      })
+    })
+    expect(store.getState().turnOverride).toBeNull()
+  })
+
   it('unmount：EventSource close（不泄漏连接）', () => {
     vi.stubGlobal('EventSource', FakeEventSource)
     vi.stubGlobal(
@@ -4586,7 +4609,14 @@ export function ChatApp({
   useEffect(() => {
     setSidecarPort(port)
     const conn = connectEvents(
-      (e) => applyEvent(store, e),
+      (e) => {
+        // turn_error 不走 refreshState 链（applyEvent 不置 needsRefresh，M1
+        // 同水位）——但「本轮」标注随本轮终局归零是统一不变量：成功轮/
+        // 中断轮经 refreshState 归零，失败轮在此特判（评审 I-1：否则
+        // turnOverride 残留，徽章（本轮）标注跨轮说谎）
+        if (e.type === 'turn_error') store.setState({ turnOverride: null })
+        applyEvent(store, e)
+      },
       (connected) => store.setState({ connected })
     )
     void refreshState() // 初次：历史重放 + 徽章 + 选择器列表
@@ -4617,6 +4647,21 @@ export function ChatApp({
 注：`onApprove` 只 POST，模态消失由 `approval_resolved` 事件的 applyEvent
 清 `pendingApproval`（M1 webapp `decide()` 同款口径——不本地抢清，防服务端
 拒绝时 UI 与状态脱节）。
+
+注（执行期修订，Task 16 质量评审 I-1）：原 ChatApp 围栏的 SSE 回调直接
+`applyEvent(store, e)`，turn_error 后 turnOverride 残留——turn_error 不置
+needsRefresh（applyEvent 仅 turn_done/turn_interrupted/resync 置位，M1
+同水位：webapp/index.html:251 失败轮同样不 refresh），refreshState 的
+`turnOverride: null` 清除点够不到失败轮；而 override 是 Desktop 新增显示
+面，「（本轮）」标注会跨轮说谎（用户失败后重置选择器为跟随全局再发，
+徽章仍显示旧 override；且 Composer 的 `ov.routeMode || ov.profile` 条件
+意味着重置后重发不会覆写，残留到下一成功 turn 边界）。修正：SSE 回调对
+turn_error 特判 `turnOverride: null`（装配层持有清除职责、语义同位、零
+触碰 Task 13 冻结产物——不给 turn_error 补 needsRefresh 是刻意保留 M1
+水位，失败轮全量重建有吞气泡风险）。配套 ChatApp.test.tsx 增第五用例
+钉住（先等初次 refreshState 落地再置 override，防 refreshState 抢先洗
+null 使断言失去判别力）。不变量：turnOverride 随 turn 终局归零——成功/
+中断轮经 refreshState，失败轮经本特判。
 
 `desktop/src/renderer/src/App.tsx`（整文件替换）：
 
@@ -4758,7 +4803,7 @@ button:disabled { opacity:.5; cursor:default; }
 - [ ] **Step 4: 跑绿 + Chunk 4 收尾全验证**
 
 Run: `pnpm vitest run`
-Expected: 61 PASS（sidecar 7 + gate 4 + stores 4 + applyEvent 20 + client 5 + sse 3 + components 8 + Composer 6 + ChatApp 4）
+Expected: 80 PASS（sidecar 12 + url-gate 12 + gate 4 + stores 4 + applyEvent 21 + client 5 + sse 3 + components 8 + Composer 6 + ChatApp 5）
 
 Run: `pnpm build && pnpm typecheck`
 Expected: 零错误
