@@ -25,7 +25,7 @@
    （§6.2，挂账 52）、`desktop/.gitignore` 增 `test-results/`（挂账 ㊵）、void 双落点
    client 层收口（挂账 ㉗）、WebConfirm 竞态小锁（webserver.py:106 自注「挂账 M2」，§8.2）
 6. 既有挂账义务显式处置（§8.2 全表）：⑤ thinking-hint 残留 desktop 侧顺带修、
-   首批 §5.5「工具卡不入 history」再挂账 + 时间线内存缓存缓解（§5.2）、
+   首批 §5.5「工具卡不入 history」再挂账 + 卡片视图缓存缓解（§5.2）、
    文档性顺车（㊺-51 落档修正、webserver.py:315 斜杠文案标记更新）
 7. 挂账全集 ㊺-52 落档：M2 计划含落档任务（同首批 Task 19 先例）——
    现唯一载体 .tmp/v019_ledger.md 永不入库，清理后销账对象失义
@@ -255,7 +255,7 @@ webapp 与 CLI 行为与改动前一致。
 | ㉗ void 双落点 unhandled rejection | **销账**（client 层收口，A/B 同形机制一并修） | §2.1 第 5 项 |
 | ⑤ thinking-hint 残留 | desktop 侧销账（渲染层修）；webapp 侧再挂 M3（复现台加 seq 断言收口） | §2.1 第 6 项 |
 | WebConfirm 竞态小锁（webserver.py:106 自注「挂账 M2」） | **销账**（小锁包住检查+赋值） | §2.1 第 5 项 |
-| 首批 §5.5 工具卡不入 history（dirty 重建丢 ToolCard） | 再挂 M3；本批缓解=时间线内存缓存，非 dirty 切回保卡片 | §5.2 |
+| 首批 §5.5 工具卡不入 history（dirty 重建丢 ToolCard） | 再挂 M3；本批缓解=卡片视图缓存，非 dirty 切回保卡片 | §5.2 |
 | 文档性顺车：㊺-51 台账修正（含 ㊳ 状态错置、标题混用、指针失准等） | **销账**（随 M2 计划落档任务顺车） | §2.1 第 6/7 项 |
 | 文档性顺车：webserver.py:315 斜杠文案「挂账 M2」→「M3」 | **销账**（一行注释改） | §2.1 第 6 项 |
 | ㊺-52 挂账全集落档入库 | M2 计划含落档任务（现唯一载体 .tmp/v019_ledger.md 永不入库，清理后销账对象失义） | §2.1 第 7 项 |
