@@ -1209,6 +1209,10 @@ function stubHappyPath(): void {
   })
 }
 
+/** 宏任务 tick：冲刷全部挂起微任务，把 start 推进到指定 await 点。
+ *  C2 用例靠它控制「旧 child exit 相对新 start 的送达时机」 */
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
 const baseOpts = {
   cwd: 'D:/repo',
   workspace: 'C:/Users/me',
@@ -1386,6 +1390,103 @@ describe('SidecarManager', () => {
     )
   })
 
+  it('旧 start 的取消令牌不得毒化新 start——stop 后再起必须真探测（C2 假 ready 钉）', async () => {
+    // fetch 受控：serverUp=false 时全部 not-ok，把 start#1 钉在 in-flight 轮询
+    let serverUp = false
+    const fetchMock = vi.fn(async () => ({
+      ok: serverUp,
+      status: serverUp ? 200 : 500
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    // probe 挂起：pendingProbes 逐个手动放行，精确制造「旧 child exit
+    // 落在新 start 探测 await 窗口内」的毒化时序（评审 C2 主场景）
+    const pendingProbes: Array<() => void> = []
+    let child1: ReturnType<typeof fakeProcess> | null = null
+    spawnMock.mockImplementation((_cmd: unknown, args: string[]) => {
+      const p = fakeProcess()
+      if (args[0] === '--version') pendingProbes.push(() => p.fire('exit', 0))
+      else if (args[0] === '/pid') queueMicrotask(() => p.fire('exit', 0))
+      else if (!child1) child1 = p // 第一个工作 spawn 即 child#1
+      return p
+    })
+
+    const m = new SidecarManager({ ...baseOpts, readinessTimeoutMs: 5000 })
+    const start1 = m.start()
+    await tick()
+    pendingProbes.shift()!() // 放行 probe#1 → child#1 注册、waitReady#1 轮询
+    await tick()
+    await m.stop() // 杀 child#1；start#1 仍 in-flight（fetch 未就绪）
+    const start2 = m.start() // 新 start：卡在 probe#2 await 窗口
+    await tick()
+    // 窗口内送达 child#1 的 exit → 旧 start 的失败收尾此刻执行（毒化源）
+    child1!.exitCode = 1
+    child1!.fire('exit', 1, null)
+    await expect(start1).rejects.toThrow(/退出|就绪/)
+    // 关键断言：新 start 必须真探测过——清零计数后至少一次 fetch。
+    // 共享取消标志若被旧收尾毒化，waitReady 首轮即退 → 零探测假 ready → 此断言红
+    fetchMock.mockClear()
+    serverUp = true
+    pendingProbes.shift()!() // 放行 probe#2
+    await expect(start2).resolves.toBe(49152)
+    expect(fetchMock).toHaveBeenCalled()
+  })
+
+  it('陈旧 catch 不得清掉新 child 注册——最终 stop 仍能收树（C2 句柄守卫钉）', async () => {
+    let serverUp = false
+    const fetchMock = vi.fn(async () => ({
+      ok: serverUp,
+      status: serverUp ? 200 : 500
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const pendingProbes: Array<() => void> = []
+    let child1: ReturnType<typeof fakeProcess> | null = null
+    spawnMock.mockImplementation((_cmd: unknown, args: string[]) => {
+      const p = fakeProcess()
+      if (args[0] === '--version') pendingProbes.push(() => p.fire('exit', 0))
+      else if (args[0] === '/pid') queueMicrotask(() => p.fire('exit', 0))
+      else if (!child1) child1 = p
+      return p
+    })
+
+    const statuses: SidecarStatus[] = []
+    const m = new SidecarManager({
+      ...baseOpts,
+      readinessTimeoutMs: 5000,
+      onStatus: (s) => statuses.push(s)
+    })
+    const start1 = m.start()
+    await tick()
+    pendingProbes.shift()!()
+    await tick() // child#1 注册、waitReady#1 轮询中
+    await m.stop() // taskkill#1（pid 4321）
+    const start2 = m.start()
+    await tick()
+    pendingProbes.shift()!() // 放行 probe#2 → child#2 注册（窄窗变体前置）
+    await tick()
+    // 此刻才送达 child#1 的 exit——陈旧 catch 落在 child#2 注册之后：
+    // 无条件 this.child = null 会清掉 child#2 注册 → 后续 stop 变 no-op
+    child1!.exitCode = 1
+    child1!.fire('exit', 1, null)
+    await expect(start1).rejects.toThrow(/退出|就绪/)
+    // 被打断的 start 终态序列钉：start#1 只出 starting+error（无 ready），
+    // start#2 出 starting+ready；窄窗时序下 starting(2) 先于 error(1)
+    serverUp = true
+    await expect(start2).resolves.toBe(49152)
+    expect(statuses.map((s) => s.phase)).toEqual([
+      'starting',
+      'starting',
+      'error',
+      'ready'
+    ])
+    // 句柄守卫行为验证：最终 stop 必须还能收树（第 2 次 taskkill）——
+    // 注册被陈旧 catch 清掉即此断言红（C1 型泄漏后门回归）
+    await m.stop()
+    const taskkills = spawnMock.mock.calls.filter((c) => c[0] === 'taskkill')
+    expect(taskkills).toHaveLength(2)
+  })
+
   it('stop 用 taskkill /T /F 杀整棵树（Windows 主场）', async () => {
     stubHappyPath()
     const m = new SidecarManager({ ...baseOpts })
@@ -1448,7 +1549,6 @@ Expected: FAIL——模块解析失败（vite resolver 报 `Failed to resolve im
 
 `desktop/src/main/sidecar.ts` 整文件：
 
-```typescript
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 import type { SidecarStatus } from '../shared/types'
@@ -1495,9 +1595,6 @@ export class SidecarManager {
   /** I3 世代守卫：start/stop 每次进出都推进；in-flight start 在关键点
    *  比对世代，被 stop/restart 打断即放弃，不与后续生命周期打架 */
   private epoch = 0
-  /** M1 轮询取消：start 失败/被打断置位，waitReady 每轮循环开头检查，
-   *  置位即返回——输家不再对死端口空轮到 deadline */
-  private pollCancelled = false
   private readonly command: string
   private readonly args: string[]
   private readonly cwd: string
@@ -1539,8 +1636,11 @@ export class SidecarManager {
     // I3 隐式清理：上一个 child 若还活着先收树——顺序双 start 不再覆盖泄漏
     if (isAlive(this.child)) await this.killTree(this.child.pid)
     this.child = null
-    this.pollCancelled = false
     const myEpoch = ++this.epoch
+    // C2：取消令牌按次独立（闭包持有，非实例字段）——旧 start 的失败
+    // 收尾发生时间由事件送达决定，若共享实例标志会毒化新 start 的探测
+    // （首轮即退 → 零探测假 ready）
+    const cancelled = { value: false }
     try {
       await this.probeRuntime()
     } catch (e) {
@@ -1552,6 +1652,11 @@ export class SidecarManager {
       throw new Error('start 已被 stop/restart 打断（探测后放弃）')
     }
     const port = this.port ?? (await getFreePort())
+    // spawn 赋值处同样校验世代：getFreePort 的 await 窗口内 stop 可能
+    // 插入——此时 sidecar 尚未起，直接放弃，不给 stop 留下无主进程
+    if (myEpoch !== this.epoch) {
+      throw new Error('start 已被 stop/restart 打断（spawn 前放弃）')
+    }
     this.onStatus?.({ phase: 'starting', port })
     // env 只覆盖两键、其余继承——PATH 必须继承，否则 Windows 找不到 python
     const child = spawn(this.command, this.args, {
@@ -1564,14 +1669,16 @@ export class SidecarManager {
       stdio: 'inherit', // dev 期 sidecar 日志直通终端；打包后无控制台静默无害
       windowsHide: true
     })
-    this.child = child
+    // C2 句柄身份守卫：只向空槽注册——并发双 start 下不覆盖他人注册；
+    // 顺序流里此处恒为 null（入口已清）
+    if (!this.child) this.child = child
     // spawn 失败（ENOENT → 'error'）与进程早亡（'exit'）必须即时失败——
     // 否则要干等 60s 就绪超时才知道 spawn 根本没起来。事件直接驱动 race
     // 支 reject（无轮询间隙）；race 已 settle 后再 reject 是 no-op，
     // start 成功后 stop() 触发的正常 exit 同样无副作用
     try {
       await Promise.race([
-        this.waitReady(port),
+        this.waitReady(port, () => cancelled.value),
         new Promise<never>((_, reject) => {
           child.on('error', (e) =>
             reject(e instanceof Error ? e : new Error(String(e)))
@@ -1590,17 +1697,21 @@ export class SidecarManager {
       // C1：超时/异常路径活性清理——树还活着就收掉再放弃，否则 python +
       // MCP 子树全泄漏，且句柄置 null 后 stop() 变 no-op、消费方无自救。
       // 用局部 child（不读 this.child——后者可能已被并发改写）
-      this.pollCancelled = true // M1：输家 waitReady 即刻停轮
+      cancelled.value = true // M1：只取消本 start 的令牌，输家即刻停轮
       if (isAlive(child)) await this.killTree(child.pid)
-      this.child = null
+      // C2：句柄身份守卫——本 start 的 child 才归本 start 清理；
+      // 陈旧 catch 不得覆盖后续 start 的注册
+      if (this.child === child) this.child = null
       this.onStatus?.({ phase: 'error', port, error: String(e) })
       throw e
     }
     // race settle 后世代已变（stop 打断）→ C1 同款活性清理 + 放弃
     if (myEpoch !== this.epoch) {
-      this.pollCancelled = true
+      cancelled.value = true
       if (isAlive(child)) await this.killTree(child.pid)
-      this.child = null
+      if (this.child === child) this.child = null
+      // M-a：此处不发 onStatus——「无终态」是 stop/restart 插入所致，
+      // 打断方（stop 调用者）负责收尾与 UI 状态，Task 10 IPC 层按此对齐
       throw new Error('start 已被 stop/restart 打断（就绪后放弃）')
     }
     this.onStatus?.({ phase: 'ready', port })
@@ -1624,8 +1735,15 @@ export class SidecarManager {
         ['/pid', String(pid), '/T', '/F'],
         { windowsHide: true, stdio: 'ignore' }
       )
-      killer.on('exit', () => resolve())
-      killer.on('error', () => resolve()) // taskkill 不存在也不卡退出
+      // M-b：taskkill 是 spawn 不是 fetch——用退出竞速 timer 兜底
+      // resolve，挂死的 taskkill 不得卡死 stop / 失败清理路径
+      const bail = setTimeout(resolve, 5000)
+      const done = (): void => {
+        clearTimeout(bail)
+        resolve()
+      }
+      killer.on('exit', done)
+      killer.on('error', done)
     })
   }
 
@@ -1643,12 +1761,15 @@ export class SidecarManager {
 
   /** 轮询 GET /api/state 直到 200（M1 就绪口径）。500ms 间隔、deadline
    *  上限；连接拒绝、5xx 与单请求超时 abort 同等对待（都算「未就绪」
-   *  继续等）；start 已失败/被打断时循环取消标志即时停轮（评审 M1）。 */
-  private async waitReady(port: number): Promise<void> {
+   *  继续等）；取消谓词为真即停轮（评审 M1/C2：令牌按 start 独立）。 */
+  private async waitReady(
+    port: number,
+    isCancelled: () => boolean
+  ): Promise<void> {
     const url = `http://127.0.0.1:${port}/api/state`
     const deadline = Date.now() + this.readinessTimeoutMs
     while (Date.now() < deadline) {
-      if (this.pollCancelled) return
+      if (isCancelled()) return
       try {
         // I1：单请求 2s 硬超时——单个挂死请求不再击穿整体 deadline
         const r = await fetch(url, { signal: AbortSignal.timeout(2000) })

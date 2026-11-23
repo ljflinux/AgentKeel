@@ -49,6 +49,10 @@ function stubHappyPath(): void {
   })
 }
 
+/** 宏任务 tick：冲刷全部挂起微任务，把 start 推进到指定 await 点。
+ *  C2 用例靠它控制「旧 child exit 相对新 start 的送达时机」 */
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
 const baseOpts = {
   cwd: 'D:/repo',
   workspace: 'C:/Users/me',
@@ -224,6 +228,103 @@ describe('SidecarManager', () => {
       ['/pid', '4321', '/T', '/F'],
       expect.objectContaining({ windowsHide: true })
     )
+  })
+
+  it('旧 start 的取消令牌不得毒化新 start——stop 后再起必须真探测（C2 假 ready 钉）', async () => {
+    // fetch 受控：serverUp=false 时全部 not-ok，把 start#1 钉在 in-flight 轮询
+    let serverUp = false
+    const fetchMock = vi.fn(async () => ({
+      ok: serverUp,
+      status: serverUp ? 200 : 500
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    // probe 挂起：pendingProbes 逐个手动放行，精确制造「旧 child exit
+    // 落在新 start 探测 await 窗口内」的毒化时序（评审 C2 主场景）
+    const pendingProbes: Array<() => void> = []
+    let child1: ReturnType<typeof fakeProcess> | null = null
+    spawnMock.mockImplementation((_cmd: unknown, args: string[]) => {
+      const p = fakeProcess()
+      if (args[0] === '--version') pendingProbes.push(() => p.fire('exit', 0))
+      else if (args[0] === '/pid') queueMicrotask(() => p.fire('exit', 0))
+      else if (!child1) child1 = p // 第一个工作 spawn 即 child#1
+      return p
+    })
+
+    const m = new SidecarManager({ ...baseOpts, readinessTimeoutMs: 5000 })
+    const start1 = m.start()
+    await tick()
+    pendingProbes.shift()!() // 放行 probe#1 → child#1 注册、waitReady#1 轮询
+    await tick()
+    await m.stop() // 杀 child#1；start#1 仍 in-flight（fetch 未就绪）
+    const start2 = m.start() // 新 start：卡在 probe#2 await 窗口
+    await tick()
+    // 窗口内送达 child#1 的 exit → 旧 start 的失败收尾此刻执行（毒化源）
+    child1!.exitCode = 1
+    child1!.fire('exit', 1, null)
+    await expect(start1).rejects.toThrow(/退出|就绪/)
+    // 关键断言：新 start 必须真探测过——清零计数后至少一次 fetch。
+    // 共享取消标志若被旧收尾毒化，waitReady 首轮即退 → 零探测假 ready → 此断言红
+    fetchMock.mockClear()
+    serverUp = true
+    pendingProbes.shift()!() // 放行 probe#2
+    await expect(start2).resolves.toBe(49152)
+    expect(fetchMock).toHaveBeenCalled()
+  })
+
+  it('陈旧 catch 不得清掉新 child 注册——最终 stop 仍能收树（C2 句柄守卫钉）', async () => {
+    let serverUp = false
+    const fetchMock = vi.fn(async () => ({
+      ok: serverUp,
+      status: serverUp ? 200 : 500
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const pendingProbes: Array<() => void> = []
+    let child1: ReturnType<typeof fakeProcess> | null = null
+    spawnMock.mockImplementation((_cmd: unknown, args: string[]) => {
+      const p = fakeProcess()
+      if (args[0] === '--version') pendingProbes.push(() => p.fire('exit', 0))
+      else if (args[0] === '/pid') queueMicrotask(() => p.fire('exit', 0))
+      else if (!child1) child1 = p
+      return p
+    })
+
+    const statuses: SidecarStatus[] = []
+    const m = new SidecarManager({
+      ...baseOpts,
+      readinessTimeoutMs: 5000,
+      onStatus: (s) => statuses.push(s)
+    })
+    const start1 = m.start()
+    await tick()
+    pendingProbes.shift()!()
+    await tick() // child#1 注册、waitReady#1 轮询中
+    await m.stop() // taskkill#1（pid 4321）
+    const start2 = m.start()
+    await tick()
+    pendingProbes.shift()!() // 放行 probe#2 → child#2 注册（窄窗变体前置）
+    await tick()
+    // 此刻才送达 child#1 的 exit——陈旧 catch 落在 child#2 注册之后：
+    // 无条件 this.child = null 会清掉 child#2 注册 → 后续 stop 变 no-op
+    child1!.exitCode = 1
+    child1!.fire('exit', 1, null)
+    await expect(start1).rejects.toThrow(/退出|就绪/)
+    // 被打断的 start 终态序列钉：start#1 只出 starting+error（无 ready），
+    // start#2 出 starting+ready；窄窗时序下 starting(2) 先于 error(1)
+    serverUp = true
+    await expect(start2).resolves.toBe(49152)
+    expect(statuses.map((s) => s.phase)).toEqual([
+      'starting',
+      'starting',
+      'error',
+      'ready'
+    ])
+    // 句柄守卫行为验证：最终 stop 必须还能收树（第 2 次 taskkill）——
+    // 注册被陈旧 catch 清掉即此断言红（C1 型泄漏后门回归）
+    await m.stop()
+    const taskkills = spawnMock.mock.calls.filter((c) => c[0] === 'taskkill')
+    expect(taskkills).toHaveLength(2)
   })
 
   it('stop 用 taskkill /T /F 杀整棵树（Windows 主场）', async () => {

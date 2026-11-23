@@ -44,9 +44,6 @@ export class SidecarManager {
   /** I3 世代守卫：start/stop 每次进出都推进；in-flight start 在关键点
    *  比对世代，被 stop/restart 打断即放弃，不与后续生命周期打架 */
   private epoch = 0
-  /** M1 轮询取消：start 失败/被打断置位，waitReady 每轮循环开头检查，
-   *  置位即返回——输家不再对死端口空轮到 deadline */
-  private pollCancelled = false
   private readonly command: string
   private readonly args: string[]
   private readonly cwd: string
@@ -88,8 +85,11 @@ export class SidecarManager {
     // I3 隐式清理：上一个 child 若还活着先收树——顺序双 start 不再覆盖泄漏
     if (isAlive(this.child)) await this.killTree(this.child.pid)
     this.child = null
-    this.pollCancelled = false
     const myEpoch = ++this.epoch
+    // C2：取消令牌按次独立（闭包持有，非实例字段）——旧 start 的失败
+    // 收尾发生时间由事件送达决定，若共享实例标志会毒化新 start 的探测
+    // （首轮即退 → 零探测假 ready）
+    const cancelled = { value: false }
     try {
       await this.probeRuntime()
     } catch (e) {
@@ -101,6 +101,11 @@ export class SidecarManager {
       throw new Error('start 已被 stop/restart 打断（探测后放弃）')
     }
     const port = this.port ?? (await getFreePort())
+    // spawn 赋值处同样校验世代：getFreePort 的 await 窗口内 stop 可能
+    // 插入——此时 sidecar 尚未起，直接放弃，不给 stop 留下无主进程
+    if (myEpoch !== this.epoch) {
+      throw new Error('start 已被 stop/restart 打断（spawn 前放弃）')
+    }
     this.onStatus?.({ phase: 'starting', port })
     // env 只覆盖两键、其余继承——PATH 必须继承，否则 Windows 找不到 python
     const child = spawn(this.command, this.args, {
@@ -113,14 +118,16 @@ export class SidecarManager {
       stdio: 'inherit', // dev 期 sidecar 日志直通终端；打包后无控制台静默无害
       windowsHide: true
     })
-    this.child = child
+    // C2 句柄身份守卫：只向空槽注册——并发双 start 下不覆盖他人注册；
+    // 顺序流里此处恒为 null（入口已清）
+    if (!this.child) this.child = child
     // spawn 失败（ENOENT → 'error'）与进程早亡（'exit'）必须即时失败——
     // 否则要干等 60s 就绪超时才知道 spawn 根本没起来。事件直接驱动 race
     // 支 reject（无轮询间隙）；race 已 settle 后再 reject 是 no-op，
     // start 成功后 stop() 触发的正常 exit 同样无副作用
     try {
       await Promise.race([
-        this.waitReady(port),
+        this.waitReady(port, () => cancelled.value),
         new Promise<never>((_, reject) => {
           child.on('error', (e) =>
             reject(e instanceof Error ? e : new Error(String(e)))
@@ -139,17 +146,21 @@ export class SidecarManager {
       // C1：超时/异常路径活性清理——树还活着就收掉再放弃，否则 python +
       // MCP 子树全泄漏，且句柄置 null 后 stop() 变 no-op、消费方无自救。
       // 用局部 child（不读 this.child——后者可能已被并发改写）
-      this.pollCancelled = true // M1：输家 waitReady 即刻停轮
+      cancelled.value = true // M1：只取消本 start 的令牌，输家即刻停轮
       if (isAlive(child)) await this.killTree(child.pid)
-      this.child = null
+      // C2：句柄身份守卫——本 start 的 child 才归本 start 清理；
+      // 陈旧 catch 不得覆盖后续 start 的注册
+      if (this.child === child) this.child = null
       this.onStatus?.({ phase: 'error', port, error: String(e) })
       throw e
     }
     // race settle 后世代已变（stop 打断）→ C1 同款活性清理 + 放弃
     if (myEpoch !== this.epoch) {
-      this.pollCancelled = true
+      cancelled.value = true
       if (isAlive(child)) await this.killTree(child.pid)
-      this.child = null
+      if (this.child === child) this.child = null
+      // M-a：此处不发 onStatus——「无终态」是 stop/restart 插入所致，
+      // 打断方（stop 调用者）负责收尾与 UI 状态，Task 10 IPC 层按此对齐
       throw new Error('start 已被 stop/restart 打断（就绪后放弃）')
     }
     this.onStatus?.({ phase: 'ready', port })
@@ -173,8 +184,15 @@ export class SidecarManager {
         ['/pid', String(pid), '/T', '/F'],
         { windowsHide: true, stdio: 'ignore' }
       )
-      killer.on('exit', () => resolve())
-      killer.on('error', () => resolve()) // taskkill 不存在也不卡退出
+      // M-b：taskkill 是 spawn 不是 fetch——用退出竞速 timer 兜底
+      // resolve，挂死的 taskkill 不得卡死 stop / 失败清理路径
+      const bail = setTimeout(resolve, 5000)
+      const done = (): void => {
+        clearTimeout(bail)
+        resolve()
+      }
+      killer.on('exit', done)
+      killer.on('error', done)
     })
   }
 
@@ -192,12 +210,15 @@ export class SidecarManager {
 
   /** 轮询 GET /api/state 直到 200（M1 就绪口径）。500ms 间隔、deadline
    *  上限；连接拒绝、5xx 与单请求超时 abort 同等对待（都算「未就绪」
-   *  继续等）；start 已失败/被打断时循环取消标志即时停轮（评审 M1）。 */
-  private async waitReady(port: number): Promise<void> {
+   *  继续等）；取消谓词为真即停轮（评审 M1/C2：令牌按 start 独立）。 */
+  private async waitReady(
+    port: number,
+    isCancelled: () => boolean
+  ): Promise<void> {
     const url = `http://127.0.0.1:${port}/api/state`
     const deadline = Date.now() + this.readinessTimeoutMs
     while (Date.now() < deadline) {
-      if (this.pollCancelled) return
+      if (isCancelled()) return
       try {
         // I1：单请求 2s 硬超时——单个挂死请求不再击穿整体 deadline
         const r = await fetch(url, { signal: AbortSignal.timeout(2000) })
