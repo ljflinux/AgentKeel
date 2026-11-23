@@ -68,6 +68,16 @@ describe('applyEvent 16 事件矩阵', () => {
     ])
   })
 
+  it('message_done：text 显式空串时兜底取流式槽文本（|| 链防 ?? 回归）', () => {
+    const st = createAgentStore()
+    applyEvent(st, env('turn_started'))
+    applyEvent(st, env('message_delta', { text: '槽内已有' }))
+    applyEvent(st, env('message_done', { text: '' }))
+    expect(st.getState().timeline).toEqual([
+      { kind: 'message', streaming: false, role: 'assistant', content: '槽内已有' }
+    ])
+  })
+
   it('turn_done：busy=false + needsRefresh=true', () => {
     const st = createAgentStore()
     applyEvent(st, env('turn_started'))

@@ -38,8 +38,9 @@ function withHintCleared(timeline: TimelineItem[]): TimelineItem[] {
   return next
 }
 
-/** 把下标 i 的流式槽替换为定稿消息（事件定稿路径全是 assistant；
- *  user 气泡只出自历史重放 historyToTimeline） */
+/** 把下标 i 的流式槽替换为定稿消息（本函数处理的定稿路径全是 assistant；
+ *  user 气泡两条进入路径：send() 202 乐观插入（chunk 头决策 #3）与历史
+ *  重放 historyToTimeline） */
 function finalizeAt(
   timeline: TimelineItem[],
   i: number,
@@ -64,6 +65,9 @@ export function applyEvent(store: Store, env: EventEnvelope): void {
   const s = store.getState()
   switch (env.type) {
     case 'turn_started': {
+      // hasSlot 去重是与 M1 webapp 的有意偏差（M1 turn_started 无条件
+      // beginAssistant 开新气泡，webapp/index.html:247）——此处去重防
+      // 重放/双连接场景下的 M1 式双空气泡；后人勿「修」回无条件开槽
       const hasSlot = lastStreamingIndex(s.timeline) !== -1
       // busy: true 是与 M1 webapp 的有意偏差（M1 在 send() 202 后置、此事件
       // 不碰）——桌面端 SSE 丢帧时 202 置位可能没发生，事件侧兜底；后人勿「修」

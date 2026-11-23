@@ -2764,6 +2764,16 @@ describe('applyEvent 16 事件矩阵', () => {
     ])
   })
 
+  it('message_done：text 显式空串时兜底取流式槽文本（|| 链防 ?? 回归）', () => {
+    const st = createAgentStore()
+    applyEvent(st, env('turn_started'))
+    applyEvent(st, env('message_delta', { text: '槽内已有' }))
+    applyEvent(st, env('message_done', { text: '' }))
+    expect(st.getState().timeline).toEqual([
+      { kind: 'message', streaming: false, role: 'assistant', content: '槽内已有' }
+    ])
+  })
+
   it('turn_done：busy=false + needsRefresh=true', () => {
     const st = createAgentStore()
     applyEvent(st, env('turn_started'))
@@ -2970,8 +2980,9 @@ function withHintCleared(timeline: TimelineItem[]): TimelineItem[] {
   return next
 }
 
-/** 把下标 i 的流式槽替换为定稿消息（事件定稿路径全是 assistant；
- *  user 气泡只出自历史重放 historyToTimeline） */
+/** 把下标 i 的流式槽替换为定稿消息（本函数处理的定稿路径全是 assistant；
+ *  user 气泡两条进入路径：send() 202 乐观插入（chunk 头决策 #3）与历史
+ *  重放 historyToTimeline） */
 function finalizeAt(
   timeline: TimelineItem[],
   i: number,
@@ -2996,6 +3007,9 @@ export function applyEvent(store: Store, env: EventEnvelope): void {
   const s = store.getState()
   switch (env.type) {
     case 'turn_started': {
+      // hasSlot 去重是与 M1 webapp 的有意偏差（M1 turn_started 无条件
+      // beginAssistant 开新气泡，webapp/index.html:247）——此处去重防
+      // 重放/双连接场景下的 M1 式双空气泡；后人勿「修」回无条件开槽
       const hasSlot = lastStreamingIndex(s.timeline) !== -1
       // busy: true 是与 M1 webapp 的有意偏差（M1 在 send() 202 后置、此事件
       // 不碰）——桌面端 SSE 丢帧时 202 置位可能没发生，事件侧兜底；后人勿「修」
@@ -3187,8 +3201,8 @@ Record<string, unknown>，ToolCallPayload 是 interface 无隐式 index signatur
 - [ ] **Step 4: 跑绿**
 
 Run: `pnpm vitest run src/renderer/src/events/applyEvent.test.ts`
-Expected: 20 PASS（16 事件 + 4 防御分支：turn_started 幂等 / delta 无槽现开 /
-done 无槽定稿 / finished 重放缺口；前向兼容含在 16 内）
+Expected: 21 PASS（16 事件 + 5 防御/兜底分支：turn_started 幂等 / delta 无槽现
+开 / done 无槽定稿 / done 空串兜底槽文本 / finished 重放缺口；前向兼容含在 16 内）
 
 - [ ] **Step 5: Commit**
 
