@@ -96,13 +96,16 @@ export class SidecarManager {
       this.onStatus?.({ phase: 'error', error: String(e) })
       throw e
     }
-    // 世代已变（stop/restart 插入）→ 放弃；sidecar 尚未起，直接 throw
+    // 世代已变（stop/restart 插入）→ 放弃；sidecar 尚未起，直接 throw。
+    // 终态口径（三个世代放弃出口共用）：此处不发 onStatus——「无终态」
+    // 是打断方（stop 调用者）负责收尾与 UI 状态所致，Task 10 IPC 层按此对齐
     if (myEpoch !== this.epoch) {
       throw new Error('start 已被 stop/restart 打断（探测后放弃）')
     }
     const port = this.port ?? (await getFreePort())
     // spawn 赋值处同样校验世代：getFreePort 的 await 窗口内 stop 可能
     // 插入——此时 sidecar 尚未起，直接放弃，不给 stop 留下无主进程
+    // （终态口径同上，见探测后出口）
     if (myEpoch !== this.epoch) {
       throw new Error('start 已被 stop/restart 打断（spawn 前放弃）')
     }
@@ -118,8 +121,8 @@ export class SidecarManager {
       stdio: 'inherit', // dev 期 sidecar 日志直通终端；打包后无控制台静默无害
       windowsHide: true
     })
-    // C2 句柄身份守卫：只向空槽注册——并发双 start 下不覆盖他人注册；
-    // 顺序流里此处恒为 null（入口已清）
+    // C2 句柄身份守卫：只向空槽注册——防御性不变式，槽位非空时不静默
+    // 覆盖；顺序流里此处恒为 null（入口已清），并发双 start 由 epoch 排除
     if (!this.child) this.child = child
     // spawn 失败（ENOENT → 'error'）与进程早亡（'exit'）必须即时失败——
     // 否则要干等 60s 就绪超时才知道 spawn 根本没起来。事件直接驱动 race
@@ -155,12 +158,11 @@ export class SidecarManager {
       throw e
     }
     // race settle 后世代已变（stop 打断）→ C1 同款活性清理 + 放弃
+    // （终态口径见探测后出口：不发 onStatus，打断方负责收尾）
     if (myEpoch !== this.epoch) {
       cancelled.value = true
       if (isAlive(child)) await this.killTree(child.pid)
       if (this.child === child) this.child = null
-      // M-a：此处不发 onStatus——「无终态」是 stop/restart 插入所致，
-      // 打断方（stop 调用者）负责收尾与 UI 状态，Task 10 IPC 层按此对齐
       throw new Error('start 已被 stop/restart 打断（就绪后放弃）')
     }
     this.onStatus?.({ phase: 'ready', port })
