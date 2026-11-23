@@ -1,0 +1,130 @@
+import type { KeyboardEvent } from 'react'
+import { useStore } from 'zustand'
+import type { StoreApi } from 'zustand'
+import type { AgentState } from '../stores/agentStore'
+import { useUiStore } from '../stores/uiStore'
+import { postTurn, cancelTurn } from '../api/client'
+import type { TurnRequestPayload } from '../api/client'
+
+/** Composer 三件套（spec §5.2）：＋添加文件（路径注入，spec §2 决策）、
+ *  模式/模型 per-turn 下拉（'' = 跟随全局不传字段）、发送/停止双态键。
+ *  busy 禁发不禁输（chunk 4 决策）：textarea 恒可输入，仅键受控。 */
+export function Composer({ store }: { store: StoreApi<AgentState> }) {
+  const busy = useStore(store, (s) => s.busy)
+  const selectorLists = useStore(store, (s) => s.selectorLists)
+  const { draft, attachments, routeMode, profile, sendError } = useUiStore()
+
+  const send = async (): Promise<void> => {
+    const text = draft.trim()
+    if (!text || busy) return
+    useUiStore.getState().setSendError('')
+    const payload: TurnRequestPayload = { message: text }
+    const paths = attachments.map((a) => a.path)
+    if (paths.length) payload.attachments = paths
+    const ov: { routeMode?: string; profile?: string } = {}
+    if (routeMode !== '') ov.routeMode = routeMode
+    if (profile !== '') ov.profile = profile
+    if (ov.routeMode) payload.route_mode = ov.routeMode
+    if (ov.profile) payload.profile = ov.profile
+    const r = await postTurn(payload)
+    if (r.ok && (ov.routeMode || ov.profile)) {
+      // 本轮 override（spec §4.2：仅前端本地显示与随请求传参，不改事件协议）
+      // ——置位须在 202 之后：请求被拒（409/422）时徽章不该闪出（本轮）标注
+      store.setState({ turnOverride: ov })
+    }
+    if (r.ok) {
+      // 用户气泡提前：202 即入 timeline，不等 turn_started（chunk 3 决策
+      // #3；applyEvent 的 turn_started 只开槽 hint、不插用户气泡，与此
+      // 约定配套——历史重放场景由 refreshState 重建补回）
+      const s = store.getState()
+      store.setState({
+        timeline: [
+          ...s.timeline,
+          { kind: 'message', streaming: false, role: 'user', content: text }
+        ],
+        busy: true
+      })
+      useUiStore.setState({ draft: '', attachments: [] })
+    } else {
+      // 409 双保险 / 422 挡不住的 API 直发兜底——错误一行显示，对话流不动
+      useUiStore.getState().setSendError(r.detail)
+    }
+  }
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      void send()
+    }
+  }
+
+  return (
+    <div className="composer">
+      <div className="att-row">
+        {attachments.map((a) => (
+          <span className="chip" key={a.path} title={`${a.path}（以文本读入）`}>
+            {a.name}
+            <button
+              className="chip-x"
+              onClick={() => useUiStore.getState().removeAttachment(a.path)}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        <button
+          className="add"
+          onClick={() => void window.api.pickFiles().then((paths) => {
+            if (paths.length) useUiStore.getState().addAttachments(paths)
+          })}
+        >
+          ＋ 添加文件
+        </button>
+      </div>
+      <div className="input-row">
+        <textarea
+          value={draft}
+          onChange={(e) => useUiStore.getState().setDraft(e.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder="输入任务，Enter 发送，Shift+Enter 换行"
+        />
+        <select
+          aria-label="模式"
+          value={routeMode}
+          disabled={busy}
+          onChange={(e) => useUiStore.getState().setRouteMode(e.target.value)}
+        >
+          <option value="">跟随全局</option>
+          {selectorLists.routeModes.map((m) => (
+            <option key={m} value={m}>{m}</option>
+          ))}
+        </select>
+        <select
+          aria-label="模型"
+          value={profile}
+          disabled={busy}
+          onChange={(e) => useUiStore.getState().setProfile(e.target.value)}
+        >
+          <option value="">跟随全局</option>
+          {selectorLists.availableProfiles.map((p) => (
+            <option key={p} value={p}>{p}</option>
+          ))}
+        </select>
+        {busy ? (
+          <button className="danger" onClick={() => void cancelTurn()}>
+            停止
+          </button>
+        ) : (
+          <button
+            className="primary"
+            disabled={!draft.trim()}
+            onClick={() => void send()}
+          >
+            发送
+          </button>
+        )}
+      </div>
+      {sendError && <div className="send-error">{sendError}</div>}
+    </div>
+  )
+}

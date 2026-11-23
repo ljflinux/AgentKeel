@@ -4057,7 +4057,7 @@ sendError）+ agentStore（busy/selectorLists/turnOverride/timeline）在此交�
 
 ```tsx
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { DesktopApi, SidecarStatus } from '../../../shared/types'
 import { createAgentStore } from '../stores/agentStore'
@@ -4096,6 +4096,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   delete (window as { api?: unknown }).api
   vi.unstubAllGlobals()
 })
@@ -4215,6 +4216,14 @@ describe('Composer', () => {
   })
 })
 ```
+
+（执行期修订：RTL import 行加 `cleanup`、afterEach 首行加 `cleanup()`——
+RTL auto-cleanup 需 `globals: true` 才自注册 afterEach，本仓
+vitest.config.ts 未开 globals 也无 setupFiles，六用例的 render 容器在
+document.body 累积不清场，T2-T6 全数撞 "Found multiple elements"。
+suite 本地 cleanup 而非全局 setupFiles：最小爆炸半径——既有
+components.test.tsx 已按文本唯一性设计不受影响，挂账⑮的全局方案
+决策留给收尾任务。已随实际 Composer.test.tsx 同步。）
 
 - [ ] **Step 2: 跑红**
 

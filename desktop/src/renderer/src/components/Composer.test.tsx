@@ -1,0 +1,159 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { DesktopApi, SidecarStatus } from '../../../shared/types'
+import { createAgentStore } from '../stores/agentStore'
+import { useUiStore } from '../stores/uiStore'
+import { postTurn, cancelTurn } from '../api/client'
+import { Composer } from './Composer'
+
+// mock 而非 stub fetch：send 的 payload 组装逻辑（附件/override 条件键）
+// 是本任务核心——在 api 边界断言比在 fetch 边界更贴近被测物
+vi.mock('../api/client', () => ({
+  postTurn: vi.fn(),
+  cancelTurn: vi.fn()
+}))
+const postTurnMock = vi.mocked(postTurn)
+const cancelTurnMock = vi.mocked(cancelTurn)
+
+beforeEach(() => {
+  postTurnMock.mockReset()
+  postTurnMock.mockResolvedValue({ ok: true })
+  cancelTurnMock.mockReset()
+  useUiStore.setState({
+    draft: '',
+    attachments: [],
+    routeMode: '',
+    profile: '',
+    followBottom: true,
+    sendError: ''
+  })
+  window.api = {
+    pickFiles: vi.fn(async () => []),
+    getStatus: vi.fn(async () => null),
+    // 契约要求返回退订函数（评审修复 I2）——桩给 no-op 即可
+    onSidecar: (_cb: (s: SidecarStatus) => void): (() => void) => () => {},
+    retrySidecar: vi.fn(async () => {})
+  } as DesktopApi
+})
+
+afterEach(() => {
+  cleanup()
+  delete (window as { api?: unknown }).api
+  vi.unstubAllGlobals()
+})
+
+describe('Composer', () => {
+  it('空 draft 发送禁用；输入后启用；三件套元素齐', async () => {
+    render(<Composer store={createAgentStore()} />)
+    const send = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+    expect(screen.getByRole('button', { name: /添加文件/ })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: '模式' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: '模型' })).toBeTruthy()
+    await userEvent.setup().type(screen.getByRole('textbox'), 'hi')
+    expect(send.disabled).toBe(false)
+  })
+
+  it('＋按钮 → pickFiles → chip 显示 basename；× 删除', async () => {
+    vi.mocked(window.api.pickFiles).mockResolvedValue([
+      'D:\\a\\b.py',
+      '/tmp/note.md'
+    ])
+    render(<Composer store={createAgentStore()} />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /添加文件/ }))
+    expect(await screen.findByText('b.py')).toBeTruthy()
+    expect(screen.getByText('note.md')).toBeTruthy()
+    await user.click(screen.getAllByRole('button', { name: '×' })[0])
+    expect(screen.queryByText('b.py')).toBeNull()
+    expect(screen.getByText('note.md')).toBeTruthy()
+  })
+
+  it('Enter 发送：payload 带附件与 override；气泡提前入 timeline；draft 清空', async () => {
+    const store = createAgentStore()
+    store.setState({
+      selectorLists: {
+        routeModes: ['auto', 'react', 'plan'],
+        availableProfiles: ['glm', 'b']
+      }
+    })
+    const user = userEvent.setup()
+    render(<Composer store={store} />)
+    await user.type(screen.getByRole('textbox'), '干活')
+    await user.selectOptions(screen.getByRole('combobox', { name: '模式' }), 'plan')
+    await user.selectOptions(screen.getByRole('combobox', { name: '模型' }), 'glm')
+    useUiStore.getState().addAttachments(['D:\\a.py'])
+    await user.type(screen.getByRole('textbox'), '{Enter}')
+    await vi.waitFor(() => {
+      expect(postTurnMock).toHaveBeenCalledWith({
+        message: '干活',
+        attachments: ['D:\\a.py'],
+        route_mode: 'plan',
+        profile: 'glm'
+      })
+    })
+    // 用户气泡提前：202 即入 timeline，不等 turn_started（chunk 3 决策 #3）
+    expect(store.getState().timeline).toEqual([
+      { kind: 'message', streaming: false, role: 'user', content: '干活' }
+    ])
+    expect(store.getState().busy).toBe(true)
+    expect(store.getState().turnOverride).toEqual({
+      routeMode: 'plan',
+      profile: 'glm'
+    })
+    expect(useUiStore.getState().draft).toBe('')
+    expect(useUiStore.getState().attachments).toEqual([])
+    // 选择器保留（下一轮继续用同档），气泡入列后 sendError 不出现
+    expect(useUiStore.getState().routeMode).toBe('plan')
+    expect(useUiStore.getState().sendError).toBe('')
+  })
+
+  it("选择器保持 ''（跟随全局）→ payload 只含 message，turnOverride null", async () => {
+    const store = createAgentStore()
+    const user = userEvent.setup()
+    render(<Composer store={store} />)
+    await user.type(screen.getByRole('textbox'), 'hi')
+    await user.type(screen.getByRole('textbox'), '{Enter}')
+    await vi.waitFor(() => {
+      // toHaveBeenCalledWith 全量精确匹配——多一个键都不行（chunk 3 决策 #4）
+      expect(postTurnMock).toHaveBeenCalledWith({ message: 'hi' })
+    })
+    expect(store.getState().turnOverride).toBeNull()
+  })
+
+  it('postTurn 非 ok → sendError 显示 detail；不插气泡、busy/turnOverride 不置', async () => {
+    const store = createAgentStore()
+    store.setState({
+      selectorLists: {
+        routeModes: ['auto', 'react', 'plan'],
+        availableProfiles: ['glm']
+      }
+    })
+    postTurnMock.mockResolvedValueOnce({
+      ok: false,
+      code: 409,
+      detail: '已有任务在执行'
+    })
+    const user = userEvent.setup()
+    render(<Composer store={store} />)
+    await user.type(screen.getByRole('textbox'), 'hi')
+    await user.selectOptions(screen.getByRole('combobox', { name: '模式' }), 'plan')
+    await user.type(screen.getByRole('textbox'), '{Enter}')
+    expect(await screen.findByText('已有任务在执行')).toBeTruthy()
+    expect(store.getState().timeline).toEqual([])
+    expect(store.getState().busy).toBe(false)
+    // 被拒时 override 不闪出（置位在 202 之后——否则徽章残留（本轮）标注）
+    expect(store.getState().turnOverride).toBeNull()
+  })
+
+  it('busy 态发送键变「停止」→ 点击调 cancelTurn', async () => {
+    const store = createAgentStore()
+    store.setState({ busy: true })
+    const user = userEvent.setup()
+    render(<Composer store={store} />)
+    expect(screen.queryByRole('button', { name: '发送' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: '停止' }))
+    expect(cancelTurnMock).toHaveBeenCalledTimes(1)
+  })
+})
