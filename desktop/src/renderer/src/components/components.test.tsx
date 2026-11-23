@@ -1,0 +1,170 @@
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createAgentStore } from '../stores/agentStore'
+import type { AgentState } from '../stores/agentStore'
+import { TitleBar } from './TitleBar'
+import { ConversationView } from './ConversationView'
+import { ToolCard } from './ToolCard'
+import { PlanCard } from './PlanCard'
+import { ApprovalModal } from './ApprovalModal'
+
+function storeWith(partial: Partial<AgentState>) {
+  const st = createAgentStore()
+  st.setState(partial)
+  return st
+}
+
+// AgentState 类型只读可见——组件 props 收 store 实例，避免模块级单例耦合
+describe('TitleBar', () => {
+  it('徽章：范式 / 档案 / tokens（含「估」标记）/ 连接点', () => {
+    const st = storeWith({
+      badge: { routeMode: 'auto', profile: 'glm', cumPrompt: 120,
+               cumCompletion: 45, est: true },
+      connected: true
+    })
+    render(<TitleBar store={st} />)
+    expect(screen.getByText(/范式 auto/)).toBeTruthy()
+    expect(screen.getByText(/档案 glm/)).toBeTruthy()
+    expect(screen.getByText(/120.*45.*（估）/)).toBeTruthy()
+    expect(screen.getByTitle('已连接')).toBeTruthy()
+  })
+
+  it('本轮 override 显示 (本轮) 标注', () => {
+    const st = storeWith({
+      badge: { routeMode: 'auto', profile: 'glm', cumPrompt: 0,
+               cumCompletion: 0, est: false },
+      turnOverride: { routeMode: 'plan', profile: 'b' }
+    })
+    render(<TitleBar store={st} />)
+    expect(screen.getByText(/范式 plan（本轮）/)).toBeTruthy()
+    expect(screen.getByText(/档案 b（本轮）/)).toBeTruthy()
+  })
+})
+
+describe('ToolCard', () => {
+  it('running 显示执行中；done 显示耗时，失败自动展开', () => {
+    const running = render(<ToolCard tool={{
+      call_index: 0, name: 'list_dir', arguments: { path: '.' },
+      status: 'running'
+    }} />)
+    expect(running.getByText(/list_dir.*执行中/)).toBeTruthy()
+    running.unmount()
+    const okCard = render(<ToolCard tool={{
+      call_index: 1, name: 'list_dir', arguments: {},
+      status: 'done', ok: true, duration_ms: 2100, result: 'ok'
+    }} />)
+    expect(okCard.getByText(/2\.1s/)).toBeTruthy()
+    expect((okCard.container.querySelector('details') as HTMLDetailsElement).open).toBe(false)
+    okCard.unmount()
+    const fail = render(<ToolCard tool={{
+      call_index: 2, name: 'read_file', arguments: {},
+      status: 'done', ok: false, duration_ms: 5, result: 'PermissionError'
+    }} />)
+    expect((fail.container.querySelector('details') as HTMLDetailsElement).open).toBe(true)
+  })
+})
+
+describe('PlanCard', () => {
+  it('◻ pending / ▶ running / ☑ done', () => {
+    render(<PlanCard plan={[
+      { id: 's1', task: '调研', status: 'done' },
+      { id: 's2', task: '实现', status: 'running' },
+      { id: 's3', task: '验证', status: 'pending' }
+    ]} />)
+    expect(screen.getByText('☑ 调研')).toBeTruthy()
+    expect(screen.getByText('▶ 实现')).toBeTruthy()
+    expect(screen.getByText('◻ 验证')).toBeTruthy()
+  })
+})
+
+describe('ApprovalModal', () => {
+  it('diff 预览 + 三按钮各发对 decision', async () => {
+    const approve = vi.fn()
+    render(<ApprovalModal payload={{
+      req_id: 'r1', name: 'write_file', diff_preview: '--- a\n+++ b'
+    }} onApprove={approve} />)
+    expect(screen.getByText(/请求执行：write_file/)).toBeTruthy()
+    expect(screen.getByText(/\+\+\+ b/)).toBeTruthy()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '允许' }))
+    expect(approve).toHaveBeenCalledWith('r1', 'allow')
+    await user.click(screen.getByRole('button', { name: '拒绝' }))
+    expect(approve).toHaveBeenCalledWith('r1', 'deny')
+    await user.click(screen.getByRole('button', { name: '本会话全允许' }))
+    expect(approve).toHaveBeenCalledWith('r1', 'allow_all')
+  })
+})
+
+describe('ConversationView', () => {
+  it('timeline 交错保序：消息/流式槽(hint)/工具卡按序渲染', () => {
+    const st = storeWith({
+      timeline: [
+        { kind: 'message', streaming: false, role: 'assistant', content: '第一问答案' },
+        { kind: 'tool', callIndex: 0 },
+        { kind: 'message', streaming: true, text: '', hasHint: true }
+      ],
+      tools: { 0: { call_index: 0, name: 'list_dir', arguments: {},
+                    status: 'running' } }
+    })
+    const { container } = render(<ConversationView store={st} />)
+    const order = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-kind="message"],[data-kind="tool"]'
+      )
+    ).map((el) => el.dataset.kind)
+    // timeline 三项全数进断言：流式槽也带 data-kind="message"（与定稿
+    // 同标）——少断言一项会漏掉「流式槽丢 data-kind」这类回归
+    expect(order).toEqual(['message', 'tool', 'message'])
+    expect(screen.getByText(/思考中/)).toBeTruthy() // hint 占位
+    expect(screen.getByText('第一问答案')).toBeTruthy()
+  })
+
+  it('user/assistant 定稿消息按 role 显示 who；定稿走 react-markdown', () => {
+    const st = storeWith({
+      timeline: [
+        { kind: 'message', streaming: false, role: 'user', content: '帮我看看' },
+        { kind: 'message', streaming: false, role: 'assistant',
+          content: '看：\n\n```py\nprint(1)\n```' }
+      ]
+    })
+    const { container } = render(<ConversationView store={st} />)
+    expect(screen.getByText('你')).toBeTruthy()
+    expect(container.querySelectorAll('.msg.assistant')).toHaveLength(1)
+    expect(container.querySelector('pre code')).toBeTruthy()
+  })
+
+  it('滚动浮标：距底 >120px 显示，点击回底后消失（§5.6）', () => {
+    const st = storeWith({
+      timeline: [
+        { kind: 'message', streaming: false, role: 'user', content: '早前' }
+      ]
+    })
+    const { container } = render(<ConversationView store={st} />)
+    const feed = container.querySelector('.feed') as HTMLElement
+    // jsdom 无布局引擎——scrollHeight/clientHeight/scrollTop 手工定值
+    Object.defineProperty(feed, 'scrollHeight', {
+      value: 1000,
+      configurable: true
+    })
+    Object.defineProperty(feed, 'clientHeight', {
+      value: 400,
+      configurable: true
+    })
+    let scrollTop = 0
+    Object.defineProperty(feed, 'scrollTop', {
+      get: () => scrollTop,
+      set: (v: number) => {
+        scrollTop = v
+      },
+      configurable: true
+    })
+    expect(screen.queryByText('↓ 最新')).toBeNull() // 跟随态无浮标
+    fireEvent.scroll(feed) // dist = 1000 - 0 - 400 = 600 > 120 → 浮标现
+    expect(screen.getByText('↓ 最新')).toBeTruthy()
+    fireEvent.click(screen.getByText('↓ 最新')) // 回底：scrollTop → 1000
+    expect(feed.scrollTop).toBe(1000)
+    fireEvent.scroll(feed) // dist = 1000 - 1000 - 400 ≤ 120 → 浮标消失
+    expect(screen.queryByText('↓ 最新')).toBeNull()
+  })
+})
