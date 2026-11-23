@@ -3087,7 +3087,7 @@ export function applyEvent(store: Store, env: EventEnvelope): void {
       break
     }
     case 'tool_call_started': {
-      const p = env.data as ToolCallPayload
+      const p = env.data as unknown as ToolCallPayload
       store.setState({
         timeline: withHintCleared([
           ...s.timeline,
@@ -3098,7 +3098,7 @@ export function applyEvent(store: Store, env: EventEnvelope): void {
       break
     }
     case 'tool_call_finished': {
-      const p = env.data as ToolCallPayload
+      const p = env.data as unknown as ToolCallPayload
       const prev = s.tools[p.call_index]
       if (!prev) break // 未见 started——重放缺口防御（M1 toolCards 同款）
       store.setState({
@@ -3177,6 +3177,12 @@ export function applyEvent(store: Store, env: EventEnvelope): void {
   }
 }
 ```
+
+（执行期修订：tool_call_started / tool_call_finished 两处断言 `env.data as
+ToolCallPayload` → `as unknown as ToolCallPayload`——EventEnvelope.data 是
+Record<string, unknown>，ToolCallPayload 是 interface 无隐式 index signature，
+双向兼容检查都不通故 TS2352；与同围栏 approval_requested 分支既有先例
+`as unknown as ApprovalPayload` 对齐。已随实际 applyEvent.ts 同步。）
 
 - [ ] **Step 4: 跑绿**
 
