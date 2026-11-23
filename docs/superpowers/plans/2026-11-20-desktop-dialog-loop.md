@@ -3229,6 +3229,7 @@ spec §5.4 尾注（SSE 连接管理薄封装）+ §3.1（直连不经 IPC 桥�
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   approve,
+  cancelTurn,
   getState,
   postTurn,
   setSidecarPort
@@ -3299,6 +3300,10 @@ describe('api/client', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:49152/api/approve/r1',
       expect.objectContaining({ body: expect.stringContaining('allow_all') })
+    )
+    await cancelTurn()
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:49152/api/cancel', { method: 'POST' }
     )
   })
 })
@@ -3383,6 +3388,15 @@ describe('api/sse', () => {
 })
 ```
 
+（执行期修订：postTurn fetch 包 try-catch，网络 reject 映射进 TurnResult
+联合（code:0 哨兵 + detail「无法连接 sidecar」）——sidecar 死亡/重启窗口
+期 fetch 会 reject，消费方 Composer 是 void 调用，上抛=unhandled rejection
+静默失败，故契约钉死为「只有 postTurn 吞网络层错误，getState/approve/
+cancelTurn 网络层错误（fetch reject）由调用方处理，本函数只映射 HTTP
+状态」（client.ts 三函数 JSDoc 已补）；另末条用例补 cancelTurn 三行断言
+——原用例名声称覆盖 cancelTurn 实未断言，系计划笔误继承。已随实际
+client.ts / client.test.ts 同步。）
+
 - [ ] **Step 2: 跑红**
 
 Run: `pnpm vitest run src/renderer/src/api`
@@ -3430,11 +3444,18 @@ async function readDetail(r: Response, fallback: string): Promise<string> {
 }
 
 export async function postTurn(body: TurnRequestPayload): Promise<TurnResult> {
-  const r = await fetch(`${baseUrl}/api/turn`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  })
+  let r: Response
+  try {
+    r = await fetch(`${baseUrl}/api/turn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+  } catch {
+    // sidecar 死亡/重启窗口期 fetch reject——映射进联合而非上抛
+    // （消费方 Composer 是 void 调用，上抛=unhandled rejection 静默失败）
+    return { ok: false, code: 0, detail: '无法连接 sidecar（可能正在重启）' }
+  }
   if (r.status === 202) return { ok: true }
   return {
     ok: false,
@@ -3444,6 +3465,8 @@ export async function postTurn(body: TurnRequestPayload): Promise<TurnResult> {
   }
 }
 
+/** GET /api/state 投影（非 200 抛 Error）；网络层错误（fetch reject）
+ *  由调用方处理，本函数只映射 HTTP 状态 */
 export async function getState(): Promise<StateSnapshot> {
   const r = await fetch(`${baseUrl}/api/state`)
   if (!r.ok) throw new Error(`GET /api/state -> ${r.status}`)
@@ -3452,6 +3475,8 @@ export async function getState(): Promise<StateSnapshot> {
 
 export type ApprovalDecision = 'allow' | 'deny' | 'allow_all'
 
+/** POST 审批决策（无返回体消费）；网络层错误（fetch reject）由调用方
+ *  处理，本函数只映射 HTTP 状态 */
 export async function approve(
   reqId: string,
   decision: ApprovalDecision
@@ -3463,6 +3488,8 @@ export async function approve(
   })
 }
 
+/** POST /api/cancel 空 body（无返回体消费）；网络层错误（fetch reject）
+ *  由调用方处理，本函数只映射 HTTP 状态 */
 export async function cancelTurn(): Promise<void> {
   await fetch(`${baseUrl}/api/cancel`, { method: 'POST' })
 }

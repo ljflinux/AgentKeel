@@ -35,11 +35,18 @@ async function readDetail(r: Response, fallback: string): Promise<string> {
 }
 
 export async function postTurn(body: TurnRequestPayload): Promise<TurnResult> {
-  const r = await fetch(`${baseUrl}/api/turn`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  })
+  let r: Response
+  try {
+    r = await fetch(`${baseUrl}/api/turn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+  } catch {
+    // sidecar 死亡/重启窗口期 fetch reject——映射进联合而非上抛
+    // （消费方 Composer 是 void 调用，上抛=unhandled rejection 静默失败）
+    return { ok: false, code: 0, detail: '无法连接 sidecar（可能正在重启）' }
+  }
   if (r.status === 202) return { ok: true }
   return {
     ok: false,
@@ -49,6 +56,8 @@ export async function postTurn(body: TurnRequestPayload): Promise<TurnResult> {
   }
 }
 
+/** GET /api/state 投影（非 200 抛 Error）；网络层错误（fetch reject）
+ *  由调用方处理，本函数只映射 HTTP 状态 */
 export async function getState(): Promise<StateSnapshot> {
   const r = await fetch(`${baseUrl}/api/state`)
   if (!r.ok) throw new Error(`GET /api/state -> ${r.status}`)
@@ -57,6 +66,8 @@ export async function getState(): Promise<StateSnapshot> {
 
 export type ApprovalDecision = 'allow' | 'deny' | 'allow_all'
 
+/** POST 审批决策（无返回体消费）；网络层错误（fetch reject）由调用方
+ *  处理，本函数只映射 HTTP 状态 */
 export async function approve(
   reqId: string,
   decision: ApprovalDecision
@@ -68,6 +79,8 @@ export async function approve(
   })
 }
 
+/** POST /api/cancel 空 body（无返回体消费）；网络层错误（fetch reject）
+ *  由调用方处理，本函数只映射 HTTP 状态 */
 export async function cancelTurn(): Promise<void> {
   await fetch(`${baseUrl}/api/cancel`, { method: 'POST' })
 }

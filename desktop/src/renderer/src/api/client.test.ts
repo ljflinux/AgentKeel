@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   approve,
+  cancelTurn,
   getState,
   postTurn,
   setSidecarPort
@@ -71,6 +72,10 @@ describe('api/client', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:49152/api/approve/r1',
       expect.objectContaining({ body: expect.stringContaining('allow_all') })
+    )
+    await cancelTurn()
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:49152/api/cancel', { method: 'POST' }
     )
   })
 })
