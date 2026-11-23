@@ -5154,7 +5154,10 @@ REPL 交互路径与 webapp/ 零改动。）
    是否放行——Chunk 1 CORS+PNA 配置的真实 Electron 验证）；附件路径
    注入端到端（真实文件 + format_message_with_attachments 生效可见）；
    真实 write 工具审批模态流；关窗收树目检（python 无残留）
-2. **VERSION bump**：随 M1 挂账一并终裁（#163）
+2. **VERSION bump**：v0.19 bump 随下一批（M2/第二批）收尾任务执行——#163
+   的 M1 终裁已裁定 0.18 并落地（adf9dd9），bump 时机不得再指回已关账
+   裁决点（执行期修正——原表述「随 M1 挂账一并终裁」指向已发生的裁决
+   点，待办不可执行）
 3. **评审 advisory 挂账（第二批）**：probeRuntime 无超时（python wrapper
    挂起 → gate 永停「正在启动」，包 3-5s 超时即可）；sidecar 运行期崩溃
    主进程不感知（exit 监听只在 start 窗口内活跃，随第二批会话管理一并
