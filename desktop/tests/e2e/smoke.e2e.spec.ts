@@ -75,7 +75,19 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close() // before-quit → taskkill /T /F 收树（Task 10 链路）
   fakeLlm?.kill()
-  rmSync(workdir, { recursive: true, force: true }) // OS tmp workdir 清理
+  // 防 Defender 短暂持句柄（sidecar 收树后句柄释放与删除间有窗口，EPERM/EBUSY
+  // 是现实干扰源，force 只吞 ENOENT）：250ms 退避重试 3 次；仍失败放弃清理
+  // （OS tmp 迟早回收）——清理噪声不翻红，retries:0 下 afterAll 抛错会把
+  // 全绿测试归账成失败
+  for (let t = 0; t < 3; t++) {
+    try {
+      rmSync(workdir, { recursive: true, force: true })
+      return
+    } catch {
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  }
+  console.warn(`[e2e] workdir 清理失败（EPERM/EBUSY 持续），放弃：${workdir}`)
 })
 
 test('冒烟：窗口 → sidecar 就绪 → 对话一轮 → 假回答流式上屏 → busy 回落', async () => {
