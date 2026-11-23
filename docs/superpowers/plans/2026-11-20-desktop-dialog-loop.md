@@ -1031,7 +1031,8 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     environment: 'jsdom',
-    include: ['tests/**/*.test.ts', 'src/**/*.test.{ts,tsx}']
+    include: ['tests/**/*.test.ts', 'src/**/*.test.{ts,tsx}'],
+    passWithNoTests: true
   }
 })
 ```
