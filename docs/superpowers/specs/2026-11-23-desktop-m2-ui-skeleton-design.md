@@ -21,9 +21,9 @@
 2. 会话落盘持久化——重启后列表与历史完整恢复（§3.2）
 3. 右侧面板：文件活动时间线（产物+变更合并）+ 工作空间文件树 + 应用内只读文件预览（§5.4）
 4. 对话区气泡化：**用户消息靠右、助手消息靠左**（用户确认，变更 v0.19 单列居中样式）
-5. 顺车安全收口：sidecar 令牌认证（§6.1）、will-navigate file: 收窄（§6.2，挂账 52）、
-   `desktop/.gitignore` 增 `test-results/`（挂账 ㊵）、void 双落点 client 层收口（挂账 ㉗）、
-   WebConfirm 竞态小锁（webserver.py:106 自注「挂账 M2」，§8.2）
+5. 顺车收口（安全 + 并发正确性）：sidecar 令牌认证（§6.1）、will-navigate file: 收窄
+   （§6.2，挂账 52）、`desktop/.gitignore` 增 `test-results/`（挂账 ㊵）、void 双落点
+   client 层收口（挂账 ㉗）、WebConfirm 竞态小锁（webserver.py:106 自注「挂账 M2」，§8.2）
 6. 既有挂账义务显式处置（§8.2 全表）：⑤ thinking-hint 残留 desktop 侧顺带修、
    首批 §5.5「工具卡不入 history」再挂账 + 时间线内存缓存缓解（§5.2）、
    文档性顺车（㊺-51 落档修正、webserver.py:315 斜杠文案标记更新）
@@ -153,9 +153,12 @@ components/
 - **草稿 map**（per-session 输入草稿，切会话不丢；仅内存）
 - file_activity 档案（随会话）
 - busy 两级：全局 busy（Composer 发送键禁用依据）+ 列表项 busy 徽章
-- **时间线内存缓存**（per-session）：非 dirty 会话切回时复用缓存重建时间线，
-  ToolCard 得以保留；dirty 重建丢 ToolCard = v0.19 同水位（不劣化），
-  治本（工具卡入 history）挂 M3（§8.2）
+- **卡片视图缓存**（per-session）：缓存范围 = timeline + tools 载荷 + plan 整组——
+  timeline 条目只携带 callIndex，ToolCard 内容在全局单份 tools map、PlanCard 步骤
+  在全局单份 plan，call_index 每 turn 从 1 重计，只缓存 timeline 会使非 dirty 切回
+  时渲染其他会话的同名键载荷（串线比丢卡更糟），故整组随会话缓存；非 dirty 切回
+  ToolCard 得以保留；dirty 重建丢卡片 = v0.19 同水位（不劣化），治本（工具卡入
+  history）挂 M3（§8.2）；缓存不设 LRU 上限——桌面端 human-scale 会话量级，接受
 
 ### 5.3 applyEvent 过滤（关键跨会话语义）
 
@@ -222,8 +225,8 @@ crypto.randomBytes(32)    →   读 env AGENTKEEL_TOKEN     →  preload IPC 下
 
 | 层 | M2 增量（预估） |
 |---|---|
-| pytest（+45 左右） | SessionStore 单元（roundtrip / 损坏容错 / 删 busy 会话 409 / 标题生成）；sessions 端点矩阵；`/api/state`/`/api/turn` 带 session_id 路由；向后兼容回归（无参 = v0.19 行为逐项）；workspace 端点（穿越 / symlink / 截断 / 二进制 422 / 忽略项）；token 鉴权矩阵（无 token 401 / 错 token 401 / 对 token 200 / SSE query 形态 / 无 env 跳过）；信封 session_id 注入 |
-| vitest（+28 左右） | applyEvent 过滤矩阵（活跃 / 非活跃 / dirty / 徽章）；SessionList 交互（新建 / 切换 / 删除 / 徽章）；草稿 map；右面板三组件（懒展开 / 时间线 / 截断与二进制态） |
+| pytest（+45 左右） | SessionStore 单元（roundtrip / 损坏容错 / 删 busy 会话 409 / 标题生成）；sessions 端点矩阵；`/api/state`/`/api/turn` 带 session_id 路由；向后兼容回归（无参 = v0.19 行为逐项）；workspace 端点（穿越 / symlink / 截断 / 二进制 422 / 忽略项）；token 鉴权矩阵（无 token 401 / 错 token 401 / 对 token 200 / SSE query 形态 / 无 env 跳过）；信封 session_id 注入；WebConfirm 小锁并发探针（patched wait 同形竞态测试钉住关窗效果） |
+| vitest（+28 左右） | applyEvent 过滤矩阵（活跃 / 非活跃 / dirty / 徽章）；SessionList 交互（新建 / 切换 / 删除 / 徽章）；草稿 map；右面板三组件（懒展开 / 时间线 / 截断与二进制态）；A/B 会话切回卡片内容互不串线（缓存范围断言：timeline + tools + plan 整组） |
 | 主进程 vitest | token 生成与 env 注入；IPC 下发；waitReady 就绪探测携 token（electron 形态启动链路）；will-navigate 收窄（同路径放行 / 异路径 preventDefault） |
 | E2E（1→2 条） | 原冒烟保持 + 新增：新建会话 → 两会话交替发问 → 消息路由到正确会话、互不串线（假 LLM，无需真 key） |
 
