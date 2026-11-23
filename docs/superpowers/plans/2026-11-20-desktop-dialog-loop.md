@@ -5212,9 +5212,11 @@ git commit -m "docs(v0.19): desktop batch closeout ledger (live acceptance, advi
 
 ### 二、VERSION bump
 
-随 M1 批挂账一并终裁（v0.18 批 #163）。注：本批两点 diff 里出现的
-commands.py / mcp.py 0.17→0.18 升版是 v0.18 收尾提交 adf9dd9 批中落地所致，
-非本批升版动作；下一次升版（v0.19）的时机归属 M1 批终裁。
+v0.19 bump 随下一批（M2/第二批）收尾任务执行——#163 的 M1 终裁已裁定 0.18
+并落地（adf9dd9），bump 时机不得再指回已关账裁决点（执行期修正——本节原
+表述「随 M1 挂账一并终裁」指向已发生的裁决点，待办不可执行）。注：本批两
+点 diff 里出现的 commands.py / mcp.py 0.17→0.18 升版正是该裁定批中落地所
+致，非本批升版动作。
 
 ### 三、评审 advisory 挂账（第二批）
 
