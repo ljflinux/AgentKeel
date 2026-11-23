@@ -419,6 +419,7 @@ def test_turn_profile_override_uses_converted_client(dual_web, monkeypatch,
 # ── Task 6: /api/state 增补 + 安全断言 ───────────────────────────────
 
 def test_state_has_selector_lists(web):
+    """选择器数据源：路由三档 + 档案名清单（只含名字，绝不含凭证）。"""
     _, client = web
     r = client.get("/api/state")
     assert r.status_code == 200
@@ -444,8 +445,8 @@ def test_build_state_assembly_env_overrides(web, monkeypatch, tmp_path):
     workdir 空配置时 build_state 用之；未设时装配源与现状逐字节相同。
     借 web fixture 的全套隔离与还原执法（三道防线 + 五处模块级全局
     save/restore 都长在 fixture 里——绕开它 build_state 会改写全局
-    无还原）；fixture 不拦 memory.db 轴，测试体另设 AGENT_MEMORY_DB
-    指 tmp（fixture 自身首遍装配与 v0.18 现行套件同水位）。"""
+    无还原）；memory.db 轴 conftest autouse 已兜底指 tmp，测试体再钉
+    一次为自证（fixture 自身首遍装配与 v0.18 现行套件同水位）。"""
     import extensions
     import mcp
     import webserver
@@ -457,9 +458,9 @@ def test_build_state_assembly_env_overrides(web, monkeypatch, tmp_path):
     seen: dict = {}
     # 弹性签名 spy：接得住实现侧无参/单参两种调用形态
     monkeypatch.setattr(mcp, "load_tools",
-                        lambda *a, **k: seen.setdefault("mcp", a[0] if a else None))
+                        lambda *a, **k: seen.__setitem__("mcp", a[0] if a else None))
     monkeypatch.setattr(extensions, "load_all",
-                        lambda **k: seen.setdefault("ext", k.get("directory")))
+                        lambda **k: seen.__setitem__("ext", k.get("directory")))
     monkeypatch.setenv("AGENT_MEMORY_DB", str(tmp_path / "mem.db"))
     monkeypatch.setenv("AGENTKEEL_MCP_CONFIG", str(empty_cfg))
     monkeypatch.setenv("AGENTKEEL_EXTENSIONS_DIR", str(empty_ext))

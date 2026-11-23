@@ -148,6 +148,7 @@ def build_state() -> AppState:
     # 装配源 env 覆盖（E2E 隔离缝，spec §6 no-op 纪律兑现）：env 未设时
     # 两个 else 分支与原两行逐字节相同（连零参调用形态都同——既有
     # test_v18_web_offline 的零参 no-op spy 不破）——CLI/webapp 零行为变化
+    # 空串视同未设；路径须绝对路径（相对路径按 CWD 解析——E2E 传绝对路径）
     ext_dir = os.getenv("AGENTKEEL_EXTENSIONS_DIR")
     if ext_dir:
         extensions.load_all(commands=commands.COMMANDS, directory=Path(ext_dir))
