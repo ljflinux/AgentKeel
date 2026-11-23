@@ -1,7 +1,7 @@
 # AgentKeel Desktop M2 批（UI 骨架批）设计文档
 
 > 承接文档：[2026-11-20-desktop-dialog-loop-design.md](2026-11-20-desktop-dialog-loop-design.md)（首批对话闭环，已交付 v0.19，19 任务全链路闭环 + 终审 APPROVED）
-> 视觉参照：WorkBuddy（仓库根 WorkBuddy-UI/ 截图 5 张，永不入库）
+> 视觉参照：WorkBuddy（仓库根 WorkBuddy-UI/ 截图 6 张，永不入库）
 > 流程注记：经 brainstorming 流程（澄清 4 问 + 布局视觉选项确认 + 三节设计逐节呈现），用户逐节批准后落档
 
 ## 1. 背景与目标
@@ -22,9 +22,14 @@
 3. 右侧面板：文件活动时间线（产物+变更合并）+ 工作空间文件树 + 应用内只读文件预览（§5.4）
 4. 对话区气泡化：**用户消息靠右、助手消息靠左**（用户确认，变更 v0.19 单列居中样式）
 5. 顺车安全收口：sidecar 令牌认证（§6.1）、will-navigate file: 收窄（§6.2，挂账 52）、
-   `desktop/.gitignore` 增 `test-results/`（挂账 ㊵）、void 双落点 client 层收口（挂账 ㉗）
-6. 挂账文档性顺车：㊺-51 的落档修正项随提交顺带修
-7. 设计基准落档（§10）：tokens 提炼为 M2 首个任务，产出 `tokens.css` + 基准记录，M3 精装以此为据
+   `desktop/.gitignore` 增 `test-results/`（挂账 ㊵）、void 双落点 client 层收口（挂账 ㉗）、
+   WebConfirm 竞态小锁（webserver.py:106 自注「挂账 M2」，§8.2）
+6. 既有挂账义务显式处置（§8.2 全表）：⑤ thinking-hint 残留 desktop 侧顺带修、
+   首批 §5.5「工具卡不入 history」再挂账 + 时间线内存缓存缓解（§5.2）、
+   文档性顺车（㊺-51 落档修正、webserver.py:315 斜杠文案标记更新）
+7. 挂账全集 ㊺-52 落档：M2 计划含落档任务（同首批 Task 19 先例）——
+   现唯一载体 .tmp/v019_ledger.md 永不入库，清理后销账对象失义
+8. 设计基准落档（§10）：tokens 提炼为 M2 首个任务，产出 `tokens.css` + 基准记录，M3 精装以此为据
 
 ### 2.2 明确不做（YAGNI，M3 再议）
 
@@ -55,7 +60,7 @@ SessionRecord（每会话一份，dict 持有）      TurnChannel（进程级单
 ├─ history: [{role, content}]             ├─ bus（单总线，信封带 session_id）
 ├─ cum_prompt / cum_completion            └─ owner_session_id（当前 turn 归属：
 ├─ file_activity: [...≤100 条，§5.4]          供 409 文案与列表徽章）
-└─ file_activity 字段外均与落盘 JSON 一致
+└─ 各字段（含 file_activity）均与落盘 JSON 一致（§3.2）
 ```
 
 - 对照 PC Client 规范 V1.0 §5.1：`Session`/`Message`（history 即投影）的 M2 子集；
@@ -74,8 +79,12 @@ SessionRecord（每会话一份，dict 持有）      TurnChannel（进程级单
 - **磁盘是镜像，进程内档案仍是单一事实源**（首批「进程内 history 是单一事实源」
   纪律的表述扩展：扩展到「活跃会话内存档案 + 全会话落盘镜像」）
 - 写入时机：turn 收尾（done/error/interrupted）/ 切换 / 新建 / 删除（删档=删文件）
-- 原子写：tmp 文件 + rename；启动 `load_all()`：目录不存在→建首个空会话；
-  单文件损坏→跳过 + stderr 警告，不炸启动
+- 原子写（Windows 主场钉死）：**唯一 tmp 名**（同目录 + uuid 后缀）+ **`os.replace`**
+  （Windows 上 `os.rename` 目标存在即抛 FileExistsError，必须用 replace）；
+  写档并发：turn 收尾（worker 线程）与切换/新建/删除（端点线程）可能同会话交错——
+  唯一 tmp 名使双写互不踩档，最后 replace 者胜（整档快照语义，无需文件锁）；
+  启动 `load_all()` 顺手清扫残留 `*.tmp`
+- 启动加载：目录不存在→建首个空会话；单文件损坏→跳过 + stderr 警告，不炸启动
 - 启动恢复后活跃会话 = `updated_at` 最新者
 
 ### 3.3 事件信封变更（additive）
@@ -92,13 +101,13 @@ SessionRecord（每会话一份，dict 持有）      TurnChannel（进程级单
 | 端点 | 语义 |
 |---|---|
 | `GET /api/sessions` | `{sessions: [{session_id, title, created_at, updated_at, busy}], active_id}`（左栏数据源） |
-| `POST /api/sessions` | 新建并激活 → 201 `{session_id}` |
+| `POST /api/sessions` | 新建并激活 → 201 `{session_id}`（busy 中放行——激活语义与切换同，不触碰 turn 通道） |
 | `POST /api/sessions/{sid}/activate` | 切换活跃；busy 中允许（查看语义）；未知 sid 404 |
 | `DELETE /api/sessions/{sid}` | 删档案+删落盘文件；该会话 turn 执行中 → 409；删除活跃会话 → 自动切到 `updated_at` 次新者，无则会话则新建 |
 | `GET /api/state?session_id=` | 现九键投影 + `session_id` 字段；缺省=活跃（webapp 兼容） |
 | `POST /api/turn` | 请求体增可选 `session_id`（缺省=活跃）；busy 409 文案注明归属会话 |
-| `GET /api/workspace/tree?path=` | 只读列目录（相对 workspace、默认根；忽略 `.git`/`node_modules`/`__pycache__`/`.agentkeel`；目录条目上限 200；`path` 越界 422） |
-| `GET /api/workspace/file?path=` | 只读读文本：256KB 截断（`truncated: true`）；二进制探测（NUL 字节启发）→ 422；越界/穿越 → 422 |
+| `GET /api/workspace/tree?path=` | 只读列目录（相对 workspace、默认根；忽略 `.git`/`node_modules`/`__pycache__`/`.agentkeel`；目录条目上限 200，超出带 `truncated: true`；条目排序目录先、名称字典序；`path` 越界 422） |
+| `GET /api/workspace/file?path=` | 只读读文本：256KB 截断（`truncated: true`）；二进制探测（NUL 字节启发）→ 422；越界/穿越 → 422；目标不存在 → 404 |
 
 ### 4.2 会话生命周期语义
 
@@ -128,7 +137,7 @@ SessionRecord（每会话一份，dict 持有）      TurnChannel（进程级单
 components/
 ├─ session/SessionList.tsx     左栏 240px：列表（标题+updated_at+busy●/dirty●）
 │                              + 新建按钮 + 底部占位入口（禁用态）
-├─ chat/                       原 8 组件迁入：ConversationView（气泡化 §5.5）、
+├─ chat/                       对话五件迁入：ConversationView（气泡化 §5.5）、
 │                              Composer、ApprovalModal、ToolCard、PlanCard
 ├─ panel/RightPanel.tsx        右栏 300px 容器
 │   ├─ FileActivity.tsx        文件活动时间线（§5.4）
@@ -144,11 +153,15 @@ components/
 - **草稿 map**（per-session 输入草稿，切会话不丢；仅内存）
 - file_activity 档案（随会话）
 - busy 两级：全局 busy（Composer 发送键禁用依据）+ 列表项 busy 徽章
+- **时间线内存缓存**（per-session）：非 dirty 会话切回时复用缓存重建时间线，
+  ToolCard 得以保留；dirty 重建丢 ToolCard = v0.19 同水位（不劣化），
+  治本（工具卡入 history）挂 M3（§8.2）
 
 ### 5.3 applyEvent 过滤（关键跨会话语义）
 
 - 信封 `session_id` == activeId → 走 v0.19 现路径不动
-- 非活跃 → 只更新 sessions 切片标记（busy 徽章 / turn_done→dirty=true），不碰时间线
+- 非活跃 → 只更新 sessions 切片标记（busy 徽章；turn_done / turn_error /
+  turn_interrupted → dirty=true），不碰时间线
 - dirty 会话切回 → 触发 refreshState 全量重建
 - **审批模态是进程级全局的**（服务端 WebConfirm 单份）：后台会话触发审批时模态
   照常全局弹出，标题注明来源会话——不决议 turn 就卡着，语义如实呈现
@@ -159,8 +172,9 @@ components/
 - **文件活动时间线**：从 tool_call 事件推导（name + 路径参数；只记 write/edit；
   审批 deny 也记——「试图变更」也是信息）+ 审批时 `diff_preview` 快照；
   **随会话落盘**（append-only，上限 100 条，超出丢最旧）——重启后变更历史仍在
-- 计划期核对点：tool_call 事件载荷的路径字段名以 events.py 实际载荷为准，计划期
-  钉死，不猜（实现者不得自行假设字段名）
+- 计划期核对点：tool_call 事件由内核 react.py:287/312 发射（非 events.py），载荷
+  `{call_index, name, arguments}`（started 为模型原始入参口径）；路径字段名以实际
+  arguments 键为准，计划期钉死，不猜（实现者不得自行假设字段名）
 - **文件树**：`/api/workspace/tree` 懒展开（点目录再拉子级），展开状态前端持有
 - **文件预览**：应用内只读（用户选定）；FileActivity 条目点开看当时 diff 快照
 
@@ -183,9 +197,13 @@ crypto.randomBytes(32)    →   读 env AGENTKEEL_TOKEN     →  preload IPC 下
 ```
 
 - 鉴权覆盖全部 `/api/*`；SSE 因 EventSource 无法设 header，走 query 参数
+- **主进程就绪探测同携 token**：sidecar.ts waitReady 轮询 `GET /api/state` 必须带
+  Authorization header——探测请求发自主进程（token 同源生成），漏带会使 electron
+  形态启动卡死在就绪探测（sidecar 全量 401，60s deadline 超时）
 - `python main.py --web` 手动跑（无 env）→ 鉴权完全不启用，webapp 行为不变
 - token 不落盘、不进任何日志行（sidecar 启动打印行不得含 token）；每次启动重新生成
-- CORS `allow_headers` 增 `Authorization`，origin 白名单不动
+- CORS 配置不动：现 `allow_headers=["*"]`（webserver.py:237）已放行 Authorization，
+  真实新增面仅 SSE query token；origin 白名单不变
 - **安全效果**：任意本地 HTML（Origin "null"）拿不到 token → 无法与 sidecar 通话
   → 挂账 52 描述的「file: 窗口替换 + Origin null 通话」混淆面被关死
 
@@ -206,7 +224,7 @@ crypto.randomBytes(32)    →   读 env AGENTKEEL_TOKEN     →  preload IPC 下
 |---|---|
 | pytest（+45 左右） | SessionStore 单元（roundtrip / 损坏容错 / 删 busy 会话 409 / 标题生成）；sessions 端点矩阵；`/api/state`/`/api/turn` 带 session_id 路由；向后兼容回归（无参 = v0.19 行为逐项）；workspace 端点（穿越 / symlink / 截断 / 二进制 422 / 忽略项）；token 鉴权矩阵（无 token 401 / 错 token 401 / 对 token 200 / SSE query 形态 / 无 env 跳过）；信封 session_id 注入 |
 | vitest（+28 左右） | applyEvent 过滤矩阵（活跃 / 非活跃 / dirty / 徽章）；SessionList 交互（新建 / 切换 / 删除 / 徽章）；草稿 map；右面板三组件（懒展开 / 时间线 / 截断与二进制态） |
-| 主进程 vitest | token 生成与 env 注入；IPC 下发；will-navigate 收窄（同路径放行 / 异路径 preventDefault） |
+| 主进程 vitest | token 生成与 env 注入；IPC 下发；waitReady 就绪探测携 token（electron 形态启动链路）；will-navigate 收窄（同路径放行 / 异路径 preventDefault） |
 | E2E（1→2 条） | 原冒烟保持 + 新增：新建会话 → 两会话交替发问 → 消息路由到正确会话、互不串线（假 LLM，无需真 key） |
 
 基线红线：pytest ≥385+新增全绿 / vitest ≥80+新增全绿 / e2e 2 条绿；
@@ -225,10 +243,20 @@ webapp 与 CLI 行为与改动前一致。
 | 令牌认证 | **翻案进入本批**：首批判「loopback + CORS 白名单已覆盖」，终审 S-1 + 挂账 52 实证 Origin null 混淆面真实存在，随本批安全收口关闭 |
 | 斜杠命令 web 支持 | 首批挂账「M2」→ 顺延 M3（桌面 UI 已有按钮等价物，§2.2） |
 
-### 8.2 挂账兑现清单（本批销账）
+### 8.2 既有挂账义务处置全表（每条显式处置，无静默丢弃）
 
-52（will-navigate）、㊵（gitignore test-results/）、㉗（void 双落点 client 层收口）、
-文档性顺车 ㊺-51；与 M2 相关的 advisory（probeRuntime 超时等）不在本批，维持挂账。
+| 挂账 | 处置 | 落点 |
+|---|---|---|
+| 52 will-navigate file: 窗口替换混淆面 | **销账**（§6.2 修复 + §6.1 token 双保险） | §6.2 |
+| ㊵ test-results/ 未 gitignore | **销账**（desktop/.gitignore 增行） | §2.1 第 5 项 |
+| ㉗ void 双落点 unhandled rejection | **销账**（client 层收口，A/B 同形机制一并修） | §2.1 第 5 项 |
+| ⑤ thinking-hint 残留 | desktop 侧销账（渲染层修）；webapp 侧再挂 M3（复现台加 seq 断言收口） | §2.1 第 6 项 |
+| WebConfirm 竞态小锁（webserver.py:106 自注「挂账 M2」） | **销账**（小锁包住检查+赋值） | §2.1 第 5 项 |
+| 首批 §5.5 工具卡不入 history（dirty 重建丢 ToolCard） | 再挂 M3；本批缓解=时间线内存缓存，非 dirty 切回保卡片 | §5.2 |
+| 文档性顺车：㊺-51 台账修正（含 ㊳ 状态错置、标题混用、指针失准等） | **销账**（随 M2 计划落档任务顺车） | §2.1 第 6/7 项 |
+| 文档性顺车：webserver.py:315 斜杠文案「挂账 M2」→「M3」 | **销账**（一行注释改） | §2.1 第 6 项 |
+| ㊺-52 挂账全集落档入库 | M2 计划含落档任务（现唯一载体 .tmp/v019_ledger.md 永不入库，清理后销账对象失义） | §2.1 第 7 项 |
+| 其余 advisory（probeRuntime 超时、崩溃感知、单实例锁等） | 不在本批，维持挂账 | — |
 
 ## 9. 验收标准
 
@@ -245,12 +273,14 @@ webapp 与 CLI 行为与改动前一致。
 7. will-navigate：LLM 回答中的 file: 链接点击不再替换窗口（静默忽略），
    http(s) 链接仍外抛系统浏览器
 8. 气泡：用户消息右、助手消息左，流式渲染不回归
-9. 测试基线达标（§7 红线）；挂账 52 / ㊵ / ㉗ 销账，文档性顺车完成
+9. 测试基线达标（§7 红线）；挂账 52 / ㊵ / ㉗ / ⑤(desktop) / WebConfirm 锁销账，
+   首批 §5.5 再挂 M3 + 缓解落地，文档性顺车（㊺-51 修正、webserver.py:315 文案）
+   与 ㊺-52 台账落档完成
 
 ## 10. 设计基准（WorkBuddy → tokens）
 
 - **布局基准（已定）**：三栏 240px / 弹性 / 300px；<1100px 收右栏；气泡用户右助手左
-- **tokens 提炼 = M2 首个任务**：从 WorkBuddy-UI/ 五张截图提炼配色 / 字体层级 /
+- **tokens 提炼 = M2 首个任务**：从 WorkBuddy-UI/ 六张截图提炼配色 / 字体层级 /
   间距 / 圆角，落 `desktop/src/renderer/src/tokens.css`（CSS 变量）+ 基准记录文档；
   M2 其余 UI 任务与 M3 精装一律消费 tokens，不得散写魔法值
 - **保真度口径**：截图是参照非像素复刻——结构对齐、风格借鉴；M3 打磨时按截图
