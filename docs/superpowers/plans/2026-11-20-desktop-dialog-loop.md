@@ -5066,9 +5066,12 @@ Expected: `1 passed`（无需 `playwright install`——`electron` 不是合法�
 - [ ] **Step 5: Commit**
 
 ```bash
-git add desktop/tests/e2e desktop/playwright.config.ts desktop/package.json
+git add desktop/tests/e2e desktop/playwright.config.ts desktop/package.json desktop/pnpm-lock.yaml
 git commit -m "feat(v0.19): Playwright Electron E2E smoke (out-of-process fake LLM, env four-line defense)" -m "Co-Authored-By: Claude <noreply@anthropic.com>"
 ```
+
+（`pnpm-lock.yaml` 必须入 add 清单：装 `@playwright/test` 会改锁文件，
+漏 add 即脏工作树——执行期修正；该锁文件自 scaffold 起入库 8997621。）
 
 ### Task 19: 全链路收尾（三套回归 + 零改动证明 + 挂账落档）
 
@@ -5084,7 +5087,7 @@ test_v18_desktop_api.py：Task 1-6 累计 2+2+5+4+5+3）
 - [ ] **Step 2: vitest 全量**
 
 Run: `cd desktop && pnpm vitest run`
-Expected: 61 PASS
+Expected: 80 PASS（sidecar 12 + url-gate 12 + gate 4 + stores 4 + applyEvent 21 + client 5 + sse 3 + components 8 + Composer 6 + ChatApp 5；执行期修正——计划写作时预估 61，T15/16/17 三任务落地后实为 80）
 
 - [ ] **Step 3: E2E 冒烟**
 
@@ -5122,6 +5125,10 @@ keyword-only 带默认值，CLI 调用点签名不变）。
 4. **M2 批挂账**：多会话 / 右侧面板 / Minimap / WorkBuddy 视觉精修 /
    拖拽选文件（`webUtils.getPathForFile` 经 preload 暴露，chunk 4 头
    决策砍除留痕）/ 打包形态（electron-builder）——spec §7 后续批次清单
+5. **评审挂账全集落档**：本批 19 任务两段评审累计挂账 ①-㊳（维护于
+   .tmp/v019_ledger.md，含 [open]/[done]/[钉死]/[观察] 状态与 live 验收
+   留意项⑦/㉟）——逐条落进交付文档：销账项一行简记，开放项保留位置
+   与修法指针
 
 - [ ] **Step 6: Commit**
 
