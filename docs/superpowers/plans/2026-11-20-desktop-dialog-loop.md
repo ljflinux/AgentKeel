@@ -968,7 +968,7 @@ import type { Plugin } from 'vite'
 const stripCspMetaInDev = (): Plugin => ({
   name: 'strip-csp-meta-in-dev',
   transformIndexHtml(html, ctx) {
-    if (ctx.command !== 'serve') return html
+    if (!ctx.server) return html
     return html.replace(
       /<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i,
       '<!-- CSP 由 dev 响应头注入（宽松值）；生产 build 保留 meta 严格值 -->'
