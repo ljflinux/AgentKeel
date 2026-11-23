@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { SidecarManager } from './sidecar'
+import { externalOpenable, isLocalUrl } from './url-gate'
 import type { SidecarStatus } from '../shared/types'
 
 const isDev = !!process.env.ELECTRON_RENDERER_URL // electron-vite 约定
@@ -11,8 +12,18 @@ let win: BrowserWindow | null = null
 let manager: SidecarManager | null = null
 let quitting = false
 
+/** 系统浏览器外抛门（评审 I1/M4）：仅 http/https——file: UNC、ms-msdt:、
+ *  search-ms: 等一律静默丢弃；Windows 无协议处理器时 openExternal 会
+ *  reject，catch 吞掉防 unhandled rejection。 */
+function openExternally(url: string): void {
+  if (!externalOpenable(url)) return
+  void shell.openExternal(url).catch(() => {})
+}
+
 function createWindow(): void {
-  win = new BrowserWindow({
+  // 闭包持有局部 w（评审 M2）：closed 时若模块级 win 仍指向本实例才置
+  // null——不再捕获可能已陈旧的模块引用
+  const w = new BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 900,
@@ -26,37 +37,38 @@ function createWindow(): void {
       nodeIntegration: false
     }
   })
+  win = w
 
-  // 外链导航门（spec §3.3）：LLM 回答带 URL 是常态，链接点击不得让窗口
-  // 导航到远程内容——新窗口一律拒、非本地导航一律交系统浏览器
-  const isLocalUrl = (u: string): boolean =>
-    u.startsWith('file:') ||
-    u.startsWith('http://127.0.0.1:') ||
-    u.startsWith('http://localhost:5173')
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+  // 外链导航门（spec §3.3 + 评审 C1）：LLM 回答带 URL 是常态，链接点击
+  // 不得让窗口导航到远程内容。判本地用 url-gate 的 URL 解析（hostname
+  // 严格相等，userinfo 注入/前缀串骗不过 startsWith）。新窗口一律拒：
+  // 本地链接静默 deny；非本地交系统浏览器后 deny
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (!isLocalUrl(url)) openExternally(url)
     return { action: 'deny' }
   })
-  win.webContents.on('will-navigate', (e, url) => {
+  w.webContents.on('will-navigate', (e, url) => {
     if (!isLocalUrl(url)) {
       e.preventDefault()
-      void shell.openExternal(url)
+      openExternally(url)
     }
   })
 
   if (isDev && DEV_URL) {
-    win.loadURL(DEV_URL)
+    w.loadURL(DEV_URL)
   } else {
-    win.loadFile(join(__dirname, '../renderer/index.html'))
+    w.loadFile(join(__dirname, '../renderer/index.html'))
   }
   // 时序缝防护（评审 I3）：sidecar 起得快时 ready 推送可能早于页面 load
   // 完成——did-finish-load 补发一次；renderer mount 侧另有 getStatus 主动
   // 拉初值，两道互补（补发缺帧场景由 getStatus 兜住）
-  win.webContents.on('did-finish-load', () => {
-    if (lastStatus) win?.webContents.send('sidecar:status', lastStatus)
+  w.webContents.on('did-finish-load', () => {
+    if (lastStatus && win && !win.isDestroyed()) {
+      win.webContents.send('sidecar:status', lastStatus)
+    }
   })
-  win.on('closed', () => {
-    win = null
+  w.on('closed', () => {
+    if (win === w) win = null
   })
 }
 
@@ -83,7 +95,7 @@ let lastStatus: SidecarStatus | null = null
 
 function pushStatus(s: SidecarStatus): void {
   lastStatus = s
-  win?.webContents.send('sidecar:status', s)
+  if (win && !win.isDestroyed()) win.webContents.send('sidecar:status', s) // 评审 M1
 }
 
 app.whenReady().then(async () => {
@@ -112,7 +124,7 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('dialog:pickFiles', async () => {
-    if (!win) return []
+    if (!win || win.isDestroyed()) return [] // 评审 M1：销毁后调用其方法会抛
     const r = await dialog.showOpenDialog(win, {
       properties: ['openFile', 'multiSelections'],
       filters: [

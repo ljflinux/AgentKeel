@@ -900,7 +900,8 @@ Run: `PYTHONUTF8=1 python main.py --web`（另开终端，浏览器开 `http://1
   时摘 meta、build 时保留，两套值都钉死在代码里
 - **preload 极小面钉死为四件**：`pickFiles()` / `getStatus()` / `onSidecar(cb)`
   / `retrySidecar()`（spec §3.3「pickFiles() 等极小面」；系统边框，无窗口控制
-  面。getStatus 是时序兜底——推送与 renderer effect 注册之间的缝，评审 I3）
+  面。getStatus 是时序兜底——推送与 renderer effect 注册之间的缝，评审 I3。
+  onSidecar 返回退订函数（评审修复 I2）——effect cleanup 调用，防重复订阅）
 - **运行时探测前置**：spawn 主进程前先 `python --version` 探测（spec §3.2 六点
   之第 5 点）——探测失败立即错误屏，不等 60s 就绪超时；spawn ENOENT 经
   child 'error' 事件即时失败（无监听者即 uncaught exception，评审 I2）
@@ -1535,7 +1536,8 @@ export interface SidecarStatus {
 export interface DesktopApi {
   pickFiles(): Promise<string[]>
   getStatus(): Promise<SidecarStatus | null>
-  onSidecar(cb: (s: SidecarStatus) => void): void
+  /** 订阅 sidecar 状态推送；返回退订函数（effect cleanup 调用，防重复订阅） */
+  onSidecar(cb: (s: SidecarStatus) => void): () => void
   retrySidecar(): Promise<void>
 }
 ```
@@ -1803,19 +1805,147 @@ git commit -m "feat(v0.19): SidecarManager (spawn env, readiness probe, taskkill
 
 ### Task 10: 主进程真身——窗口 + 安全基线 + IPC + 生命周期
 
-spec §3.2/§3.3。整文件替换 Task 8 占位。
+spec §3.2/§3.3。整文件替换 Task 8 占位。（复审修复 C1/I1/I2/M1/M2 已并入：
+导航门抽纯函数模块 `url-gate.ts`——URL 解析判本地，禁 startsWith 前缀匹配
+（userinfo 注入 `http://127.0.0.1:1@evil.example` 能伪造前缀、`localhost:51730`
+能命中 5173 前缀串）；openExternal 走 http/https 协议白名单；onSidecar 返回
+退订函数。M3（dev CSP 硬编码 5173，端口冲突时注入静默失效）落档不修。）
 
 **Files:**
+- Create: `desktop/src/main/url-gate.ts`（导航门纯函数，零 electron import 可直测）
 - Modify: `desktop/src/main/index.ts`（整文件替换）
 - Modify: `desktop/src/preload/index.ts`（整文件替换）
+- Test: `desktop/tests/url-gate.test.ts`
 
-- [ ] **Step 1: 实现 `desktop/src/main/index.ts`**
+- [ ] **Step 1: 写失败测试（url-gate 红态）**
+
+`desktop/tests/url-gate.test.ts`：
+
+```typescript
+import { describe, expect, it } from 'vitest'
+import { externalOpenable, isLocalUrl } from '../src/main/url-gate'
+
+// C1 评审修复的测试：导航门不得用 startsWith 前缀匹配判 URL——
+// userinfo 注入（http://127.0.0.1:1@evil.example）能伪造前缀、真实主机
+// 是远程站点；必须 new URL 解析后按 hostname 严格相等判本地。
+describe('isLocalUrl', () => {
+  it('拒绝 userinfo 注入：真实主机是 evil.example，不是 127.0.0.1', () => {
+    expect(isLocalUrl('http://127.0.0.1:1@evil.example/x')).toBe(false)
+  })
+
+  it('拒绝子域伪装：localhost.evil.example / 127.0.0.1.evil.example', () => {
+    expect(isLocalUrl('http://localhost.evil.example/')).toBe(false)
+    expect(isLocalUrl('http://127.0.0.1.evil.example/')).toBe(false)
+  })
+
+  it('放行合法 loopback 任意端口', () => {
+    expect(isLocalUrl('http://127.0.0.1:8321/api/state')).toBe(true)
+    expect(isLocalUrl('http://localhost:5173/')).toBe(true)
+    expect(isLocalUrl('http://localhost:51730/')).toBe(true) // 前缀串陷阱：非 5173 端口也是本地
+    expect(isLocalUrl('http://127.0.0.1')).toBe(true) // 缺省端口
+    expect(isLocalUrl('https://localhost/x')).toBe(true) // https 同判
+  })
+
+  it('scheme 大小写不敏感（URL 规范化兜底）', () => {
+    expect(isLocalUrl('HTTP://LOCALHOST:5173/x')).toBe(true)
+  })
+
+  it('放行 file:（钉死语义，含 UNC 形态——导航门只拦远程 http）', () => {
+    expect(isLocalUrl('file:///D:/repo/main.py')).toBe(true)
+    expect(isLocalUrl('file://evil-host/share')).toBe(true)
+  })
+
+  it('拒绝远程 http(s)', () => {
+    expect(isLocalUrl('https://example.com/')).toBe(false)
+    expect(isLocalUrl('http://evil.example/')).toBe(false)
+  })
+
+  it('拒绝非 http(s) scheme', () => {
+    expect(isLocalUrl('ms-msdt:msteams')).toBe(false)
+    expect(isLocalUrl('search-ms:query=x')).toBe(false)
+  })
+
+  it('畸形 URL 返回 false（catch 兜底，不抛）', () => {
+    expect(isLocalUrl('not a url')).toBe(false)
+    expect(isLocalUrl('http://[::1')).toBe(false)
+    expect(isLocalUrl('')).toBe(false)
+  })
+})
+
+describe('externalOpenable', () => {
+  it('仅 http/https 放行', () => {
+    expect(externalOpenable('https://example.com/')).toBe(true)
+    expect(externalOpenable('http://127.0.0.1:1@evil.example/x')).toBe(true) // 凭据注入在系统浏览器地址栏暴露真实主机，可外抛
+  })
+
+  it('拒绝 handler 劫持向量：ms-msdt: / search-ms:', () => {
+    expect(externalOpenable('ms-msdt:msteams')).toBe(false)
+    expect(externalOpenable('search-ms:query=x')).toBe(false)
+  })
+
+  it('拒绝 file:（UNC 形态 file://host/share 不得交系统浏览器）', () => {
+    expect(externalOpenable('file:///D:/repo/main.py')).toBe(false)
+    expect(externalOpenable('file://evil-host/share')).toBe(false)
+  })
+
+  it('畸形 URL 返回 false（catch 兜底，不抛）', () => {
+    expect(externalOpenable('not a url')).toBe(false)
+    expect(externalOpenable('')).toBe(false)
+  })
+})
+```
+
+- [ ] **Step 2: 跑红 + 实现**
+
+红态口径：对**旧 startsWith 语义**实现跑测试证 FAIL——把原 Task 10 围栏里
+`isLocalUrl` 的三行 startsWith 逻辑临时置入 `url-gate.ts`（externalOpenable 桩
+`return true`），跑 `pnpm test`：6 用例 FAIL（userinfo 注入 true≠false、
+https://localhost false≠true、大写 scheme false≠true、ms-msdt/file/畸形 URL
+三处 true≠false），sidecar 12 用例不受影响。随后整文件替换为：
+
+`desktop/src/main/url-gate.ts`：
+
+```typescript
+/** URL 导航门纯函数（评审 C1 修复）：零 electron import——vitest 可直测。
+ *  禁用 startsWith 前缀匹配：`http://127.0.0.1:1@evil.example/x` 的真实
+ *  主机是 evil.example，前缀串（localhost:51730）也能伪装命中 5173。
+ *  语义钉死：
+ *  - isLocalUrl：file: 放行；http/https 且 hostname 严格等于 127.0.0.1 或
+ *    localhost（任意端口）放行；解析失败一律 false。
+ *  - externalOpenable：仅 http/https 放行——挡 file: UNC、ms-msdt:、
+ *    search-ms: 等 handler 劫持 / 凭据泄漏向量。 */
+
+function parse(u: string): URL | null {
+  try {
+    return new URL(u)
+  } catch {
+    return null
+  }
+}
+
+export function isLocalUrl(u: string): boolean {
+  const parsed = parse(u)
+  if (!parsed) return false
+  if (parsed.protocol === 'file:') return true
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'
+}
+
+export function externalOpenable(u: string): boolean {
+  const parsed = parse(u)
+  if (!parsed) return false
+  return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+}
+```
+
+- [ ] **Step 3: 实现 `desktop/src/main/index.ts`**
 
 ```typescript
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { SidecarManager } from './sidecar'
+import { externalOpenable, isLocalUrl } from './url-gate'
 import type { SidecarStatus } from '../shared/types'
 
 const isDev = !!process.env.ELECTRON_RENDERER_URL // electron-vite 约定
@@ -1825,8 +1955,18 @@ let win: BrowserWindow | null = null
 let manager: SidecarManager | null = null
 let quitting = false
 
+/** 系统浏览器外抛门（评审 I1/M4）：仅 http/https——file: UNC、ms-msdt:、
+ *  search-ms: 等一律静默丢弃；Windows 无协议处理器时 openExternal 会
+ *  reject，catch 吞掉防 unhandled rejection。 */
+function openExternally(url: string): void {
+  if (!externalOpenable(url)) return
+  void shell.openExternal(url).catch(() => {})
+}
+
 function createWindow(): void {
-  win = new BrowserWindow({
+  // 闭包持有局部 w（评审 M2）：closed 时若模块级 win 仍指向本实例才置
+  // null——不再捕获可能已陈旧的模块引用
+  const w = new BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 900,
@@ -1840,37 +1980,38 @@ function createWindow(): void {
       nodeIntegration: false
     }
   })
+  win = w
 
-  // 外链导航门（spec §3.3）：LLM 回答带 URL 是常态，链接点击不得让窗口
-  // 导航到远程内容——新窗口一律拒、非本地导航一律交系统浏览器
-  const isLocalUrl = (u: string): boolean =>
-    u.startsWith('file:') ||
-    u.startsWith('http://127.0.0.1:') ||
-    u.startsWith('http://localhost:5173')
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+  // 外链导航门（spec §3.3 + 评审 C1）：LLM 回答带 URL 是常态，链接点击
+  // 不得让窗口导航到远程内容。判本地用 url-gate 的 URL 解析（hostname
+  // 严格相等，userinfo 注入/前缀串骗不过 startsWith）。新窗口一律拒：
+  // 本地链接静默 deny；非本地交系统浏览器后 deny
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (!isLocalUrl(url)) openExternally(url)
     return { action: 'deny' }
   })
-  win.webContents.on('will-navigate', (e, url) => {
+  w.webContents.on('will-navigate', (e, url) => {
     if (!isLocalUrl(url)) {
       e.preventDefault()
-      void shell.openExternal(url)
+      openExternally(url)
     }
   })
 
   if (isDev && DEV_URL) {
-    win.loadURL(DEV_URL)
+    w.loadURL(DEV_URL)
   } else {
-    win.loadFile(join(__dirname, '../renderer/index.html'))
+    w.loadFile(join(__dirname, '../renderer/index.html'))
   }
   // 时序缝防护（评审 I3）：sidecar 起得快时 ready 推送可能早于页面 load
   // 完成——did-finish-load 补发一次；renderer mount 侧另有 getStatus 主动
   // 拉初值，两道互补（补发缺帧场景由 getStatus 兜住）
-  win.webContents.on('did-finish-load', () => {
-    if (lastStatus) win?.webContents.send('sidecar:status', lastStatus)
+  w.webContents.on('did-finish-load', () => {
+    if (lastStatus && win && !win.isDestroyed()) {
+      win.webContents.send('sidecar:status', lastStatus)
+    }
   })
-  win.on('closed', () => {
-    win = null
+  w.on('closed', () => {
+    if (win === w) win = null
   })
 }
 
@@ -1897,7 +2038,7 @@ let lastStatus: SidecarStatus | null = null
 
 function pushStatus(s: SidecarStatus): void {
   lastStatus = s
-  win?.webContents.send('sidecar:status', s)
+  if (win && !win.isDestroyed()) win.webContents.send('sidecar:status', s) // 评审 M1
 }
 
 app.whenReady().then(async () => {
@@ -1926,7 +2067,7 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('dialog:pickFiles', async () => {
-    if (!win) return []
+    if (!win || win.isDestroyed()) return [] // 评审 M1：销毁后调用其方法会抛
     const r = await dialog.showOpenDialog(win, {
       properties: ['openFile', 'multiSelections'],
       filters: [
@@ -1962,18 +2103,24 @@ app.on('before-quit', (e) => {
 })
 ```
 
-- [ ] **Step 2: 实现 `desktop/src/preload/index.ts`（真身替换空占位）**
+- [ ] **Step 4: 实现 `desktop/src/preload/index.ts`（真身替换空占位）**
 
 ```typescript
 import { contextBridge, ipcRenderer } from 'electron'
-import type { DesktopApi } from '../shared/types'
+import type { IpcRendererEvent } from 'electron'
+import type { DesktopApi, SidecarStatus } from '../shared/types'
 
 // 实现共享的 DesktopApi 接口——形状单一事实源在 shared/types.ts
 const api: DesktopApi = {
   pickFiles: (): Promise<string[]> => ipcRenderer.invoke('dialog:pickFiles'),
   getStatus: () => ipcRenderer.invoke('sidecar:status:get'),
-  onSidecar: (cb): void => {
-    ipcRenderer.on('sidecar:status', (_e, s) => cb(s))
+  // 包一层具名 listener 才能退订（评审 I2）：裸 on 的匿名回调无法 off
+  onSidecar: (cb): (() => void) => {
+    const wrapped = (_e: IpcRendererEvent, s: SidecarStatus): void => cb(s)
+    ipcRenderer.on('sidecar:status', wrapped)
+    return () => {
+      ipcRenderer.off('sidecar:status', wrapped)
+    }
   },
   retrySidecar: (): Promise<void> => ipcRenderer.invoke('sidecar:retry')
 }
@@ -1981,17 +2128,24 @@ const api: DesktopApi = {
 contextBridge.exposeInMainWorld('api', api)
 ```
 
-- [ ] **Step 3: 验证**
+- [ ] **Step 5: 验证**
+
+Run: `pnpm test`（sidecar 12 + url-gate 12）
+Expected: 24 PASS
 
 Run: `pnpm build && pnpm typecheck`
 Expected: 三入口编译通过、TS 零错误（此时窗口逻辑已完整但未人工目检——目检归 Task 11 收尾）
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add desktop/src/main/index.ts desktop/src/preload/index.ts
+git add desktop/src/main/url-gate.ts desktop/tests/url-gate.test.ts desktop/src/main/index.ts desktop/src/preload/index.ts
 git commit -m "feat(v0.19): main window with security baseline (CSP/nav gate/sandbox), preload api, sidecar wiring" -m "Co-Authored-By: Claude <noreply@anthropic.com>"
 ```
+
+（实际执行历史：主体提交 feat(v0.19) main+preload 两文件；复审修复批再落
+fix(v0.19)——url-gate 两文件 + index/preload 终稿 + types.ts 契约 + 本节围栏
+同步。终稿以本节围栏为准。）
 
 ### Task 11: renderer SidecarGate 占位门面 + Chunk 2 收尾
 
@@ -2025,8 +2179,10 @@ function stubApi(
   window.api = {
     pickFiles: vi.fn(async () => []),
     getStatus: vi.fn(getStatus),
-    onSidecar: (cb: Listener) => {
+    // 契约要求返回退订函数（评审修复 I2）——桩给 no-op 即可（单测不测退订）
+    onSidecar: (cb: Listener): (() => void) => {
       listeners.push(cb)
+      return () => {}
     },
     retrySidecar
   } as DesktopApi
@@ -2115,13 +2271,15 @@ export function SidecarGate({
   useEffect(() => {
     let alive = true
     // 推送可能早于本 effect 注册（主进程 did-finish-load 补发也追不上
-    // React effect 时序）——mount 先拉一次初值兜底（评审 I3），再订推送
+    // React effect 时序）——mount 先拉一次初值兜底（评审 I3），再订推送；
+    // onSidecar 契约返回退订函数（评审修复 I2），cleanup 调用防重复订阅
     void window.api.getStatus().then((s) => {
       if (alive && s) setStatus(s)
     })
-    window.api.onSidecar(setStatus)
+    const unsubscribe = window.api.onSidecar(setStatus)
     return () => {
       alive = false
+      unsubscribe()
     }
   }, [])
 
@@ -3877,7 +4035,8 @@ beforeEach(() => {
   window.api = {
     pickFiles: vi.fn(async () => []),
     getStatus: vi.fn(async () => null),
-    onSidecar: (_cb: (s: SidecarStatus) => void) => {},
+    // 契约要求返回退订函数（评审修复 I2）——桩给 no-op 即可
+    onSidecar: (_cb: (s: SidecarStatus) => void): (() => void) => () => {},
     retrySidecar: vi.fn(async () => {})
   } as DesktopApi
 })

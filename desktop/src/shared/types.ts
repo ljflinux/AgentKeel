@@ -14,6 +14,7 @@ export interface SidecarStatus {
 export interface DesktopApi {
   pickFiles(): Promise<string[]>
   getStatus(): Promise<SidecarStatus | null>
-  onSidecar(cb: (s: SidecarStatus) => void): void
+  /** 订阅 sidecar 状态推送；返回退订函数（effect cleanup 调用，防重复订阅） */
+  onSidecar(cb: (s: SidecarStatus) => void): () => void
   retrySidecar(): Promise<void>
 }
