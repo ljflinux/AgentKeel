@@ -2164,7 +2164,7 @@ fix(v0.19)——url-gate 两文件 + index/preload 终稿 + types.ts 契约 + �
 
 ```tsx
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { DesktopApi, SidecarStatus } from '../../../shared/types'
 import { SidecarGate } from './SidecarGate'
@@ -2187,7 +2187,8 @@ function stubApi(
     retrySidecar
   } as DesktopApi
   return {
-    emit: (s: SidecarStatus) => listeners.forEach((cb) => cb(s)),
+    // React 19 自动批处理下 emit 需包 act，同步断言才可见（执行期实测修订）
+    emit: (s: SidecarStatus) => act(() => { listeners.forEach((cb) => cb(s)) }),
     retrySidecar
   }
 }
@@ -2231,6 +2232,9 @@ describe('SidecarGate', () => {
 })
 ```
 
+（执行期修订：React 19 自动批处理下 emit 需包 act，同步断言才可见——
+stubApi 的 emit 行与顶部 import 行已随实际测试文件同步。）
+
 - [ ] **Step 2: 跑红**
 
 Run: `cd desktop && pnpm vitest run src/renderer/src/components/SidecarGate.test.tsx`
@@ -2243,7 +2247,7 @@ DesktopApi 从 shared 拿，renderer project 不反向拉 preload）：
 
 ```typescript
 /// <reference types="vite/client" />
-import type { DesktopApi } from '../../../shared/types'
+import type { DesktopApi } from '../../shared/types'
 
 declare global {
   interface Window {
@@ -2251,6 +2255,9 @@ declare global {
   }
 }
 ```
+
+（执行期修订：import 路径按 renderer/src 起算两级——env.d.ts 在 src/renderer/src 层，
+不在 components/ 层；`../../../` 会越出到 desktop 根且被 skipLibCheck 静默吞掉。）
 
 `desktop/src/renderer/src/components/SidecarGate.tsx`：
 
@@ -2316,8 +2323,8 @@ export default function App() {
 
 - [ ] **Step 4: 跑绿 + 构建链全验证**
 
-Run: `pnpm vitest run`（全量：sidecar 7 + gate 4）
-Expected: 11 PASS
+Run: `pnpm vitest run`（全量：sidecar 12 + url-gate 12 + gate 4）
+Expected: 28 PASS
 
 Run: `pnpm build && pnpm typecheck`
 Expected: 零错误
