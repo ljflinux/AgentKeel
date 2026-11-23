@@ -3525,8 +3525,8 @@ export function connectEvents(
 
 - [ ] **Step 4: 跑绿 + Chunk 3 收尾全验证**
 
-Run: `pnpm vitest run`（全量：sidecar 7 + gate 4 + stores 4 + applyEvent 20 + client 5 + sse 3）
-Expected: 43 PASS
+Run: `pnpm vitest run`（全量：sidecar 12 + url-gate 12 + gate 4 + stores 4 + applyEvent 21 + client 5 + sse 3）
+Expected: 61 PASS
 
 Run: `pnpm build && pnpm typecheck`
 Expected: 零错误
