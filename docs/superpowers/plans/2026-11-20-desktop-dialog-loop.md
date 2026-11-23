@@ -4399,7 +4399,7 @@ sse.test.ts 内联桩同构——测试桩各自内联，DRY 让位可读性；�
 
 ```tsx
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import type { EventEnvelope } from '../../../shared/types'
 import { createAgentStore } from '../stores/agentStore'
 import { ChatApp } from './ChatApp'
@@ -4442,7 +4442,10 @@ const SNAP1 = {
 }
 const SNAP2 = { ...SNAP1, route_mode: 'react' }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 describe('ChatApp 装配', () => {
   it('mount：setSidecarPort 生效 + 初次 refreshState（徽章 + 历史重放）', async () => {
@@ -4538,6 +4541,9 @@ describe('ChatApp 装配', () => {
   })
 })
 ```
+
+（执行期修订：cleanup 缺陷同 Task 16 预裁决（挂账⑮），五用例四
+render 累积撞「范式 auto」徽章；suite 本地 cleanup，全局方案留收尾。）
 
 - [ ] **Step 2: 跑红**
 

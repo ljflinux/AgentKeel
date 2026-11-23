@@ -1,9 +1,11 @@
 import { SidecarGate } from './components/SidecarGate'
+import { ChatApp } from './components/ChatApp'
+import { useAgentStore } from './stores/agentStore'
 
 export default function App() {
   return (
     <SidecarGate>
-      {(port) => <div className="app">AgentKeel :{port}（对话 UI 于下一 chunk 接入）</div>}
+      {(port) => <ChatApp store={useAgentStore} port={port} />}
     </SidecarGate>
   )
 }
