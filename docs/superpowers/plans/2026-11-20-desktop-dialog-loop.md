@@ -5007,7 +5007,7 @@ test.beforeAll(async () => {
       AGENTKEEL_WORKSPACE: workdir,
       AGENTKEEL_MCP_CONFIG: join(workdir, 'mcp.json'),
       AGENTKEEL_EXTENSIONS_DIR: join(workdir, 'empty_ext')
-    } as Record<string, string>
+    } as Record<string, string> // LaunchOptions.env 是 {[key:string]:string}（严格）——process.env 运行时值恒为 string，类型层收窄断言
   })
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
@@ -5040,7 +5040,8 @@ test('冒烟：窗口 → sidecar 就绪 → 对话一轮 → 假回答流式上
 `{ [key: string]: string }`（types.d.ts:24396），而 `NodeJS.ProcessEnv`
 值域含 `undefined`，同型断言不消除不兼容；改为 `as Record<string,
 string>`（运行时等价：`{...process.env}` 展开后值恒 string，且该类型
-可赋给 ProcessEnv 故断言合法）。）
+可赋给 ProcessEnv 故断言合法），并带行尾注释——spec 评审裁决：注释有
+后人价值予吸收，围栏行已更新至与落盘代码字节一致。）
 
 - [ ] **Step 3: 装依赖 + 接线命令**
 
