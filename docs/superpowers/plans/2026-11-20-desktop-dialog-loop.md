@@ -5007,7 +5007,7 @@ test.beforeAll(async () => {
       AGENTKEEL_WORKSPACE: workdir,
       AGENTKEEL_MCP_CONFIG: join(workdir, 'mcp.json'),
       AGENTKEEL_EXTENSIONS_DIR: join(workdir, 'empty_ext')
-    } as NodeJS.ProcessEnv
+    } as Record<string, string>
   })
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
@@ -5034,6 +5034,13 @@ test('冒烟：窗口 → sidecar 就绪 → 对话一轮 → 假回答流式上
   ).toBeVisible({ timeout: 30_000 })
 })
 ```
+
+（执行期修订：围栏原 `} as NodeJS.ProcessEnv` 在 playwright-core
+1.65.1 下 TS2322——`_electron.launch` 的 `LaunchOptions.env` 是严格
+`{ [key: string]: string }`（types.d.ts:24396），而 `NodeJS.ProcessEnv`
+值域含 `undefined`，同型断言不消除不兼容；改为 `as Record<string,
+string>`（运行时等价：`{...process.env}` 展开后值恒 string，且该类型
+可赋给 ProcessEnv 故断言合法）。）
 
 - [ ] **Step 3: 装依赖 + 接线命令**
 
