@@ -5108,8 +5108,11 @@ git commit -m "feat(v0.19): Playwright Electron E2E smoke (out-of-process fake L
 - [ ] **Step 1: Python 全套回归（桌面批增量不破坏既有 25 套）**
 
 Run（仓库根）: `PYTHONUTF8=1 python -m pytest tests/ -q`
-Expected: 全绿无失败；总用例数 = v0.18 基线 + 21（Chunk 1 增量全部在
-test_v18_desktop_api.py：Task 1-6 累计 2+2+5+4+5+3）
+Expected: 全绿无失败；总用例数 = v0.18 基线 361 + 24 = **385**（执行期修正
+——计划预估 +21 系写作口径：Task 4 实为 6（评审回环 +2 CORS/PNA 边界）、
+Task 5 实为 6（评审回环 +1 route_mode auto 用例），Task 1/2/3/6 = 2/2/5/3
+与预估一致；增量全部在 tests/test_v18_desktop_api.py，基线 361 系
+59e0204 worktree collect-only 实测）
 
 - [ ] **Step 2: vitest 全量**
 
@@ -5133,6 +5136,13 @@ router.py / tests/test_v18_web_offline.py 修改 + 新建
 tests/test_v18_desktop_api.py）+ docs + desktop/ 全新目录；人工审阅列表确认
 无 `commands.py` REPL 交互路径改动（run_turn 的 route_mode_override 是
 keyword-only 带默认值，CLI 调用点签名不变）。
+
+（执行期修正——窗口实际含 55 文件：desktop/ 全新 43 + Python 六 + 本计划
+文档 + **批窗口顺带的 v0.18 收尾 5 文件**。原因：BASE=939211d 的父
+59e0204，而 v0.18 收尾提交 adf9dd9/84e6800 落在计划文档提交之后——
+commands.py 仅 VERSION 一行（REPL 零改动人工审阅确认）、mcp.py
+CLIENT_INFO、两个测试版本 pin、gui-m1 计划 live 记录。核心断言不变：
+REPL 交互路径与 webapp/ 零改动。）
 
 - [ ] **Step 5: 挂账节写入计划文档**
 
