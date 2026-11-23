@@ -5168,4 +5168,195 @@ git commit -m "docs(v0.19): desktop batch closeout ledger (live acceptance, advi
 
 ## 挂账（不阻塞本批交付）
 
-（Task 19 Step 5 落笔处——live 验收清单、advisory、M2 批全集。）
+本节为 v0.19 PC Client 批（19 任务）交付时点的挂账全集，由 Task 19 收尾落档。
+四态标记沿用评审台账：[open] 待处理 / [done] 已销账 / [钉死] 文档化决策不再动 /
+[观察] live 验收或后续批次留意。编号 ①-㊹ 连续无断号（共 44 条）。
+
+### 一、live 验收清单（用户执行，需真实 key）
+
+自动化三套回归只覆盖离线与假 LLM 冒烟；以下需真实 GLM key 与人眼：
+
+1. **真实 key 全流程对话**：真 GLM 流式上屏 + thinking-hint 静默期观感（v0.18
+   同款占位在桌面端是否仍自然）
+2. **`pnpm build && pnpm start` 生产形态 PNA/CSP 实测**：file:// 生产 meta 下
+   SSE 直连 127.0.0.1 端口是否放行——Chunk 1 CORS+PNA 配置的真实 Electron 验证
+   （并纳 Task 11 Step 5 第 5 条：file:// 加载、CSP meta 生效，合并执行）
+3. **附件路径注入端到端**：真实文件经对话框选入 + format_message_with_attachments
+   生效可见（发出的 prompt 里出现路径清单）
+4. **真实 write 工具审批模态流**：ApprovalModal 弹出 → 批准/拒绝 → 工具卡落定
+5. **关窗收树目检**：直接点 × 关窗后任务管理器中 python（main.py --web）进程树
+   无残留（并纳 Task 11 Step 5 第 2/4 条：运行期任务管理器应见 python 子进程；
+   收树走 before-quit → taskkill /T /F）
+6. **dev 冒烟（来源 Task 11 Step 5 顺延，用户手动验收）**：`cd desktop && pnpm dev`
+   ——窗口应出现，短暂「正在启动 sidecar…」后进入对话区（含 `:端口` 字样）；
+   把仓库根 python 改名模拟无运行时，应见错误屏 + 重试按钮，主进程不崩
+   （验证 probeRuntime + ENOENT 监听）。若任一异常，回对应任务修（spawn env /
+   probeRuntime / 收树路径），其余视觉项留本清单终验
+7. **live 留意项（台账⑦/㉟）**：localhost DNS 异常、5173 被占 +1（⑦）；
+   首连空 UI 路径——refreshState 失败无自愈，若首连即失败 UI 持续空到下一置位
+   事件（㉟；SidecarGate 端口探测使失败窗口极窄，可顺带观察）
+
+### 二、VERSION bump
+
+随 M1 批挂账一并终裁（v0.18 批 #163）。注：本批两点 diff 里出现的
+commands.py / mcp.py 0.17→0.18 升版是 v0.18 收尾提交 adf9dd9 批中落地所致，
+非本批升版动作；下一次升版（v0.19）的时机归属 M1 批终裁。
+
+### 三、评审 advisory 挂账（第二批）
+
+1. **probeRuntime 无超时**：python wrapper 挂起 → gate 永停「正在启动」；包
+   3-5s 超时即可（sidecar.ts probe fetch，与㊷同形机制，第二批一并落）
+2. **sidecar 运行期崩溃主进程不感知**：exit 监听只在 start 窗口内活跃；随第
+   二批会话管理一并考虑
+3. **单实例锁**：chunk 2 头决策已记录取舍（未做，第二批视需要）
+
+### 四、M2 批挂账
+
+多会话 / 右侧面板 / Minimap / WorkBuddy 视觉精修 / 拖拽选文件
+（`webUtils.getPathForFile` 经 preload 暴露，chunk 4 头决策砍除留痕）/
+打包形态（electron-builder）——spec §7 后续批次清单。
+
+### 五、评审挂账全集（①-㊹）
+
+#### Chunk 1-3（v0.18 遗留 + 本批 Chunk 1-3）
+
+- ① [open] design-doc §3.3 补沙箱 iframe 向量（文档缺口，第二批补）
+- ② [done] 行档案归因——已销账
+- ③ [done] dev server host 验证——已销账
+- ④ [open] Chunk 5 E2E 应投 marker extension 实证 env 缝（现 smoke 走
+  fake_llm_server.py 直连，未过 marker extension 路径）
+- ⑤ [open] M2 thinking-hint 残留
+- ⑥ [open] v0.17 fetch MCP 冷启动超时
+- ⑦ [观察] T8 spec 边缘备注 ×2：localhost DNS 异常、5173 被占 +1 → live 留意
+  （已并入本节 live 清单第 7 条）
+- ⑧ [done] dev CSP 空窗——T10 落地时销账
+- ⑨ [done] T8→Task 14 api 层：base URL 127.0.0.1 字面 + ws:// 约束——围栏已
+  验证遵守，销账
+- ⑩ [open] vitest configLoader ESM/CJS 警告（Task 19 收尾复跑仍现：Vite
+  configLoader native 对 vitest.config.ts 按 CJS 加载的告警，功能无损）
+- ⑪ [open] T9 顺延 Minors：restart 组合测试 / probeRuntime 无超时 / types 判别联合
+- ⑫ [open] T10 M3：dev CSP 硬编码 5173
+- ⑬ [open] T10 可选 userinfo 测试变体（http://localhost:5173@evil.example）
+- ⑭ [钉死] file://evil-host/share UNC 窗内放行是文档化决策
+- ⑮ [open] RTL cleanup 全局方案：Composer.test.tsx 已用 suite 本地 cleanup
+  （Task 16）；components.test.tsx 仍无（文本唯一性设计）——全局
+  setupFiles/globals:true 决策留第二批裁决（本批已收尾，不再收口）
+- ⑯ [open] T11 Minors：A ready-无-port 防御分支注释 / B void 补 .catch / C
+  重试空窗无反馈+双击闪烁 / D 退订断言补测 / E as DesktopApi→satisfies /
+  F error 屏 role="alert"（Chunk 3/4 装配统一 live region）
+- ⑰ [open] T12 Minors：initialAgentState 工厂化（timeline/tools 容器共享引用，
+  消费方已实证全不可变）/ addAttachments 批内去重 Set 播种 / `?? p` 死分支
+  注释+尾分隔符空名 / uiStore 复位快照+replace / historyToTimeline+工厂隔离性
+  补测（搭后续 commit 顺车）
+- ⑱ [open] T13 Minors：M2 turn_error 无槽分支用例（ChatApp 第 5 用例已部分
+  覆盖该路径，applyEvent 级用例仍缺）/ M3 env.data ?? {} 入口归一 / M5 防御
+  分支覆盖三缺口 / M6 message_done 双扫描微效率 / M7 plan:[] vs null 下游区分
+  ——消费方实锤 ConversationView.tsx:64（plan:[] 渲染空「计划：」头卡），组件
+  守卫 `plan && plan.length > 0` 可选治标，治本 store 层区分（Task 15 M-a 并入
+  此条）/ M8 PlanStep 类型卫生
+- ⑲ [open] T14 Minors：M1 EVENT_TYPES 16 名遍历用例 / M2 getBaseUrl 空串
+  fail-fast / M3 approve 非 2xx「不抛」契约用例 / M4 onerror 重连抖动同值
+  re-render（观察）/ M5 同机信任不做运行时形状校验显式钉一处 / M6
+  approve/cancelTurn JSDoc 措辞修正
+
+#### Task 15（对话流组件五件，commit 0b07129）
+
+- ⑳ [open] T15 M-b：ConversationView useEffect 跟随分支无测试（defineProperty
+  生效后 setState 断言 scrollTop===1000，锁依赖数组回归）
+- ㉑ [open] T15 M-c：useEffect → useLayoutEffect（passive effect paint 后赋值，
+  流式高频下单帧跳动，理论性）
+- ㉒ [open] T15 M-d：ApprovalModal 决议期可重复点击（后端 webserver.py:362 409
+  幂等兜底；组件内 submitting state 可选，功能无损）
+- ㉓ [open] T15 S-a：ToolCard open 混合模式「勿改受控 onToggle」注释（依赖
+  React 同值不写 DOM 语义）
+- ㉔ [open] T15 S-b：索引 key append-only 前提注释（applyEvent 无中间插入路径）
+
+#### Task 16（Composer 三件套，commit 95f516c）
+
+- ㉕ [done] T16 评审 I-1（Important）：turn_error 后 turnOverride 残留 → 徽章
+  跨轮说谎。已修并销账：ChatApp SSE 回调 turn_error 特判 `turnOverride: null`
+  （commit 04f6e94）+ ChatApp.test 第 5 用例钉住；计划 Task 17 围栏已回写
+  （commit b4f171b）
+- ㉖ [观察] T16 M-1：turn_done → refreshState 在飞窗口内徽章短暂残留（M1 同
+  水位 webapp/index.html:250，一次 fetch RTT 量级）
+- ㉗ [open] void 调用 fetch reject 双落点（T17 评审扩写）：A=T16 Composer
+  `void cancelTurn()`（Composer.tsx:114）；B=T17 ChatApp
+  `void approve(reqId, d)`（ChatApp.tsx:87，质量评审 I-1，模态不清+无反馈后果
+  更重）——client.ts 契约把网络 reject 推调用方而两处调用方均 void →
+  unhandled rejection。水位=sidecar 死亡窗口整 app 可见断连 + SSE 恢复路径
+  存在 + 服务端 409 幂等兜底（webserver.py:362）。协调者裁决：单点修 B 不修
+  A 会制造「同一决策两调用点」不对称——按体系性修法收口（client 层 postTurn
+  形状映射联合或 safePost helper），第二批落
+- ㉘ [open] T16 M-3：Composer pickFiles().then(...) 无 .catch（reject 面极小：
+  preload ipcRenderer.invoke + 主进程销毁守卫返回 []；表现仅 console 告警+
+  附件不加）
+- ㉙ [open] T16 M-4：半 override（仅 routeMode 或仅 profile）无用例钉住
+  `ov.routeMode || ov.profile` 单边真与 TitleBar 按字段 mark 配套
+  （Composer.test.tsx 可顺带）
+- ㉚ [open] T16 M-5：停止键连点无防抖（webserver.py:369 非 busy 409 幂等兜底；
+  与㉒同水位，可合并记）
+- ㉛ [open] T16 S-1：Composer 按字段选择器订阅 uiStore（现全量订阅随
+  followBottom 重渲；组件小不报）
+- ㉜ [open] T16 S-2：Composer.tsx:27-28 与 25-26 双重判断冗余 + 值域注解
+  （auto/react/plan 非 falsy 字符串）
+
+#### Task 17（ChatApp 装配+styles，commit 04f6e94）
+
+- ㉝ [open] T17 M-1：needsRefresh 布尔信号可被在飞 refreshState 吞掉——在飞
+  期间第二置位事件到达（turn_done 后紧跟 resync/turn_interrupted，窗口≈一次
+  fetch RTT），在飞落地 `needsRefresh:false` 抹掉新信号且 effect 不再触发，
+  该轮重建永久丢失直到下一置位。M1 无此问题（每事件直接调 refreshState 无
+  旗标）——与 M1 第二处不同构。修法=needsRefresh 代数计数（applyEvent +1，
+  消费比对 generation）
+- ㉞ [open] T17 M-2：ChatApp.tsx:18 注释「M1 同构」不准——M1 有 historyLen
+  守卫（webapp/index.html:230，历史长度不变时跳过清空保护在飞流式 DOM），
+  桌面端无条件重放；turn 边界同构成立（历史必增长），「两个在飞 refreshState
+  交错且快照间有已应用帧」子场景桌面多抹一遍。修法=注释补一句钉水位（可搭
+  后续 commit 顺车），行为修复随重建去抖
+- ㉟ [open] T17 M-3：初次/消费 refreshState 均无失败处理（getState throw/
+  reject → unhandled rejection + 空 UI 徽章），且首连失败无自愈——
+  subscribe(None) 不重放不 resync（events.py:73-98）、EventSource 首连无
+  Last-Event-ID，SSE 恢复也不触发重建，空 UI 持续到下一置位事件。水位=M1
+  同位置更糟（refreshState().then(connect) 失败连 SSE 都不连），桌面严格优于
+  M1；SidecarGate 端口探测（sidecar.ts:145-168）使失败窗口极窄。修法=catch
+  后置 needsRefresh:true 自愈；live 验收可顺带观察空 UI 路径（已并入本节
+  live 清单第 7 条）
+- ㊱ [open] T17 S-1：ChatApp.test T1 URL 断言 `toContain(':49152')` 可一字符
+  强化为 `':49152/api/state'`（同时钉端口注入与 getState 路径）
+- ㊲ [open] T17 S-2：`[port, store]` port 变化重建分支无测试——SidecarGate
+  error→retry→新 port 的重连+setSidecarPort+二次 refreshState 链路五用例未
+  覆盖。当前结构下 error 屏先卸载 ChatApp，分支实为防御性冗余，优先级低；
+  可并入⑳ useEffect 分支测试家族
+- ㊳ [open] T17 S-3：port 变化瞬间 connected 假绿——close() 不触发 onerror，
+  旧连接关闭后 connected 残留 true 直至新连接 onopen（sse.ts:47-49 +
+  ChatApp.tsx:69）。实践中 port 变化必经 error 屏卸载，纯理论记录即可
+
+#### Task 18（E2E 冒烟，commit f2f7040 + 修复 882ad0f）
+
+- ㊴ [观察] T18 环境注记：electron@45 devDep 的 postinstall（下载 ~150MB
+  二进制）被 pnpm 构建审批跳过 → node_modules/electron 只有 JS 壳，此前
+  vitest/jsdom 与 electron-vite build 均不碰真二进制，E2E 是首个真启动时刻
+  （`electron.launch: Electron failed to install correctly`）。本机已补齐：
+  ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ 执行
+  node node_modules/electron/install.js（GitHub 源与 npmmirror.com/mirrors
+  前缀 fetch failed，CDN 前缀 200 OK）。CI/他人环境复现需同款补救；治本=
+  package.json `pnpm.onlyBuiltDependencies` 审批 electron
+- ㊵ [open] T18（spec 评审发现）：`test-results/` 不在 desktop/.gitignore 与根
+  .gitignore——每次 e2e 跑后生成（.last-run.json）造成未跟踪脏面（Task 19
+  收尾已按计划逐轮手删）；治本=desktop/.gitignore 增 `test-results/`（可搭
+  后续 commit 顺车）
+- ㊶ [open] T18 M-1：`fakeLlm.on('error')` 监听器 throw 的归宿是 unhandled
+  error 中断（runner workerProcessEntry.js:1380 注册 uncaughtException →
+  归账当前测试 + 停 worker），非注释声称的「beforeAll 确定失败点」形态；且
+  监听器常驻（afterAll kill 失败也走同路径）。修法=监听器改记录（spawnErr
+  变量），探活超时 throw 并入 spawnErr 信息形成唯一确定性失败点，注释同步
+- ㊷ [open] T18 M-2：probe fetch 无单次超时（无 AbortSignal）——「accept 但
+  不响应」型被抢端口致挂死走 120s hook 超时而非 ：51 文案的 10s 友好报错
+  （该文案只覆盖 ECONNREFUSED 形态）。修法=每轮
+  `signal: AbortSignal.timeout(1500)`
+- ㊸ [open] T18 S-1：可补 `await expect(page.getByText('❌')).toHaveCount(0)`
+  钉死 turn_error 收尾缝隙（❌ 前缀 applyEvent.ts:138；断言判别力从「busy
+  回落」升级为「busy 回落且非错误收尾」）
+- ㊹ [open] T18 S-2：fake_llm_server.py wfile 写循环包
+  `except (BrokenPipeError, ConnectionResetError): break`——客户端早断显式化
+  （当前 stdio:'ignore' 吞掉无害，日后排查去 ignore 会喷噪声）
