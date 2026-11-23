@@ -21,3 +21,4 @@ venv/
 .idea/
 # 记忆库（v0.7）
 data/
+.superpowers/
