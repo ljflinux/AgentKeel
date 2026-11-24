@@ -4283,7 +4283,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
   布局，此缺陷无自动化覆盖——验证=CSS 机制推理 + 下轮 live 实测）
 - live｜①版本显示未实现｜M3 需求
 - live｜③会话切换后列表顺序跳变（有意设计：webserver.py:179「最近使用排列
-  表首」+ :315 activate touch；用户反馈切换不应换序）｜M3 重审改稳定排序
+  表首」+ :192 activate touch；另 :315 turn 收尾 updated_at 刷新同样致跳变；
+  用户反馈切换不应换序）｜M3 重审改稳定排序
 - live｜⑦html 面板内为文本预览（spec §5.4 设计）+ 聊天链接外抛系统浏览器
   （spec §3.3 安全设计），用户期望渲染式预览｜M3 需求
 
