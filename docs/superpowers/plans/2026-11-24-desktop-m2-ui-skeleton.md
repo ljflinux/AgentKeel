@@ -4265,6 +4265,28 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 > 14 files、typecheck 零错、E2E 2 passed、零改动双式空；修复后基线
 > vitest 120（（四）已同步）。
 
+#### live 验收（v0.20）
+
+验收结论：检查 2/5/6/8/9 过；④② 缺陷已修复（447c836）；①③⑦ 见下各行处置
+（均为设计现状与用户期望的落差，非回归缺陷）。
+
+- live｜④流式回答跑到用户问题上面、答完跳回下面（turn_started SSE 帧先于
+  202 回包落位：Composer.tsx:48-59 乐观插入无条件追加末尾，用户气泡排到流式
+  槽之后；turn_done → refreshState 整包重建再「自愈」跳回——可见跳变）｜
+  **已修**（447c836：乐观插入改「插到末尾流式槽之前」，复用 applyEvent 导出的
+  lastStreamingIndex 保插入点单一事实源；+1 竞态回归测试，还原实验实证判别力）
+- live｜②长对话后输入框被推出视野、整页滚动而非三栏各自滚动（styles.css
+  .shell3 只声明 columns 未声明 grid-template-rows：单一隐式行按 auto 随内容
+  撑高 + grid item 默认 min-height:auto → .chat-col 撑破 100vh，三栏
+  overflow-y 的高度链断裂）｜**已修**（447c836：.shell3 加
+  grid-template-rows: minmax(0,1fr) + 三 grid item min-height:0。jsdom 不做
+  布局，此缺陷无自动化覆盖——验证=CSS 机制推理 + 下轮 live 实测）
+- live｜①版本显示未实现｜M3 需求
+- live｜③会话切换后列表顺序跳变（有意设计：webserver.py:179「最近使用排列
+  表首」+ :315 activate touch；用户反馈切换不应换序）｜M3 重审改稳定排序
+- live｜⑦html 面板内为文本预览（spec §5.4 设计）+ 聊天链接外抛系统浏览器
+  （spec §3.3 安全设计），用户期望渲染式预览｜M3 需求
+
 ### （四）执行期口径记录（固化，防后续批次误读）
 
 - E2E 统一口径：`cd desktop && pnpm run e2e`（= electron-vite build +
@@ -4281,4 +4303,5 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - 数字基线：本批收尾实测 pytest 428 passed / 1 skipped、vitest 119 passed /
   14 files、E2E 2 passed（计划预估总数已过时，红线=全绿，以实际为准）；
   终审 I-1 修复后基线 vitest 120 passed / 14 files（+1 回归测试，typecheck
-  零错、E2E 2 passed 不变）。
+  零错、E2E 2 passed 不变）；live 验收 ④ 竞态修复后再 +1 → 基线 vitest
+  121 passed / 14 files（typecheck 零错、E2E 2 passed 不变，447c836）。
