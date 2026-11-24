@@ -476,3 +476,13 @@ def test_build_state_assembly_env_overrides(web, monkeypatch, tmp_path):
     webserver.build_state()
     assert seen["mcp"] is None
     assert seen["ext"] is None   # None = spy 收到未带 directory 的调用
+
+
+# ── M2 批追加：会话落盘隔离（autouse，作用于本文件全部用例）────────
+@pytest.fixture(autouse=True)
+def _isolated_agent_workspace(tmp_path, monkeypatch):
+    """M2 起 build_state 尾部按 AGENT_WORKSPACE 解析会话落盘根。机器 .env
+    可能把它指向真实工作区（含历史会话档），哨兵用例读到外来 history
+    即假红；且测试产生的会话档不得写进真实目录。monkeypatch.setenv 先于
+    fixture 内 build_state 执行，load_dotenv(override=False) 不会覆盖。"""
+    monkeypatch.setenv("AGENT_WORKSPACE", str(tmp_path))

@@ -203,3 +203,232 @@ def test_atomic_write_survives_mid_write_fault(tmp_path, monkeypatch):
     assert store2.load_all() == []                           # 清扫 + 正常载入
     assert list(sdir.glob("*.tmp")) == []
     assert rec.session_id in store2.records
+
+
+# ── Task 3：AppState 重构 + 信封 session_id + 归属路由 ──────────────
+import threading
+import time
+
+import compaction
+import console
+import provider
+import subagent
+import tools
+import webserver
+
+fastapi = pytest.importorskip("fastapi")     # 先挡 fastapi 缺失，再 import webserver
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture()
+def web(monkeypatch, tmp_path):
+    """装配好的 AppState + TestClient（不含 uvicorn）。test_v18_web_offline
+    同款隔离纪律，另 AGENT_WORKSPACE 指向 tmp_path（会话落盘隔离）。
+    yield 三元组 (state, client, tmp_path)。"""
+    import mcp, extensions, commands
+    monkeypatch.setattr(mcp, "load_tools", lambda: [])
+    monkeypatch.setattr(extensions, "load_all", lambda **k: None)
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_MODEL", "fake")
+    # 置空而非 delenv（v18 同款注释）：init_profiles 内部 load_dotenv(override=False)，
+    # delenv 后 .env 的 LLM_PROFILES 被灌回走多档案路径；setenv("") 顶得住
+    monkeypatch.setenv("LLM_PROFILES", "")
+    monkeypatch.setenv("AGENT_WORKSPACE", str(tmp_path))   # 会话落盘隔离（M2）
+    saved_confirm = tools._interactive_confirm
+    saved_override = tools._approve_override
+    saved_hk = (compaction._hk_client, compaction._hk_cfg)
+    saved_profiles = (provider._PROFILES, provider._CURRENT)
+    saved_ctx = (subagent._client, subagent._cfg,
+                 subagent._max_iterations, subagent._session_id)
+
+    def _restore():
+        """全部手工还原收拢一处：setup 段抛异常也要跑（v18 同款）。"""
+        console.set_spinner_enabled(True)
+        tools.set_interactive_confirm(saved_confirm)
+        tools._approve_override = saved_override
+        assert (tools._interactive_confirm is None
+                and tools._approve_override is None)
+        compaction._hk_client, compaction._hk_cfg = saved_hk
+        provider._PROFILES, provider._CURRENT = saved_profiles
+        subagent._client, subagent._cfg, subagent._max_iterations, subagent._session_id = saved_ctx
+
+    try:
+        state = webserver.build_state()
+        assert provider.current_profile() == "default"   # 隔离保证自我执法
+        app = webserver.create_app(state)
+        client = TestClient(app)
+    except BaseException:
+        _restore()
+        raise
+    yield state, client, tmp_path
+    _restore()
+
+
+def _wait_subscribed(state, timeout=5.0):
+    """确定性等 SSE 订阅注册（bus._subscribers 非空），替代 sleep 猜测。"""
+    deadline = time.time() + timeout
+    while not state.bus._subscribers and time.time() < deadline:
+        time.sleep(0.01)
+
+
+def _collect_events(client, state, headers=None):
+    """后台线程 GET /api/events 全量缓冲；主线程确定性等订阅注册，
+    返回 (got 列表, 线程)。触发完事件后主线程对 state.bus._subscribers
+    逐个 close() 哨兵收尾，再 t.join(5.0) 后解析 got（v18 同款形态）。"""
+    got = []
+    def run():
+        r = client.get("/api/events", headers=headers)
+        for line in r.text.split("\n"):
+            if line.startswith("data: "):
+                got.append(json.loads(line[len("data: "):]))
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    _wait_subscribed(state)
+    return got, t
+
+
+def _wait_turn_over(state):
+    """确定性等 worker 收尾（busy 回 False = 事件已全部入队，v18 同款）。"""
+    deadline = time.time() + 2
+    while state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    assert state.busy is False
+
+
+def test_state_project_session_id_and_active(web):
+    state, client, _tmp = web
+    r = client.get("/api/state")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["session_id"] == state.active_id          # 十键：+session_id
+    assert body["busy"] is False
+    assert body["file_activity"] == []                    # +file_activity
+    assert "history" in body                              # 原九键全保留
+
+
+def test_envelope_injects_session_id(web, monkeypatch):
+    """16 事件信封统一带 session_id（spec §3.3，与 turn_id 同法）。"""
+    state, client, _tmp = web
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None, **kwargs):
+        emitter("message_delta", {"text": "你"})
+        emitter("message_done", {"text": "你好"})
+        return "你好", hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+    got, t = _collect_events(client, state)
+    r = client.post("/api/turn", json={"message": "你好"})
+    assert r.status_code == 202
+    _wait_turn_over(state)
+    for s in list(state.bus._subscribers):
+        s.close()
+    t.join(5.0)
+    live = [e for e in got if e["type"] != "resync"]
+    assert live, "应收到 turn 事件流"
+    for e in live:
+        assert e["data"]["session_id"] == state.active_id
+        assert e["data"]["turn_id"]                       # v0.19 语义不回归
+
+
+def test_turn_routes_to_requested_session(web, monkeypatch):
+    """POST /api/turn 带 session_id → turn 写入该会话档案（spec §4.2
+    turn 归属）；无参缺省=活跃（webapp 兼容形态）。判别力：活跃是 A、
+    请求指定 B——写入必须落 B 且 A 不动。"""
+    state, client, _tmp = web
+    rec_a = state.active
+    rec_b = state.store.create()
+    assert state.active_id == rec_a.session_id            # 前置：活跃仍是 A
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None, **kwargs):
+        return "reply-for-" + sid, hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+    r = client.post("/api/turn", json={"message": "你好",
+                                       "session_id": rec_b.session_id})
+    assert r.status_code == 202
+    _wait_turn_over(state)
+    assert rec_b.history == [
+        {"role": "user", "content": "你好"},
+        {"role": "assistant", "content": "reply-for-" + rec_b.session_id}]
+    assert rec_a.history == []                            # A 未被污染
+
+
+def test_turn_unknown_session_404(web):
+    state, client, _tmp = web
+    r = client.post("/api/turn", json={"message": "x", "session_id": "nope"})
+    assert r.status_code == 404
+
+
+def test_state_unknown_session_404(web):
+    state, client, _tmp = web
+    assert client.get("/api/state?session_id=nope").status_code == 404
+
+
+def test_file_activity_recorded_on_write_file_finish(web, monkeypatch):
+    """write_file 收尾 → file_activity 追加（spec §5.4：只记 write_file；
+    ok=False 的 deny 也记「试图变更」）。路径从 started 载荷按 call_index
+    接力——finished 载荷不带 arguments（react.py:312-318 实测）。"""
+    state, client, _tmp = web
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None, **kwargs):
+        emitter("tool_call_started", {"call_index": 1, "name": "write_file",
+                                      "arguments": {"path": "a.txt", "content": "x"}})
+        emitter("tool_call_finished", {"call_index": 1, "name": "write_file",
+                                       "ok": False, "duration_ms": 3,
+                                       "result": "用户拒绝"})
+        return "被拒", hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+    r = client.post("/api/turn", json={"message": "写个文件"})
+    assert r.status_code == 202
+    _wait_turn_over(state)
+    acts = state.active.file_activity
+    assert len(acts) == 1
+    assert acts[0]["name"] == "write_file"
+    assert acts[0]["path"] == "a.txt"                     # started 接力而来
+    assert acts[0]["ok"] is False                         # deny 也记
+
+
+def test_file_activity_diff_preview_stashed(web, monkeypatch):
+    """approval_requested 暂存 diff_preview → 同名 write_file 收尾条目
+    携带快照；read_file 收尾不入档（WRITE_TOOLS 只含 write_file）。"""
+    state, client, _tmp = web
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None, **kwargs):
+        emitter("approval_requested", {"req_id": "r1", "name": "write_file",
+                                       "arguments": {"path": "a.txt"},
+                                       "diff_preview": "--- a/x",
+                                       "description": "写文件"})
+        emitter("tool_call_started", {"call_index": 1, "name": "write_file",
+                                      "arguments": {"path": "a.txt", "content": "x"}})
+        emitter("tool_call_finished", {"call_index": 1, "name": "write_file",
+                                       "ok": True, "duration_ms": 3,
+                                       "result": "写入成功"})
+        emitter("tool_call_started", {"call_index": 2, "name": "read_file",
+                                      "arguments": {"path": "a.txt"}})
+        emitter("tool_call_finished", {"call_index": 2, "name": "read_file",
+                                       "ok": True, "duration_ms": 1,
+                                       "result": "文件内容……"})
+        return "完成", hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+    r = client.post("/api/turn", json={"message": "改完再读"})
+    assert r.status_code == 202
+    _wait_turn_over(state)
+    acts = state.active.file_activity
+    assert len(acts) == 1                                 # read_file 不入档
+    assert acts[0]["diff_preview"] == "--- a/x"           # 暂存取走
+
+
+def test_backward_compat_no_param_unchanged(web, monkeypatch):
+    """无参形态与 v0.19 逐项一致（spec §4.4 红线）。"""
+    state, client, _tmp = web
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None, **kwargs):
+        return "ok", hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+    r = client.get("/api/state")
+    assert r.status_code == 200
+    body = r.json()
+    for key in ("busy", "pending_approval", "history", "route_mode",
+                "profile", "cum_prompt", "cum_completion",
+                "route_modes", "available_profiles"):
+        assert key in body
+    r2 = client.post("/api/turn", json={"message": "hi"})   # 无 session_id
+    assert r2.status_code == 202

@@ -545,3 +545,13 @@ def test_webapp_has_thinking_placeholder():
     assert "thinking-hint" in html                     # 占位类名
     assert html.count("thinking-hint") >= 2            # CSS 规则 + 元素 class
     assert re.search(r"appendDelta[\s\S]{0,500}\bhint\b", html)  # 首 delta 清除
+
+
+# ── M2 批追加：会话落盘隔离（autouse，作用于本文件全部用例）────────
+@pytest.fixture(autouse=True)
+def _isolated_agent_workspace(tmp_path, monkeypatch):
+    """M2 起 build_state 尾部按 AGENT_WORKSPACE 解析会话落盘根。机器 .env
+    可能把它指向真实工作区（含历史会话档），哨兵用例读到外来 history
+    即假红；且测试产生的会话档不得写进真实目录。monkeypatch.setenv 先于
+    fixture 内 build_state 执行，load_dotenv(override=False) 不会覆盖。"""
+    monkeypatch.setenv("AGENT_WORKSPACE", str(tmp_path))

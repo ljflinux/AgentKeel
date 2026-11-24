@@ -8,6 +8,7 @@ WebConfirm）。turn 生命周期事件归本层，turn 内部事件归内核（
 """
 import json
 import os
+import sys
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -24,6 +25,7 @@ import router
 import subagent
 import tools
 from events import EventBus
+from session_store import SessionRecord, SessionStore, now_iso
 
 from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException, Request
@@ -33,6 +35,11 @@ from pathlib import Path
 
 WEB_HOST = "127.0.0.1"
 APP_DIR = Path(__file__).resolve().parent
+
+# spec §5.4：文件活动只记变更类工具。write_file 是唯一带路径参数的
+# 变更类工具（tools.py 工具面实测；bash 无路径参数不可归档）
+WRITE_TOOLS = {"write_file"}
+TITLE_MAX_CHARS = 24               # spec §4.2：首条用户消息前 24 字符
 
 
 def format_message_with_attachments(message: str,
@@ -51,20 +58,46 @@ def format_message_with_attachments(message: str,
 
 @dataclass
 class AppState:
-    """web 进程的会话状态（spec §3.3：进程内 history 是单一事实源）。"""
+    """web 进程运行态（M2 spec §3.1）：SessionRecord × N + turn 通道单份。
+
+    busy/busy_lock/cancel_flag/pending_confirm/current_emit 平铺在本对象
+    上——AppState 是进程级单份，它承载通道字段即「TurnChannel 单份」语义
+    （spec §3.1 右列）；绝不可复制进 SessionRecord（并发感染点）。
+    owner_session_id 标注当前 turn 归属会话（409 文案/列表徽章/信封注入）。"""
     bus: EventBus
-    history: list
-    session_id: str
     client: object = None
     cfg: object = None
     max_iter: int = 20
+    store: SessionStore = None          # SessionRecord × N + 落盘镜像
+    active_id: str = ""                 # 活跃会话指针（切换=换指针）
+    workspace: Path | None = None       # 会话落盘与 workspace 端点的根（Task 5 用）
     busy: bool = False
     busy_lock: threading.Lock = field(default_factory=threading.Lock)
     cancel_flag: threading.Event = field(default_factory=threading.Event)
     pending_confirm: object = None     # WebConfirm | None（审批单 pending）
     current_emit: object = None        # 当前 turn 的 emit 闭包（WebConfirm 用）
-    cum_prompt: int = 0
-    cum_completion: int = 0
+    owner_session_id: str = ""         # 当前 turn 归属会话 id
+
+    # ── v0.18/v0.19 兼容面：旧测试读单会话字段 → 委托活跃档案 ──
+    @property
+    def active(self) -> SessionRecord:
+        return self.store.records[self.active_id]
+
+    @property
+    def session_id(self) -> str:
+        return self.active_id
+
+    @property
+    def history(self) -> list:
+        return self.active.history
+
+    @property
+    def cum_prompt(self) -> int:
+        return self.active.cum_prompt
+
+    @property
+    def cum_completion(self) -> int:
+        return self.active.cum_completion
 
 
 class WebConfirm:
@@ -142,8 +175,13 @@ def build_state() -> AppState:
         memory.init_db()
     except Exception as e:
         print(f"[警告] 记忆库初始化失败（{e}），本会话记忆功能不可用。")
-    session_id = uuid.uuid4().hex[:8]
-    subagent.set_context(client, cfg, max_iter, session_id=session_id)
+    workspace = Path(os.getenv("AGENT_WORKSPACE")
+                     or Path(os.path.expanduser("~")))
+    store = SessionStore(workspace)
+    store.load_all()
+    active = store.latest() or store.create()   # 无档→首个空会话；有档→最新
+    subagent.set_context(client, cfg, max_iter,
+                         session_id=active.session_id)   # 启动时归属=活跃会话
     subagent.register()
     # 装配源 env 覆盖（E2E 隔离缝，spec §6 no-op 纪律兑现）：env 未设时
     # 两个 else 分支与原两行逐字节相同（连零参调用形态都同——既有
@@ -159,18 +197,20 @@ def build_state() -> AppState:
         mcp.load_tools(Path(mcp_cfg))
     else:
         mcp.load_tools()
-    state = AppState(bus=EventBus(), history=[], session_id=session_id,
-                     client=client, cfg=cfg, max_iter=max_iter)
+    state = AppState(bus=EventBus(), client=client, cfg=cfg, max_iter=max_iter,
+                     store=store, active_id=active.session_id,
+                     workspace=workspace)
     tools.set_interactive_confirm(WebConfirm(state))   # 审批模态注册进确认缝（spec §5.2）
     return state
 
 
-def _worker(state: AppState, message: str, turn_id: str, emit,
-            route_mode: str | None = None,
+def _worker(state: AppState, rec: SessionRecord, message: str, turn_id: str,
+            emit, route_mode: str | None = None,
             profile: str | None = None) -> None:
     """turn 生命周期（spec §3.2）：started/interrupted/error/done 归本层；
     内部事件由内核经 emit 上行。取消/失败判别以 cancel 标志位为准，
-    异常不跨层（spec §6）。"""
+    异常不跨层（spec §6）。rec 是准入时捕获的 owner 档案引用——写入直接
+    落档案（不走兼容面），UI 切换只动指针不影响本 turn 的归属。"""
     failed = []
     seen = []   # 可变 cell：message_done 是否流过（用途见 turn_done 分支的补发）
     def on_fail(reason):
@@ -187,15 +227,15 @@ def _worker(state: AppState, message: str, turn_id: str, emit,
             client, cfg = provider.profile_client_cfg(profile)   # 422 已挡未知名
             print(f"[turn {turn_id}] profile={profile}(override)")
         answer, new_history = kernel.run_turn(
-            message, client, cfg, state.session_id,
-            state.history, state.max_iter,
+            message, client, cfg, rec.session_id,
+            rec.history, state.max_iter,
             emitter=emit_tracked, cancel_check=state.cancel_flag.is_set,
             on_fail=on_fail, route_mode_override=route_mode)
         # 与 CLI REPL 同口径：压缩后的 history 无条件收（失败轮也收——
         # run_turn 失败路径返回的就是压缩后列表，REPL 无条件重绑保留；
         # 只成功才收会让 web 失败轮每轮重新摘要，即 run_turn docstring
         # 点名的口径缺陷）。问答对仅成功才并。
-        state.history = new_history + ([
+        rec.history = new_history + ([
             {"role": "user", "content": message},
             {"role": "assistant", "content": answer}] if answer is not None else [])
         if state.cancel_flag.is_set():
@@ -217,6 +257,13 @@ def _worker(state: AppState, message: str, turn_id: str, emit,
         # 才安全重绑 current_emit。
         state.current_emit = None
         state.busy = False
+        # turn 收尾落盘（spec §3.2 写入时机）。防御性 try：磁盘故障不得
+        # 把通道卡在 busy（busy 已清，档案下次收尾再补写）
+        rec.updated_at = now_iso()
+        try:
+            state.store.save(rec)
+        except OSError as e:
+            print(f"[警告] 会话档落盘失败（{e}）", file=sys.stderr)
 
 
 def create_app(state: AppState) -> FastAPI:
@@ -243,19 +290,31 @@ def create_app(state: AppState) -> FastAPI:
         return FileResponse(APP_DIR / "webapp" / "index.html")
 
     @app.get("/api/state")
-    def api_state():
+    def api_state(session_id: str | None = None):
+        rec = (state.store.records.get(session_id)
+               if session_id else state.active)
+        if rec is None:
+            raise HTTPException(404, "没有这个会话")
         c = state.pending_confirm      # 先取引用再判空——投影与决议同拍时防 None.snapshot()
-        pending = c.snapshot() if c is not None else None
+        # 审批单是全局单份。无参形态（webapp 兼容面）保持 v0.19 语义：
+        # pending_confirm 在即投影——v0.18 哨兵 test_approval_state_
+        # reprojection 在 busy==False 时直接经确认缝触发审批并断言投影
+        # 非空，busy/owner 门只用于 per-session 视图
+        mine = state.busy and state.owner_session_id == rec.session_id
+        pending = c.snapshot() if (c is not None
+                                   and (session_id is None or mine)) else None
         mode, _source, _warn = router.effective_route_mode()
-        return {"busy": state.busy,
+        return {"busy": mine,
                 "pending_approval": pending,
-                "history": list(state.history),
+                "history": list(rec.history),
                 "route_mode": mode,
                 "profile": provider.current_profile(),
-                "cum_prompt": state.cum_prompt,
-                "cum_completion": state.cum_completion,
+                "cum_prompt": rec.cum_prompt,
+                "cum_completion": rec.cum_completion,
                 "route_modes": list(router.ROUTE_MODES),
-                "available_profiles": provider.profile_names()}
+                "available_profiles": provider.profile_names(),
+                "session_id": rec.session_id,
+                "file_activity": list(rec.file_activity)}
 
     @app.get("/api/events")
     def api_events(request: Request):
@@ -308,19 +367,27 @@ def create_app(state: AppState) -> FastAPI:
         attachments: list[str] = []
         route_mode: str | None = None    # per-turn override（spec §4.2）
         profile: str | None = None       # per-turn override（spec §4.2）
+        session_id: str | None = None    # M2：缺省=活跃会话（webapp 兼容）
 
     @app.post("/api/turn", status_code=202)
     def api_turn(req: TurnRequest):
         if req.message.startswith("/"):
-            raise HTTPException(422, "web 输入暂不支持斜杠命令（挂账 M2）")
+            raise HTTPException(422, "web 输入暂不支持斜杠命令（挂账 M3）")
         if req.route_mode is not None and req.route_mode not in router.ROUTE_MODES:
             raise HTTPException(422, f"route_mode 只许 {'/'.join(router.ROUTE_MODES)}，收到 '{req.route_mode}'")
         if req.profile is not None and req.profile not in provider.profile_names():
             raise HTTPException(422, f"未知档案 '{req.profile}'（.env 的 LLM_PROFILES）")
+        rec = (state.store.records.get(req.session_id)
+               if req.session_id else state.active)
+        if rec is None:
+            raise HTTPException(404, "没有这个会话")
         with state.busy_lock:
             if state.busy:
-                raise HTTPException(409, "已有任务在执行")
+                owner = state.store.records.get(state.owner_session_id, rec)
+                raise HTTPException(
+                    409, f"会话「{owner.title}」有任务在执行")   # spec §5.3 文案
             state.busy = True
+            state.owner_session_id = rec.session_id
             # busy 与新旗同拍原子生效：api_cancel 锁内 fetch 时 busy=True
             # 蕴含旗必属当前 turn。若重绑留在锁外，「busy 读之后、旗 fetch
             # 之前」的缝隙里 worker A 收尾 + turn B 准入重绑，cancel 的 set
@@ -329,21 +396,58 @@ def create_app(state: AppState) -> FastAPI:
             # 重绑：worker finally 顺序纪律（先清 current_emit 再落
             # busy=False）保证准入时旧值已清，此处覆盖安全。
             state.cancel_flag = threading.Event()
+            # 内核侧归属绑定（spec §4.2）：subagent 档案/压缩 housekeeping
+            # 是模块级全局，单通道串行下按 turn 重绑 session_id 是安全且
+            # 必要的（否则切换后新 turn 的 subagent 档案仍标启动时会话）
+            subagent.set_context(state.client, state.cfg, state.max_iter,
+                                 session_id=rec.session_id)
+        # 标题生成（spec §4.2）：首条用户消息前 24 字符；「新会话」占位
+        # 才生成（改名归 M3，此后不覆盖）
+        if rec.title == "新会话" and req.message:
+            rec.title = req.message[:TITLE_MAX_CHARS]
         turn_id = uuid.uuid4().hex[:8]
 
+        # diff_preview 暂存（spec §5.4）：approval_requested 到 tool_call_
+        # finished 之间按工具名挂快照；收尾条目取走即清
+        pending_previews: dict[str, str] = {}
+        # started 参数接力（react.py:312-318 实测：finished 载荷不带
+        # arguments，路径只能从 started 载荷按 call_index 取回）
+        started_args: dict[int, dict] = {}
+
         def emit(type_, data):
-            if type_ == "budget_update":   # 累计投影（spec §8.1）：/api/state 徽章的持久值
-                state.cum_prompt += data.get("prompt") or 0
-                state.cum_completion += data.get("completion") or 0
-            state.bus.publish(type_, {**data, "turn_id": turn_id})
+            if type_ == "budget_update":   # 累计投影：写入 owner 档案
+                owner = state.store.records.get(state.owner_session_id)
+                if owner is not None:
+                    owner.cum_prompt += data.get("prompt") or 0
+                    owner.cum_completion += data.get("completion") or 0
+            elif type_ == "approval_requested":
+                pending_previews[str(data.get("name"))] = \
+                    str(data.get("diff_preview") or "")
+            elif type_ == "tool_call_started":
+                started_args[int(data.get("call_index") or 0)] = \
+                    dict(data.get("arguments") or {})
+            elif type_ == "tool_call_finished":
+                name = str(data.get("name"))
+                if name in WRITE_TOOLS:
+                    owner = state.store.records.get(state.owner_session_id)
+                    if owner is not None:
+                        args = started_args.pop(
+                            int(data.get("call_index") or 0), {})
+                        owner.record_activity({
+                            "ts": now_iso(), "name": name,
+                            "path": str(args.get("path", "")),
+                            "ok": bool(data.get("ok")),
+                            "diff_preview": pending_previews.pop(name, "")})
+            state.bus.publish(type_, {**data, "turn_id": turn_id,
+                                      "session_id": state.owner_session_id})
 
         state.current_emit = emit
         message = format_message_with_attachments(req.message, req.attachments)
         worker = threading.Thread(target=_worker, daemon=True,
-                                  args=(state, message, turn_id, emit,
+                                  args=(state, rec, message, turn_id, emit,
                                         req.route_mode, req.profile))
         worker.start()
-        return {"turn_id": turn_id}
+        return {"turn_id": turn_id, "session_id": rec.session_id}
 
     class DecisionRequest(BaseModel):
         decision: str
