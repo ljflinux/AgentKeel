@@ -606,7 +606,8 @@ def test_per_session_busy_projection(web, monkeypatch):
 
 def test_sessions_endpoints_concurrent_smoke(web, monkeypatch):
     """端点线程并发面冒烟：create/delete 与 GET /api/sessions 并发交错，
-    全程无 500（dict 迭代撕裂已被 snapshot 锁内快照挡住）。"""
+    全程无 500（锁内快照把迭代窗口收窄到副本拷贝；写侧 create/delete
+    同锁配合后，迭代与增删完整串行化）。"""
     state, client, _tmp = web
     errors = []
 

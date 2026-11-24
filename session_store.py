@@ -117,7 +117,10 @@ class SessionStore:
 
     def create(self, title: str = "新会话") -> SessionRecord:
         rec = SessionRecord(session_id=uuid.uuid4().hex[:8], title=title)
-        self.records[rec.session_id] = rec
+        with self._lock:                  # dict 变更与读侧（snapshot/latest）同锁
+            self.records[rec.session_id] = rec
+        # save 不进锁：threading.Lock 非重入，save() 内部持同一把锁，
+        # 裹进来即自死锁；锁只包 dict 变更。
         self.save(rec)                    # create 即落盘（写入时机：新建）
         return rec
 
@@ -135,7 +138,8 @@ class SessionStore:
         """删内存档案 + 删落盘文件（spec §3.2 写入时机：删除）。文件已
         不存在不算错（幂等）；OSError 口径与 load_all 的 tmp 清扫一致
         （Windows 下 AV/备份瞬时持锁致 PermissionError 是现实事件）。"""
-        self.records.pop(sid, None)
+        with self._lock:                  # dict 变更同锁；unlink 留锁外
+            self.records.pop(sid, None)
         f = self.dir / f"{sid}.json"
         try:
             f.unlink()
@@ -143,14 +147,15 @@ class SessionStore:
             pass
 
     def snapshot(self) -> list:
-        """锁内快照（端点遍历用：dict 迭代期间并发增删会炸
-        RuntimeError——snapshot 让迭代跑在稳定副本上）。"""
+        """锁内快照（端点遍历用）：锁把迭代窗口收窄到副本拷贝——迭代
+        本身跑在稳定副本上；写侧（create/delete）同锁配合后，迭代与
+        增删完整串行化。"""
         with self._lock:
             return list(self.records.values())
 
     def latest(self) -> SessionRecord | None:
         """updated_at 最新者（启动恢复活跃会话的依据，spec §3.2）。
-        锁内快照再 max：与 snapshot 同理，遍历面不吃并发增删。"""
+        锁内快照再 max：与 snapshot 同理，副本拷贝窗口与增删串行化。"""
         with self._lock:
             values = list(self.records.values())
         return max(values, key=lambda r: r.updated_at) if values else None
