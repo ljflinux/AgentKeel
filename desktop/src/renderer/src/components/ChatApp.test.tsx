@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { DesktopApi, EventEnvelope, SidecarStatus } from '../../../shared/types'
 import { createAgentStore } from '../stores/agentStore'
+import { createSessionStore } from '../stores/sessionStore'
 import { useUiStore } from '../stores/uiStore'
 import { ChatApp } from './ChatApp'
 
@@ -40,9 +41,29 @@ const SNAP1 = {
   cum_completion: 7,
   route_modes: ['auto', 'react', 'plan'],
   available_profiles: ['glm'],
-  pending_approval: null
+  pending_approval: null,
+  session_id: 's1',
+  file_activity: []
 }
 const SNAP2 = { ...SNAP1, route_mode: 'react' }
+
+const SESSIONS1 = {
+  sessions: [
+    { session_id: 's1', title: '会话 1', created_at: '', updated_at: '', busy: false }
+  ],
+  active_id: 's1'
+}
+
+/** M2 mount 同时打 /api/state 与 /api/sessions——按 URL 分流，
+ *  防止 SNAP 形状灌进 setSessions 崩掉 SessionList */
+function mockFetch(snap = SNAP1, sessions = SESSIONS1) {
+  return vi.fn(async (url: RequestInfo | URL) => {
+    const u = String(url)
+    if (u.endsWith('/api/sessions'))
+      return new Response(JSON.stringify(sessions), { status: 200 })
+    return new Response(JSON.stringify(snap), { status: 200 })
+  })
+}
 
 afterEach(() => {
   cleanup()
@@ -64,12 +85,10 @@ describe('ChatApp 装配', () => {
 
   it('mount：setSidecarPort 生效 + 初次 refreshState（徽章 + 历史重放）', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
-    const fetchMock = vi.fn(
-      async (_url: RequestInfo | URL) =>
-        new Response(JSON.stringify(SNAP1), { status: 200 })
-    )
+    const fetchMock = mockFetch()
     vi.stubGlobal('fetch', fetchMock)
-    render(<ChatApp store={createAgentStore()} port={49152} />)
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     expect(FakeEventSource.last!.closed).toBe(false)
     // baseUrl 生效的证据链：fetch URL 指向注入端口（getState 走 getBaseUrl）
@@ -82,11 +101,9 @@ describe('ChatApp 装配', () => {
 
   it('SSE 接线：message_delta → applyEvent → 流式气泡渲染', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(JSON.stringify(SNAP1), { status: 200 }))
-    )
-    render(<ChatApp store={createAgentStore()} port={49152} />)
+    vi.stubGlobal('fetch', mockFetch())
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     // emit 包 act：帧驱动 setState 同步落盘后再断言（testing-library 的
     // auto-act 只包 render/userEvent，不包裸事件回调）
@@ -103,12 +120,18 @@ describe('ChatApp 装配', () => {
 
   it('turn_done → needsRefresh 消费 → 二次 /api/state → 徽章更新', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify(SNAP1), { status: 200 }))
-      .mockResolvedValue(new Response(JSON.stringify(SNAP2), { status: 200 }))
+    let stateCalls = 0
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url)
+      if (u.endsWith('/api/sessions'))
+        return new Response(JSON.stringify(SESSIONS1), { status: 200 })
+      stateCalls += 1
+      return new Response(
+        JSON.stringify(stateCalls === 1 ? SNAP1 : SNAP2), { status: 200 })
+    })
     vi.stubGlobal('fetch', fetchMock)
-    render(<ChatApp store={createAgentStore()} port={49152} />)
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
     expect(await screen.findByText('范式 auto')).toBeTruthy()
     act(() => {
       FakeEventSource.last!.emit('turn_done', {
@@ -118,18 +141,16 @@ describe('ChatApp 装配', () => {
         data: {}
       })
     })
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(stateCalls).toBe(2))
     expect(await screen.findByText('范式 react')).toBeTruthy()
   })
 
   it('turn_error → turnOverride 归零（不走 refreshState 链，徽章标注同步终局）', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
-    const fetchMock = vi.fn(
-      async () => new Response(JSON.stringify(SNAP1), { status: 200 })
-    )
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', mockFetch())
     const store = createAgentStore()
-    render(<ChatApp store={store} port={49152} />)
+    render(<ChatApp store={store} sessionStore={createSessionStore()}
+                    port={49152} />)
     // 先等初次 refreshState 落地再置 override——否则 refreshState 会把它
     // 先洗成 null，断言失去判别力（测不出特判的有无）
     await screen.findByText('范式 auto')
@@ -147,11 +168,10 @@ describe('ChatApp 装配', () => {
 
   it('unmount：EventSource close（不泄漏连接）', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(JSON.stringify(SNAP1), { status: 200 }))
-    )
-    const { unmount } = render(<ChatApp store={createAgentStore()} port={49152} />)
+    vi.stubGlobal('fetch', mockFetch())
+    const { unmount } = render(
+      <ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+               port={49152} />)
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     unmount()
     expect(FakeEventSource.last!.closed).toBe(true)
@@ -159,12 +179,10 @@ describe('ChatApp 装配', () => {
 
   it('getToken 非空 → EventSource URL 带 ?token=（token 先于连接）', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(JSON.stringify(SNAP1), { status: 200 }))
-    )
+    vi.stubGlobal('fetch', mockFetch())
     vi.mocked(window.api.getToken).mockResolvedValue('t'.repeat(64))
-    render(<ChatApp store={createAgentStore()} port={49152} />)
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     expect(FakeEventSource.last!.url).toContain(`?token=${'t'.repeat(64)}`)
   })
@@ -176,21 +194,93 @@ describe('ChatApp 装配', () => {
       ...SNAP1,
       pending_approval: { req_id: 'r1', name: 'rm -rf', diff_preview: '- x' }
     }
-    // 按 URL 分流：/api/approve 返 409，/api/state 正常投影
+    // 按 URL 分流：/api/approve 返 409，/api/state 正常投影，
+    // /api/sessions 返快照（M2 mount 双初载都要喂）
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: RequestInfo | URL) => {
-        if (String(url).includes('/api/approve/')) {
+        const u = String(url)
+        if (u.endsWith('/api/sessions'))
+          return new Response(JSON.stringify(SESSIONS1), { status: 200 })
+        if (u.includes('/api/approve/')) {
           return new Response(JSON.stringify({ detail: 'conflict' }), { status: 409 })
         }
         return new Response(JSON.stringify(snap), { status: 200 })
       })
     )
-    render(<ChatApp store={createAgentStore()} port={49152} />)
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
     const user = userEvent.setup()
     // modal 随 refreshState 落 pendingApproval 后出现，「允许」name 完整
     // 匹配，不误中「本会话全允许」
     await user.click(await screen.findByRole('button', { name: '允许' }))
     expect(await screen.findByText(/审批提交失败：conflict/)).toBeTruthy()
+  })
+
+  it('M2 切换：A 切 B 切 A，卡片视图整组恢复（timeline+tools+plan 同行）', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const stateA = { ...SNAP1, session_id: 'sA', file_activity: [] }
+    const stateB = { ...SNAP1, session_id: 'sB', file_activity: [] }
+    const sessionsSnap = {
+      sessions: [
+        { session_id: 'sA', title: '会话 A', created_at: '', updated_at: '', busy: false },
+        { session_id: 'sB', title: '会话 B', created_at: '', updated_at: '', busy: false }
+      ],
+      active_id: 'sA'
+    }
+    // mock 贴真实服务端语义：activate 改服务端活跃态，/api/sessions 投影
+    // 跟随。静态 active_id 会让 switchTo 尾部 in-flight refreshSessions
+    // 回包把本地 setActive 拉回旧值 → 下次 switchTo 因 sid===activeId 早退
+    let activeNow = 'sA'
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url)
+      if (u.endsWith('/api/sessions'))
+        return new Response(
+          JSON.stringify({ ...sessionsSnap, active_id: activeNow }),
+          { status: 200 })
+      if (u.includes('/activate')) {
+        activeNow = u.includes('sB') ? 'sB' : 'sA'
+        return new Response(null, { status: 204 })
+      }
+      if (u.includes('session_id=sB'))
+        return new Response(JSON.stringify(stateB), { status: 200 })
+      return new Response(JSON.stringify(stateA), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const store = createAgentStore()
+    render(<ChatApp store={store} sessionStore={createSessionStore()}
+                    port={49152} />)
+    // sessions 快照已落地。within(nav) 窄化必选：'会话 A' 同时出现在左栏
+    // 列表与 TitleBar 会话标题两处——裸 findByText 多命中直接抛错
+    await within(screen.getByRole('navigation')).findByText('会话 A')
+
+    // A 活跃态推一帧工具事件（带 session_id，活跃 → 进时间线）
+    act(() => {
+      FakeEventSource.last!.emit('tool_call_started', {
+        type: 'tool_call_started', seq: 1, ts: '',
+        data: { call_index: 1, name: 'write_file',
+                arguments: { path: 'a.txt' }, session_id: 'sA' }
+      })
+    })
+    expect(store.getState().timeline.some((t) => t.kind === 'tool')).toBe(true)
+
+    // 切到 B：A 视图 stow → activate → refreshState(B)
+    fireEvent.click(
+      within(screen.getByRole('navigation')).getByText('会话 B'))
+    await vi.waitFor(() => {
+      expect(store.getState().timeline.some((t) => t.kind === 'tool'))
+        .toBe(false)
+    })
+
+    // 切回 A：缓存命中且不脏 → 整组灌回，工具卡载荷同行（串线钉死断言）
+    fireEvent.click(
+      within(screen.getByRole('navigation')).getByText('会话 A'))
+    await vi.waitFor(() => {
+      expect(store.getState().timeline.some((t) => t.kind === 'tool'))
+        .toBe(true)
+    })
+    const tool = store.getState().timeline.find((t) => t.kind === 'tool')
+    const idx = tool && 'callIndex' in tool ? tool.callIndex : -1
+    expect(store.getState().tools[idx]?.name).toBe('write_file')
   })
 })

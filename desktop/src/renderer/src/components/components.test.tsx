@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createAgentStore } from '../stores/agentStore'
 import type { AgentState } from '../stores/agentStore'
+import { createSessionStore } from '../stores/sessionStore'
 import { TitleBar } from './TitleBar'
 import { ConversationView } from './ConversationView'
 import { ToolCard } from './ToolCard'
@@ -23,7 +24,7 @@ describe('TitleBar', () => {
                cumCompletion: 45, est: true },
       connected: true
     })
-    render(<TitleBar store={st} />)
+    render(<TitleBar store={st} sessionStore={createSessionStore()} />)
     expect(screen.getByText(/范式 auto/)).toBeTruthy()
     expect(screen.getByText(/档案 glm/)).toBeTruthy()
     expect(screen.getByText(/120.*45.*（估）/)).toBeTruthy()
@@ -36,7 +37,7 @@ describe('TitleBar', () => {
                cumCompletion: 0, est: false },
       turnOverride: { routeMode: 'plan', profile: 'b' }
     })
-    render(<TitleBar store={st} />)
+    render(<TitleBar store={st} sessionStore={createSessionStore()} />)
     expect(screen.getByText(/范式 plan（本轮）/)).toBeTruthy()
     expect(screen.getByText(/档案 b（本轮）/)).toBeTruthy()
   })

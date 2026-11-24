@@ -3,62 +3,121 @@ import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
 import type { AgentState } from '../stores/agentStore'
 import { historyToTimeline } from '../stores/agentStore'
-import { useUiStore } from '../stores/uiStore'
+import { useSessionStore } from '../stores/sessionStore'
+import type { SessionState } from '../stores/sessionStore'
 import { applyEvent } from '../events/applyEvent'
-import { approve, getState, setAuthToken, setSidecarPort } from '../api/client'
-import type { ApprovalDecision } from '../api/client'
-import { connectEvents } from '../api/sse'
-import type { EventsConnection } from '../api/sse'
+import {
+  approve, getState, getSessions, createSession, activateSession,
+  setSidecarPort, setAuthToken
+} from '../api/client'
+import { connectEvents, type EventsConnection } from '../api/sse'
+import { useUiStore } from '../stores/uiStore'
 import { TitleBar } from './TitleBar'
 import { ConversationView } from './ConversationView'
 import { ApprovalModal } from './ApprovalModal'
 import { Composer } from './Composer'
+import { SessionList } from './SessionList'
 
-/** 装配层（spec §5.1 布局 + §3.1 直连）：port 从 SidecarGate render prop
- *  落进 api 层；SSE 帧 → applyEvent → store → 各组件纯消费。
- *  refreshState 是唯一重建点：初次 mount + needsRefresh 信号（turn_done/
- *  turn_interrupted/resync 置位）——M1 webapp refreshState 同构，历史全清
- *  重放（工具卡/计划不入 history，turn 收尾随重建消失，M1 同款简化）。
+/** 装配层（M2 三栏，spec §5.1）：SSE 帧 → applyEvent（跨会话过滤）→
+ *  store → 各组件纯消费。switchTo 是会话切换唯一入口：当前视图整组
+ *  stow → activate → 目标缓存命中且不脏则灌回，否则全量重建（dirty
+ *  强刷，spec §5.3）。背景会话事件置 busy 翻转 + 终局 dirty（spec §5.2
+ *  两级 busy 的事件级）。
  *  已知窄窗口（M1 同水位，接受）：turn_done 置 busy=false 到 refreshState
  *  在飞完成的间隙可发新问——在飞重建可能盖掉新气泡；真关闭需
  *  「needsRefresh 未消费期禁发」，M1 YAGNI 后置，第二批随重建去抖一起做。 */
 export function ChatApp({
   store,
+  sessionStore = useSessionStore,
   port
 }: {
   store: StoreApi<AgentState>
+  /** 注入点（测试隔离）；缺省应用单例 */
+  sessionStore?: StoreApi<SessionState>
   port: number
 }) {
   const pendingApproval = useStore(store, (s) => s.pendingApproval)
   const needsRefresh = useStore(store, (s) => s.needsRefresh)
 
   const refreshState = async (): Promise<void> => {
-    const snap = await getState()
-    store.setState((s) => ({
+    const sid = sessionStore.getState().activeId
+    const snap = await getState(sid || undefined)
+    if (sid) sessionStore.getState().setActivity(sid, snap.file_activity) // 无活跃会话（初装）不写 activity 键
+    store.setState({
       busy: snap.busy,
-      badge: {
-        routeMode: snap.route_mode,
-        profile: snap.profile,
-        cumPrompt: snap.cum_prompt,
-        cumCompletion: snap.cum_completion,
-        est: false
-      },
-      selectorLists: {
-        routeModes: snap.route_modes,
-        availableProfiles: snap.available_profiles
-      },
+      badge: { routeMode: snap.route_mode, profile: snap.profile,
+               cumPrompt: snap.cum_prompt, cumCompletion: snap.cum_completion,
+               est: false },
+      selectorLists: { routeModes: snap.route_modes,
+                       availableProfiles: snap.available_profiles },
       pendingApproval: snap.pending_approval,
       timeline: historyToTimeline(snap.history),
       tools: {},
       plan: null,
-      needsRefresh: false, // 消费即清——防 effect 循环
-      turnOverride: null // 新一轮开始，本轮标注归零（TitleBar 回落全局徽章）
-    }))
+      needsRefresh: false,
+      turnOverride: null
+    })
   }
 
-  // SSE 接线：mount 一次；token 经 IPC 落位后才建连接（同一 async 续体
-  // 保证 EventSource 构造时 authToken 已就绪——then 式独立 effect 按声明
-  // 序执行会输给同步 connect，401 死锁）；端口流动（重试换端口）时重建
+  const refreshSessions = async (): Promise<void> => {
+    sessionStore.getState().setSessions(await getSessions())
+  }
+
+  /** 视图整组打捞（切换/新建共用）——三件同行，见 sessionStore.CachedView */
+  const stowCurrent = (sid: string): void => {
+    const v = store.getState()
+    sessionStore.getState().stow(sid, {
+      timeline: v.timeline, tools: v.tools, plan: v.plan
+    })
+  }
+
+  const switchTo = async (sid: string): Promise<void> => {
+    const ss = sessionStore.getState()
+    if (sid === ss.activeId) return
+    stowCurrent(ss.activeId)
+    try {
+      await activateSession(sid)
+    } catch (e) {
+      useUiStore.getState().setSendError(`切换失败：${String(e)}`)
+      return
+    }
+    ss.setActive(sid)
+    const cached = ss.peek(sid)
+    const dirty = ss.marks[sid]?.dirty ?? false
+    if (cached && !dirty) {
+      // 缓存整组灌回（Round 2 钉死：timeline+tools+plan 同行）
+      store.setState({ timeline: cached.timeline, tools: cached.tools,
+                       plan: cached.plan, busy: ss.marks[sid]?.busy ?? false,
+                       pendingApproval: null, needsRefresh: false,
+                       turnOverride: null })
+      ss.setMark(sid, { dirty: false })
+    } else {
+      await refreshState()
+      // 重刷即消费 dirty：不清零则该会话此后每次切回都走全量重建，缓存永久失效
+      ss.setMark(sid, { dirty: false })
+    }
+    void refreshSessions()
+  }
+
+  const handleNew = async (): Promise<void> => {
+    try {
+      const rec = await createSession()
+      const ss = sessionStore.getState()
+      if (ss.activeId) stowCurrent(ss.activeId)
+      ss.setActive(rec.session_id)
+      // 新会话 marks 显式清零：防 refreshSessions 网络回包窗口期内残键带脏徽章
+      ss.setMark(rec.session_id, { busy: false, dirty: false })
+      store.setState({ timeline: [], tools: {}, plan: null, busy: false,
+                       pendingApproval: null, needsRefresh: false,
+                       turnOverride: null })
+      void refreshSessions()
+    } catch (e) {
+      useUiStore.getState().setSendError(`新建会话失败：${String(e)}`)
+    }
+  }
+
+  // SSE 接线（M2：跨会话过滤 + 背景标记 + 双初载）。Task 7 (h) 异步续体
+  // 的直接扩展——token 先落位再建连接；端口流动（重试换端口）时重建
   useEffect(() => {
     let conn: EventsConnection | null = null
     let disposed = false
@@ -73,22 +132,40 @@ export function ChatApp({
       setSidecarPort(port)
       conn = connectEvents(
         (e) => {
-          // turn_error 不走 refreshState 链（applyEvent 不置 needsRefresh，M1
-          // 同水位）——但「本轮」标注随本轮终局归零是统一不变量：成功轮/
-          // 中断轮经 refreshState 归零，失败轮在此特判（评审 I-1：否则
-          // turnOverride 残留，徽章（本轮）标注跨轮说谎）
-          if (e.type === 'turn_error') store.setState({ turnOverride: null })
-          applyEvent(store, e)
+          const sid = (e.data as { session_id?: string }).session_id
+          // 「本轮」标注只随活跃会话的失败轮归零（sid 缺席=resync 帧按
+          // 活跃算）——后台会话失败轮不得清掉用户当前看着的标注
+          if (e.type === 'turn_error' &&
+              (!sid || sid === sessionStore.getState().activeId)) {
+            store.setState({ turnOverride: null })
+          }
+          applyEvent(store, e, {
+            activeId: sessionStore.getState().activeId,
+            onBackground: (bg) => {
+              const bgSid = (bg.data as { session_id?: string }).session_id
+              if (!bgSid) return
+              const terminal =
+                bg.type === 'turn_done' || bg.type === 'turn_error' ||
+                bg.type === 'turn_interrupted'
+              // dirty 只认三终态（spec §5.3）：无条件 dirty 会让 switchTo
+              // 缓存命中分支永不触发，整组捆缓存死掉
+              sessionStore.getState().setMark(bgSid, {
+                busy: !terminal,
+                dirty: terminal
+              })
+            }
+          })
         },
         (connected) => store.setState({ connected })
       )
-      void refreshState() // 初次：历史重放 + 徽章 + 选择器列表
+      void refreshState()      // 初次：活跃会话历史重放 + 徽章
+      void refreshSessions()   // 初次：会话列表
     })()
     return () => {
       disposed = true
       conn?.close()
     }
-  }, [port, store])
+  }, [port, store, sessionStore])
 
   // needsRefresh 消费：applyEvent 置位 → 此处异步拉全量投影
   useEffect(() => {
@@ -96,22 +173,31 @@ export function ChatApp({
   }, [needsRefresh])
 
   return (
-    <div className="app">
-      <TitleBar store={store} />
-      <ConversationView store={store} />
-      {pendingApproval && (
-        <ApprovalModal
-          payload={pendingApproval}
-          onApprove={(reqId, d: ApprovalDecision) => {
-            void approve(reqId, d).then((res) => {
-              if (!res.ok) {
-                useUiStore.getState().setSendError(`审批提交失败：${res.detail}`)
-              }
-            })
-          }}
-        />
-      )}
-      <Composer store={store} />
+    <div className="app shell3">
+      <SessionList store={sessionStore} onSwitch={(sid) => void switchTo(sid)}
+                   onNew={() => void handleNew()} />
+      <div className="chat-col">
+        <TitleBar store={store} sessionStore={sessionStore} />
+        <ConversationView store={store} />
+        {pendingApproval && (
+          <ApprovalModal
+            payload={pendingApproval}
+            onApprove={(reqId, d) => {
+              // 组件契约（components.test.tsx 钉死）：onApprove(req_id, decision) 双参
+              void approve(reqId, d).then((res) => {
+                if (!res.ok) {
+                  useUiStore.getState().setSendError(
+                    `审批提交失败：${res.detail}`)
+                }
+              })
+            }}
+          />
+        )}
+        <Composer store={store} />
+      </div>
+      <aside className="right-panel">
+        {/* Task 12 落 RightPanel；本任务占位 */}
+      </aside>
     </div>
   )
 }
