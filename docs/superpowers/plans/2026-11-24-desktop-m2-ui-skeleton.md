@@ -4055,7 +4055,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 > 后删除），此后本节是 ①-52 全集与 M2 新增挂账的入库载体。
 > 处置标记：**[本批销账]**=M2 批已修（附 commit 指针）/ [维持]=原样挂账 /
 > [M3]=顺延下一批 / [钉死]=文档化决策不再动 / [观察]=live 验收留意 /
-> [done]=v0.19 批内已销账。
+> [done]=v0.19 批内已销账。（三）条目尾缀的「M3 顺手 / 备查 / 拆分评估」
+> 为该节处置细分标记，出自（三），不属本图例各族。
 
 ### （一）§8.2 全表 10 行逐行对账（⑤一行拆 desktop+webapp，共 11 处置）
 
@@ -4242,6 +4243,23 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - T15｜E2E 首轮冷启动偶发红：A/B 用例 ：122 B 标题翻正断言超时（首轮全负载
   19.1s，复跑三轮 3.6-3.7s 全绿）——turn 收尾单发刷新竞态窗口，与 ㉟/T13①/
   T10② 同族｜维持（不新增修法，M3 刷新竞态家族一并看）
+- 终审｜M-1 Composer 发送不携带 session_id，turn 归属依赖「前端活跃=服务端
+  活跃」RTT 窗口（Composer.tsx:34 payload = { message }；服务端 per-session
+  路由 webserver.py:475-479 已就位前端未用）｜归 M3，`payload.session_id =
+  activeId` 一行修
+- 终审｜M-2 styles.css 残留 6 处散写色值未消费 tokens（:31,32,42,58,88,92；
+  spec §10 要求 M2 UI 一律消费 tokens）｜归 M3 精装按截图对表时收编进
+  tokens.css
+
+> **全批终审结果（唯一载体）**：整批终审裁定 NEEDS_WORK，唯一 Important =
+> I-1——refreshState 无条件 clearPending() 误清跨会话全局审批模态（切到
+> 无缓存会话时 /api/state 投影 pending_approval 为 None → 清掉其他会话的
+> 挂起审批；切回 owner 会话走缓存命中分支不恢复，turn 卡到 600s 超时从严
+> deny）。已修复：清零收窄为「pending 属于当前刷新会话」才清（3a038f3）+
+> 1 条回归测试（切走模态保留 / resolved 仍可清）；修复后复核全绿即收口。
+> 终审时点红线全绿：pytest 428 passed / 1 skipped、vitest 119 passed /
+> 14 files、typecheck 零错、E2E 2 passed、零改动双式空；修复后基线
+> vitest 120（（四）已同步）。
 
 ### （四）执行期口径记录（固化，防后续批次误读）
 
@@ -4257,4 +4275,6 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
   Step 1 只核查了 test_v15_2 不硬编码版本串，漏了 v15_1 横幅测试同样硬编码；
   属升版的必要连带，随主 commit 一并提交。
 - 数字基线：本批收尾实测 pytest 428 passed / 1 skipped、vitest 119 passed /
-  14 files、E2E 2 passed（计划预估总数已过时，红线=全绿，以实际为准）。
+  14 files、E2E 2 passed（计划预估总数已过时，红线=全绿，以实际为准）；
+  终审 I-1 修复后基线 vitest 120 passed / 14 files（+1 回归测试，typecheck
+  零错、E2E 2 passed 不变）。
