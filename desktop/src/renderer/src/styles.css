@@ -5,7 +5,9 @@ body { margin:0; background:var(--bg-page); color:var(--fg-primary);
        font:14px/1.6 "Segoe UI",system-ui,sans-serif; }
 
 /* ── 布局骨架（spec §5.1：上徽章/中对话/下输入）── */
-.app { display:flex; flex-direction:column; height:100vh; }
+/* .app 现仅 ChatApp 根元素与 .shell3 并用，布局交 .shell3 的 grid，
+   此处不再声明 display:flex（消双 display 靠文件顺序取胜的隐性依赖） */
+.app { height:100vh; }
 .titlebar { padding:10px 16px; border-bottom:1px solid var(--bg-raised);
             display:flex; gap:12px; align-items:center; }
 .titlebar .brand { color:var(--accent); }
@@ -21,7 +23,7 @@ body { margin:0; background:var(--bg-page); color:var(--fg-primary);
 .conv-wrap { flex:1; position:relative; display:flex;
              flex-direction:column; min-height:0; }
 .feed { flex:1; overflow-y:auto; padding:var(--space-4) var(--space-6); }
-@media (max-width:900px){ .feed { padding:16px; } }
+@media (max-width:900px){ .feed { padding:var(--space-4); } }
 .msg .who { color:var(--fg-secondary); font-size:12px; margin-bottom:2px; }
 .bubble { background:var(--bg-card); border-radius:var(--radius-bubble);
           padding:var(--space-2) var(--space-3); white-space:pre-wrap; }
@@ -171,10 +173,9 @@ button:disabled { opacity:.5; cursor:default; }
 .msg.user { align-items: flex-end; }
 .msg.assistant { align-items: flex-start; }
 .msg .bubble {
+  /* radius/padding/background 全部沿用 .bubble 基规则（与基规则同步
+     维护）——此处只留气泡化差异值，勿重复声明 token 值 */
   max-width: 80%;
-  border-radius: var(--radius-bubble);
-  padding: var(--space-2) var(--space-3);
-  background: var(--bg-card);
 }
 .msg.user .bubble { background: var(--bg-raised); }
 .session-title {

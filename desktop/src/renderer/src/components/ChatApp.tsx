@@ -42,6 +42,9 @@ export function ChatApp({
   const refreshState = async (): Promise<void> => {
     const sid = sessionStore.getState().activeId
     const snap = await getState(sid || undefined)
+    // 晚到回包守卫：await 期间用户已切换会话时丢弃本包，防旧会话快照
+    // 整包灌进新活跃视图（覆盖 mount 初载 / needsRefresh / switchTo 三路径）
+    if ((sessionStore.getState().activeId || '') !== (sid || '')) return
     if (sid) sessionStore.getState().setActivity(sid, snap.file_activity) // 无活跃会话（初装）不写 activity 键
     store.setState({
       busy: snap.busy,
@@ -78,7 +81,9 @@ export function ChatApp({
     try {
       await activateSession(sid)
     } catch (e) {
-      useUiStore.getState().setSendError(`切换失败：${String(e)}`)
+      // e.message 形态与审批失败路径对齐——String(e) 会带 'Error: ' 内部前缀
+      useUiStore.getState().setSendError(
+        `切换失败：${e instanceof Error ? e.message : String(e)}`)
       return
     }
     ss.setActive(sid)
@@ -87,7 +92,12 @@ export function ChatApp({
     if (cached && !dirty) {
       // 缓存整组灌回（Round 2 钉死：timeline+tools+plan 同行）
       store.setState({ timeline: cached.timeline, tools: cached.tools,
-                       plan: cached.plan, busy: ss.marks[sid]?.busy ?? false,
+                       plan: cached.plan,
+                       // 本地 sticky busy 只是丢帧兜底，服务端 sessions 投影
+                       // 才是权威——防 SSE 丢帧楔死的 busy 把切回会话的发送
+                       // 键灰死（与 SessionList 渲染的双源口径一致）
+                       busy: ss.sessions.find((x) => x.session_id === sid)?.busy ??
+                             ss.marks[sid]?.busy ?? false,
                        pendingApproval: null, needsRefresh: false,
                        turnOverride: null })
       ss.setMark(sid, { dirty: false })

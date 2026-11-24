@@ -283,4 +283,66 @@ describe('ChatApp 装配', () => {
     const idx = tool && 'callIndex' in tool ? tool.callIndex : -1
     expect(store.getState().tools[idx]?.name).toBe('write_file')
   })
+
+  it('世代守卫：初载慢回包晚到，不覆盖已切换的 B 视图', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const stateA = { ...SNAP1, session_id: 'sA', file_activity: [] }
+    const stateB = {
+      ...SNAP1, session_id: 'sB', file_activity: [],
+      history: [
+        { role: 'user', content: 'B 的提问' },
+        { role: 'assistant', content: 'B 的回答' }
+      ]
+    }
+    const sessionsSnap = {
+      sessions: [
+        { session_id: 'sA', title: '会话 A', created_at: '', updated_at: '', busy: false },
+        { session_id: 'sB', title: '会话 B', created_at: '', updated_at: '', busy: false }
+      ],
+      active_id: 'sA'
+    }
+    // mock 贴真实服务端语义（同 M2 切换用例）：activate 改服务端活跃态
+    let activeNow = 'sA'
+    let stateCalls = 0
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url)
+      if (u.endsWith('/api/sessions'))
+        return new Response(
+          JSON.stringify({ ...sessionsSnap, active_id: activeNow }),
+          { status: 200 })
+      if (u.includes('/activate')) {
+        activeNow = u.includes('sB') ? 'sB' : 'sA'
+        return new Response(null, { status: 204 })
+      }
+      stateCalls += 1
+      if (stateCalls === 1) {
+        // mount 初载（activeId=''）拖 50ms——制造「回包晚到」竞态窗口
+        return new Promise((resolve) => setTimeout(
+          () => resolve(new Response(JSON.stringify(stateA), { status: 200 })), 50))
+      }
+      return new Response(JSON.stringify(stateB), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const store = createAgentStore()
+    render(<ChatApp store={store} sessionStore={createSessionStore()}
+                    port={49152} />)
+    await within(screen.getByRole('navigation')).findByText('会话 A')
+
+    // 窗口期内切到 B：B 的 /api/state 即时回包先落
+    fireEvent.click(
+      within(screen.getByRole('navigation')).getByText('会话 B'))
+    await vi.waitFor(() => {
+      const at = store.getState().timeline.find(
+        (t) => t.kind === 'message' && !t.streaming)
+      expect(at && 'content' in at && at.content === 'B 的提问').toBe(true)
+    })
+
+    // 放行 A 的慢回包：发起时 activeId=''，现值 'sB'——守卫应整包丢弃
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const contents = store.getState().timeline
+      .filter((t) => t.kind === 'message' && !t.streaming)
+      .map((t) => ('content' in t ? t.content : ''))
+    expect(contents).toContain('B 的提问')
+    expect(contents).not.toContain('早前问题')
+  })
 })
