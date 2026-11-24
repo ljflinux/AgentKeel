@@ -57,11 +57,25 @@ function finalizeAt(
   return next
 }
 
+export interface ApplyOpts {
+  /** 当前活跃会话 id——env.data.session_id 与它不同的事件转 onBackground */
+  activeId: string
+  onBackground?: (env: EventEnvelope) => void
+}
+
 /**
  * 16 事件 → store 分发（纯函数，spec §5.4 表逐行对齐；refreshState 类
  * 事件置 needsRefresh 信号，由装配层消费——本函数绝不 fetch）
  */
-export function applyEvent(store: Store, env: EventEnvelope): void {
+export function applyEvent(store: Store, env: EventEnvelope,
+                           opts?: ApplyOpts): void {
+  // 服务端 emit 闭包统一注入 session_id（spec §3.3）；resync 哨兵由
+  // bus 层直发不经 emit，无 session_id——按活跃处理（全清语义本就全局）
+  const sid = (env.data as { session_id?: string }).session_id
+  if (opts && sid && sid !== opts.activeId) {
+    opts.onBackground?.(env)
+    return
+  }
   const s = store.getState()
   switch (env.type) {
     case 'turn_started': {

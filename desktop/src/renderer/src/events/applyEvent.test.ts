@@ -232,3 +232,32 @@ describe('applyEvent 16 事件矩阵', () => {
     expect(st.getState().timeline).toEqual([])
   })
 })
+
+// ── M2 跨会话过滤（spec §5.3） ──────────────────────────────────
+describe('applyEvent 跨会话过滤', () => {
+  it('非活跃会话事件转 onBackground，store 零变更', () => {
+    const st = createAgentStore()
+    const bg: string[] = []
+    applyEvent(st, env('message_delta', { text: 'x', session_id: 'B' }),
+      { activeId: 'A', onBackground: (e) => bg.push(e.type) })
+    const s = st.getState()
+    expect(s.timeline).toHaveLength(0)
+    expect(bg).toEqual(['message_delta'])
+  })
+
+  it('活跃会话事件照常进 store（session_id 匹配）', () => {
+    const st = createAgentStore()
+    applyEvent(st, env('turn_started', { session_id: 'A' }),
+      { activeId: 'A' })
+    expect(st.getState().busy).toBe(true)
+    expect(st.getState().timeline).toHaveLength(1)
+  })
+
+  it('无 session_id 的事件（resync 哨兵等）按活跃处理不过滤', () => {
+    const st = createAgentStore()
+    applyEvent(st, env('resync'), { activeId: 'A', onBackground: () => {
+      throw new Error('不该进背景路径')
+    } })
+    expect(st.getState().needsRefresh).toBe(true)
+  })
+})

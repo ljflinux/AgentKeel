@@ -33,6 +33,13 @@ export type TimelineItem =
   | ToolItem
   | PlanItem
 
+/** call_index → 卡片详情；timeline 里的 ToolItem 只持引用保序。
+ *  具名导出供 sessionStore 的 CachedView 镜像同一形态（spec §5.2） */
+export type ToolMap = Record<
+  number,
+  ToolCallPayload & { status: 'running' | 'done' }
+>
+
 export interface Badge {
   routeMode: string
   profile: string
@@ -44,7 +51,7 @@ export interface Badge {
 export interface AgentState {
   timeline: TimelineItem[]
   /** call_index → 卡片详情；timeline 里的 ToolItem 只持引用保序 */
-  tools: Record<number, ToolCallPayload & { status: 'running' | 'done' }>
+  tools: ToolMap
   plan: PlanStep[] | null
   pendingApproval: ApprovalPayload | null
   busy: boolean
