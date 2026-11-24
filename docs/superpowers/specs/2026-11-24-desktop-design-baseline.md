@@ -40,7 +40,15 @@
 5. 字号 13px（tool summary/body、plan-steps、chip-x）无对应档位（md 14 / sm 12）
    → 定档或引入 `--font-size-xs`
 6. 未 token 化字面量定档：用户气泡 #1d2833、代码块底 #0c1116、tool 卡底 #141a20、
-   按钮深字 #08131f、modal 遮罩 rgba(0,0,0,.6)
+   按钮深字 #08131f、button.danger 前景 #fff（styles.css:92）、
+   modal 遮罩 rgba(0,0,0,.6)
 7. 悬浮层阴影 token（WorkBuddy 大模糊软阴影，如 `--shadow-raised`）
 8. 主按钮基调：accent 底 vs 近白底（截图 5）
 9. 字体栈：现有 "Segoe UI",system-ui vs WorkBuddy 中文 UI 栈——中文字形渲染对表
+10. 分隔线借用悬浮层底 token：`.titlebar` border-bottom 与 `.composer` border-top
+    消费 `--bg-raised`（styles.css:9/:64），现与悬浮层同值 #232b33——M3 去蓝相
+    调色时若动 `--bg-raised` 会顺带染色分隔线；考虑引入 `--border-divider` 或让
+    分隔线复用 `--border`
+
+口径收口：第 4/5 条的「归档/定档」按窄读执行——分类定档位、记录在案即止，
+本批不替换消费点（零渲染变化纪律）。
