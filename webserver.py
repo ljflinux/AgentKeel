@@ -169,7 +169,11 @@ def _switch_active(state: AppState, sid: str) -> None:
             state.store.save(old)
         except OSError as e:
             print(f"[警告] 会话档落盘失败（{e}）", file=sys.stderr)
-    new = state.store.records[sid]
+    # .get 而非 []：调用方的 membership 预检与本次索引之间可能被并发
+    # delete 插档（KeyError→500 面）；调用方预检保留，双防御
+    new = state.store.records.get(sid)
+    if new is None:
+        raise HTTPException(404, "没有这个会话")
     state.store.touch(new)
     state.active_id = sid
     try:
@@ -178,10 +182,17 @@ def _switch_active(state: AppState, sid: str) -> None:
         print(f"[警告] 会话档落盘失败（{e}）", file=sys.stderr)
 
 
+def _owner_busy(state: AppState, sid: str) -> bool:
+    """owner busy 判定（唯一实现）：busy_lock 内读 busy+owner 对——
+    api_turn 锁内同拍置位，锁外散读会读到「新 busy 配旧 owner」撕裂。"""
+    with state.busy_lock:
+        return state.busy and state.owner_session_id == sid
+
+
 def _session_summary(state: AppState, rec: SessionRecord) -> dict:
     return {"session_id": rec.session_id, "title": rec.title,
             "created_at": rec.created_at, "updated_at": rec.updated_at,
-            "busy": state.busy and state.owner_session_id == rec.session_id}
+            "busy": _owner_busy(state, rec.session_id)}
 
 
 def build_state() -> AppState:
@@ -328,9 +339,7 @@ def create_app(state: AppState) -> FastAPI:
         # pending_confirm 在即投影——v0.18 哨兵 test_approval_state_
         # reprojection 在 busy==False 时直接经确认缝触发审批并断言投影
         # 非空，busy/owner 门只用于 per-session 视图
-        # 锁内读 busy/owner 两字段：消除跨拍撕裂（busy_lock 从不长持，无死锁面）
-        with state.busy_lock:
-            mine = state.busy and state.owner_session_id == rec.session_id
+        mine = _owner_busy(state, rec.session_id)
         pending = c.snapshot() if (c is not None
                                    and (session_id is None or mine)) else None
         mode, _source, _warn = router.effective_route_mode()
@@ -522,7 +531,7 @@ def create_app(state: AppState) -> FastAPI:
     @app.get("/api/sessions")
     def api_sessions():
         items = [_session_summary(state, rec) for rec in
-                 sorted(state.store.records.values(),
+                 sorted(state.store.snapshot(),
                         key=lambda r: r.updated_at, reverse=True)]
         return {"sessions": items, "active_id": state.active_id}
 
@@ -544,12 +553,19 @@ def create_app(state: AppState) -> FastAPI:
     def api_sessions_delete(sid: str):
         if sid not in state.store.records:
             raise HTTPException(404, "没有这个会话")
-        if state.busy and state.owner_session_id == sid:
+        if _owner_busy(state, sid):
             raise HTTPException(409, "会话有任务在执行，先取消再删除")
         state.store.delete(sid)
         if state.active_id == sid:
-            nxt = state.store.latest() or state.store.create()
-            state.active_id = nxt.session_id
+            # 回落磁盘防御：latest/create 落盘失败则维持悬空 active_id
+            # （api_state 404 + POST /api/sessions create 即自愈）
+            try:
+                nxt = state.store.latest() or state.store.create()
+            except OSError as e:
+                print(f"[警告] 会话档落盘失败（{e}）", file=sys.stderr)
+                nxt = None
+            if nxt is not None:
+                state.active_id = nxt.session_id
         return {"ok": True}
 
     return app

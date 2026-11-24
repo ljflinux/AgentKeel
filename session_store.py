@@ -142,11 +142,18 @@ class SessionStore:
         except OSError:
             pass
 
+    def snapshot(self) -> list:
+        """锁内快照（端点遍历用：dict 迭代期间并发增删会炸
+        RuntimeError——snapshot 让迭代跑在稳定副本上）。"""
+        with self._lock:
+            return list(self.records.values())
+
     def latest(self) -> SessionRecord | None:
-        """updated_at 最新者（启动恢复活跃会话的依据，spec §3.2）。"""
-        if not self.records:
-            return None
-        return max(self.records.values(), key=lambda r: r.updated_at)
+        """updated_at 最新者（启动恢复活跃会话的依据，spec §3.2）。
+        锁内快照再 max：与 snapshot 同理，遍历面不吃并发增删。"""
+        with self._lock:
+            values = list(self.records.values())
+        return max(values, key=lambda r: r.updated_at) if values else None
 
     def touch(self, rec: SessionRecord) -> None:
         rec.updated_at = now_iso()

@@ -288,8 +288,9 @@ def _collect_events(client, state, headers=None):
 
 
 def _wait_turn_over(state):
-    """确定性等 worker 收尾（busy 回 False = 事件已全部入队，v18 同款）。"""
-    deadline = time.time() + 2
+    """确定性等 worker 收尾（busy 回 False = 事件已全部入队，v18 同款）。
+    deadline 放宽只更耐心，无假绿面（慢 CI 下 busy 未落不误杀）。"""
+    deadline = time.time() + 5
     while state.busy and time.time() < deadline:
         time.sleep(0.02)
     assert state.busy is False
@@ -535,7 +536,7 @@ def test_busy_409_names_owner_title(web, monkeypatch):
     def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
                       emitter=None, cancel_check=None, on_fail=None, **kwargs):
         import time as _t
-        _t.sleep(0.3)
+        _t.sleep(1.0)                     # 慢 CI 防 flaky：占位窗口加宽
         return "慢回复", hist
     monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
     state.active.title = "占坑会话"
@@ -583,7 +584,7 @@ def test_per_session_busy_projection(web, monkeypatch):
     def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
                       emitter=None, cancel_check=None, on_fail=None, **kwargs):
         import time as _t
-        _t.sleep(0.3)
+        _t.sleep(1.0)                     # 慢 CI 防 flaky：占位窗口加宽
         return "慢回复", hist
     monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
     other = state.store.create()
@@ -601,3 +602,37 @@ def test_per_session_busy_projection(web, monkeypatch):
     assert r_other.json()["busy"] is False
     assert r_other.json()["pending_approval"] is None
     _wait_turn_over(state)
+
+
+def test_sessions_endpoints_concurrent_smoke(web, monkeypatch):
+    """端点线程并发面冒烟：create/delete 与 GET /api/sessions 并发交错，
+    全程无 500（dict 迭代撕裂已被 snapshot 锁内快照挡住）。"""
+    state, client, _tmp = web
+    errors = []
+
+    def hammer(i):
+        for j in range(5):
+            try:
+                r = client.post("/api/sessions")
+                assert r.status_code == 201, r.status_code
+                if j % 2 == 1:
+                    sid = r.json()["session_id"]
+                    d = client.delete(f"/api/sessions/{sid}")
+                    assert d.status_code == 200, d.status_code
+            except BaseException as e:      # 线程内异常不能丢
+                errors.append(f"worker{i}.{j}: {e}")
+
+    import threading as _th
+    threads = [_th.Thread(target=hammer, args=(i,), daemon=True)
+               for i in range(4)]
+    for t in threads:
+        t.start()
+    for k in range(40):                     # 主线程并发 poll
+        r = client.get("/api/sessions")
+        assert r.status_code == 200, (k, r.status_code)
+        for t in threads:
+            t.join(timeout=0.001)
+    for t in threads:
+        t.join(5.0)
+    assert errors == []
+    assert state.active_id in state.store.records
