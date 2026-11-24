@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { externalOpenable, isLocalUrl } from '../src/main/url-gate'
+import { externalOpenable, isLocalUrl, isSelfPageUrl } from '../src/main/url-gate'
 
 // C1 评审修复的测试：导航门不得用 startsWith 前缀匹配判 URL——
 // userinfo 注入（http://127.0.0.1:1@evil.example）能伪造前缀、真实主机
@@ -67,5 +67,35 @@ describe('externalOpenable', () => {
   it('畸形 URL 返回 false（catch 兜底，不抛）', () => {
     expect(externalOpenable('not a url')).toBe(false)
     expect(externalOpenable('')).toBe(false)
+  })
+})
+
+// M2 will-navigate 收窄（spec §6.2，挂账 52）：prod 态只放行自身页面。
+// isLocalUrl 对 file: 恒 true 的语义不变（那是给 setWindowOpenHandler
+// 和 dev 态用的）——收窄靠新函数，不动旧函数
+describe('isSelfPageUrl', () => {
+  const cur = 'file:///D:/repo/out/renderer/index.html'
+
+  it('放行自身页面：同 file: + 同 pathname + 同 search（hash 变化也放行）', () => {
+    expect(isSelfPageUrl(cur, cur)).toBe(true)
+    expect(isSelfPageUrl(cur + '#hash', cur)).toBe(true)
+    expect(isSelfPageUrl(cur + '?x=1', cur)).toBe(false) // search 不同即拦
+  })
+
+  it('拦截同协议不同路径的本地 file:（挂账 52 主场景）', () => {
+    expect(isSelfPageUrl('file:///C:/Windows/notepad.exe', cur)).toBe(false)
+    expect(isSelfPageUrl('file:///D:/repo/other.html', cur)).toBe(false)
+  })
+
+  it('拦截远程 http(s)', () => {
+    expect(isSelfPageUrl('https://example.com/', cur)).toBe(false)
+  })
+
+  it('当前 URL 不可解析（初载前 getURL()==""）一律拦截（fail-closed）', () => {
+    expect(isSelfPageUrl(cur, '')).toBe(false)
+  })
+
+  it('畸形 URL 返回 false（catch 兜底，不抛）', () => {
+    expect(isSelfPageUrl('not a url', cur)).toBe(false)
   })
 })

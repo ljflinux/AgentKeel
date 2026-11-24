@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { SidecarManager } from './sidecar'
 import { generateToken } from './token'
-import { externalOpenable, isLocalUrl } from './url-gate'
+import { externalOpenable, isLocalUrl, isSelfPageUrl } from './url-gate'
 import type { SidecarStatus } from '../shared/types'
 
 const isDev = !!process.env.ELECTRON_RENDERER_URL // electron-vite 约定
@@ -52,9 +52,20 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   w.webContents.on('will-navigate', (e, url) => {
-    if (!isLocalUrl(url)) {
+    // M2 收窄（spec §6.2，挂账 52）：prod 态（file: 加载）只放行自身页面
+    // ——同页 hash 变化/程序性 reload 放行，其余一律 preventDefault；
+    // 可外抛的（http/https）交系统浏览器，file: 等不可外抛的直接拦死。
+    // dev 态（5173 HMR reload）行为不变：isLocalUrl 判本地
+    if (isDev && DEV_URL) {
+      if (!isLocalUrl(url)) {
+        e.preventDefault()
+        openExternally(url)
+      }
+      return
+    }
+    if (!isSelfPageUrl(url, w.webContents.getURL())) {
       e.preventDefault()
-      openExternally(url)
+      if (externalOpenable(url)) openExternally(url)
     }
   })
 

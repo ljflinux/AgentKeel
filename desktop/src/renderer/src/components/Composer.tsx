@@ -111,7 +111,16 @@ export function Composer({ store }: { store: StoreApi<AgentState> }) {
           ))}
         </select>
         {busy ? (
-          <button className="danger" onClick={() => void cancelTurn()}>
+          <button
+            className="danger"
+            onClick={() =>
+              void cancelTurn().then((res) => {
+                if (!res.ok) {
+                  useUiStore.getState().setSendError(`取消失败：${res.detail}`)
+                }
+              })
+            }
+          >
             停止
           </button>
         ) : (

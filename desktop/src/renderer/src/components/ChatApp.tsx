@@ -3,6 +3,7 @@ import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
 import type { AgentState } from '../stores/agentStore'
 import { historyToTimeline } from '../stores/agentStore'
+import { useUiStore } from '../stores/uiStore'
 import { applyEvent } from '../events/applyEvent'
 import { approve, getState, setAuthToken, setSidecarPort } from '../api/client'
 import type { ApprovalDecision } from '../api/client'
@@ -101,7 +102,13 @@ export function ChatApp({
       {pendingApproval && (
         <ApprovalModal
           payload={pendingApproval}
-          onApprove={(reqId, d: ApprovalDecision) => void approve(reqId, d)}
+          onApprove={(reqId, d: ApprovalDecision) => {
+            void approve(reqId, d).then((res) => {
+              if (!res.ok) {
+                useUiStore.getState().setSendError(`审批提交失败：${res.detail}`)
+              }
+            })
+          }}
         />
       )}
       <Composer store={store} />

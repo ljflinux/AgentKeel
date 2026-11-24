@@ -20,6 +20,7 @@ beforeEach(() => {
   postTurnMock.mockReset()
   postTurnMock.mockResolvedValue({ ok: true })
   cancelTurnMock.mockReset()
+  cancelTurnMock.mockResolvedValue({ ok: true })
   useUiStore.setState({
     draft: '',
     attachments: [],
@@ -156,5 +157,15 @@ describe('Composer', () => {
     expect(screen.queryByRole('button', { name: '发送' })).toBeNull()
     await user.click(screen.getByRole('button', { name: '停止' }))
     expect(cancelTurnMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancelTurn 失败 → sendError 显示 detail（㉗ 收口）', async () => {
+    const store = createAgentStore()
+    store.setState({ busy: true })
+    cancelTurnMock.mockResolvedValue({ ok: false, code: 0, detail: 'boom' })
+    const user = userEvent.setup()
+    render(<Composer store={store} />)
+    await user.click(screen.getByRole('button', { name: '停止' }))
+    expect(await screen.findByText(/取消失败：boom/)).toBeTruthy()
   })
 })

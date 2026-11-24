@@ -28,3 +28,21 @@ export function externalOpenable(u: string): boolean {
   if (!parsed) return false
   return parsed.protocol === 'http:' || parsed.protocol === 'https:'
 }
+
+/** M2 will-navigate 收窄（spec §6.2，挂账 52）：prod 态只放行应用自身
+ *  页面——file: 协议且 pathname+search 与当前页一致（hash 变化放行）。
+ *  isLocalUrl 不动（setWindowOpenHandler 与 dev 态仍用，语义钉死）。 */
+export function isSelfPageUrl(url: string, currentUrl: string): boolean {
+  try {
+    const next = new URL(url)
+    const cur = new URL(currentUrl)
+    return (
+      next.protocol === 'file:' &&
+      cur.protocol === 'file:' &&
+      next.pathname === cur.pathname &&
+      next.search === cur.search
+    )
+  } catch {
+    return false
+  }
+}

@@ -85,24 +85,38 @@ export async function getState(): Promise<StateSnapshot> {
 
 export type ApprovalDecision = 'allow' | 'deny' | 'allow_all'
 
-/** POST 审批决策（无返回体消费）；网络层错误（fetch reject）由调用方
- *  处理，本函数只映射 HTTP 状态 */
+/** POST 审批决策；fetch reject 映射进联合而非上抛（调用方 ChatApp 是
+ *  void 调用，上抛=unhandled rejection 静默失败，与 postTurn 同法） */
 export async function approve(
   reqId: string,
   decision: ApprovalDecision
-): Promise<void> {
-  await fetch(`${baseUrl}/api/approve/${reqId}`, {
-    method: 'POST',
-    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ decision })
-  })
+): Promise<TurnResult> {
+  let r: Response
+  try {
+    r = await fetch(`${baseUrl}/api/approve/${reqId}`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision })
+    })
+  } catch {
+    return { ok: false, code: 0, detail: '无法连接 sidecar（可能正在重启）' }
+  }
+  if (r.ok) return { ok: true }
+  return { ok: false, code: r.status, detail: await readDetail(r, `HTTP ${r.status}`) }
 }
 
-/** POST /api/cancel 空 body（无返回体消费）；网络层错误（fetch reject）
- *  由调用方处理，本函数只映射 HTTP 状态 */
-export async function cancelTurn(): Promise<void> {
-  await fetch(`${baseUrl}/api/cancel`, {
-    method: 'POST',
-    headers: { ...authHeaders() }
-  })
+/** POST /api/cancel 空 body；fetch reject 映射进联合（postTurn 同法——
+ *  调用方 Composer 是 void 调用，上抛=unhandled rejection 静默失败） */
+export async function cancelTurn(): Promise<TurnResult> {
+  let r: Response
+  try {
+    r = await fetch(`${baseUrl}/api/cancel`, {
+      method: 'POST',
+      headers: { ...authHeaders() }
+    })
+  } catch {
+    return { ok: false, code: 0, detail: '无法连接 sidecar（可能正在重启）' }
+  }
+  if (r.ok) return { ok: true }
+  return { ok: false, code: r.status, detail: await readDetail(r, `HTTP ${r.status}`) }
 }
