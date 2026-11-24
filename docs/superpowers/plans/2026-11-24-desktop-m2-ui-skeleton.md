@@ -4250,6 +4250,10 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - 终审｜M-2 styles.css 残留 6 处散写色值未消费 tokens（:31,32,42,58,88,92；
   spec §10 要求 M2 UI 一律消费 tokens）｜归 M3 精装按截图对表时收编进
   tokens.css
+- 终审｜复核观察（非阻塞）：I-1 修复引入的 owner 匹配清分支
+  （`pending?.sid === sid → clearPending`，ChatApp.tsx:61-65）无专属测试——
+  现有用例清零路径全走 SSE approval_resolved 短路，该分支将来被写反不会红；
+  风险场景（决议帧丢失 + 切回 owner）另有 resync 兜底｜归 M3 顺手
 
 > **全批终审结果（唯一载体）**：整批终审裁定 NEEDS_WORK，唯一 Important =
 > I-1——refreshState 无条件 clearPending() 误清跨会话全局审批模态（切到
