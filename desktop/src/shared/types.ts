@@ -62,6 +62,48 @@ export interface HistoryMessage {
   content: string
 }
 
+// ── M2 sessions & workspace (spec 4.1) ────────────────────────────
+export interface SessionSummary {
+  session_id: string
+  title: string
+  created_at: string
+  updated_at: string
+  busy: boolean
+}
+
+export interface SessionsSnapshot {
+  sessions: SessionSummary[]
+  active_id: string
+}
+
+export interface TreeNode {
+  name: string
+  path: string
+  type: 'file' | 'dir'
+  children?: TreeNode[]
+}
+
+export interface TreeResponse {
+  root: string
+  nodes: TreeNode[]
+  truncated: boolean
+}
+
+export interface FilePreviewResponse {
+  path: string
+  content: string
+  truncated: boolean
+}
+
+/** File activity entry (derived server-side from write_file completion, spec 5.4) */
+export interface FileActivityEntry {
+  ts: string
+  name: string
+  path: string
+  ok: boolean
+  diff_preview: string
+}
+
 /** GET /api/state 返回（webserver.build_state 投影，只列 UI 消费的键） */
 export interface StateSnapshot {
   busy: boolean
@@ -73,4 +115,6 @@ export interface StateSnapshot {
   route_modes: string[]
   available_profiles: string[]
   pending_approval: ApprovalPayload | null
+  session_id: string
+  file_activity: FileActivityEntry[]
 }

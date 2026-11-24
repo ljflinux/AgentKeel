@@ -1,4 +1,7 @@
-import type { StateSnapshot } from '../../../shared/types'
+import type {
+  StateSnapshot, SessionsSnapshot, SessionSummary,
+  TreeResponse, FilePreviewResponse
+} from '../../../shared/types'
 
 let baseUrl = ''
 
@@ -37,6 +40,7 @@ export interface TurnRequestPayload {
   attachments?: string[]
   route_mode?: string
   profile?: string
+  session_id?: string
 }
 
 export type TurnResult =
@@ -81,8 +85,9 @@ export async function postTurn(body: TurnRequestPayload): Promise<TurnResult> {
 
 /** GET /api/state 投影（非 200 抛 Error）；网络层错误（fetch reject）
  *  由调用方处理，本函数只映射 HTTP 状态 */
-export async function getState(): Promise<StateSnapshot> {
-  const r = await fetch(`${baseUrl}/api/state`, { headers: authHeaders() })
+export async function getState(sessionId?: string): Promise<StateSnapshot> {
+  const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
+  const r = await fetch(`${baseUrl}/api/state${q}`, { headers: authHeaders() })
   if (!r.ok) throw new Error(`GET /api/state -> ${r.status}`)
   return (await r.json()) as StateSnapshot
 }
@@ -123,4 +128,51 @@ export async function cancelTurn(): Promise<TurnResult> {
   }
   if (r.ok) return { ok: true }
   return { ok: false, code: r.status, detail: await readDetail(r, `HTTP ${r.status}`) }
+}
+
+/** GET /api/sessions (spec 4.1: updated_at desc + active_id) */
+export async function getSessions(): Promise<SessionsSnapshot> {
+  const r = await fetch(`${baseUrl}/api/sessions`, { headers: authHeaders() })
+  if (!r.ok) throw new Error(`GET /api/sessions -> ${r.status}`)
+  return (await r.json()) as SessionsSnapshot
+}
+
+/** POST /api/sessions: create and switch active (busy allowed, spec 4.1) */
+export async function createSession(): Promise<SessionSummary> {
+  const r = await fetch(`${baseUrl}/api/sessions`, {
+    method: 'POST', headers: { ...authHeaders() }
+  })
+  if (!r.ok) throw new Error(`POST /api/sessions -> ${r.status}`)
+  return (await r.json()) as SessionSummary
+}
+
+/** POST /api/sessions/{sid}/activate (switch without killing turn, spec 4.2) */
+export async function activateSession(sid: string): Promise<void> {
+  const r = await fetch(`${baseUrl}/api/sessions/${sid}/activate`, {
+    method: 'POST', headers: { ...authHeaders() }
+  })
+  if (!r.ok) throw new Error(`POST activate(${sid}) -> ${r.status}`)
+}
+
+/** DELETE /api/sessions/{sid} (busy owner 409 surfaced by caller) */
+export async function deleteSession(sid: string): Promise<void> {
+  const r = await fetch(`${baseUrl}/api/sessions/${sid}`, {
+    method: 'DELETE', headers: { ...authHeaders() }
+  })
+  if (!r.ok) throw new Error(`DELETE ${sid} -> ${r.status}`)
+}
+
+export async function getWorkspaceTree(): Promise<TreeResponse> {
+  const r = await fetch(`${baseUrl}/api/workspace/tree`, { headers: authHeaders() })
+  if (!r.ok) throw new Error(`GET /api/workspace/tree -> ${r.status}`)
+  return (await r.json()) as TreeResponse
+}
+
+export async function getWorkspaceFile(path: string): Promise<FilePreviewResponse> {
+  const r = await fetch(
+    `${baseUrl}/api/workspace/file?path=${encodeURIComponent(path)}`,
+    { headers: authHeaders() }
+  )
+  if (!r.ok) throw new Error(`GET /api/workspace/file -> ${r.status}`)
+  return (await r.json()) as FilePreviewResponse
 }
