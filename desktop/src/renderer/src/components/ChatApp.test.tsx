@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { DesktopApi, EventEnvelope, SidecarStatus } from '../../../shared/types'
 import { createAgentStore } from '../stores/agentStore'
+import { useUiStore } from '../stores/uiStore'
 import { ChatApp } from './ChatApp'
 
 class FakeEventSource {
@@ -165,5 +167,30 @@ describe('ChatApp 装配', () => {
     render(<ChatApp store={createAgentStore()} port={49152} />)
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     expect(FakeEventSource.last!.url).toContain(`?token=${'t'.repeat(64)}`)
+  })
+
+  it('approve 非 2xx → sendError 显示 detail（审批失败收口）', async () => {
+    useUiStore.setState({ sendError: '' }) // uiStore 模块级残留清零
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const snap = {
+      ...SNAP1,
+      pending_approval: { req_id: 'r1', name: 'rm -rf', diff_preview: '- x' }
+    }
+    // 按 URL 分流：/api/approve 返 409，/api/state 正常投影
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL) => {
+        if (String(url).includes('/api/approve/')) {
+          return new Response(JSON.stringify({ detail: 'conflict' }), { status: 409 })
+        }
+        return new Response(JSON.stringify(snap), { status: 200 })
+      })
+    )
+    render(<ChatApp store={createAgentStore()} port={49152} />)
+    const user = userEvent.setup()
+    // modal 随 refreshState 落 pendingApproval 后出现，「允许」name 完整
+    // 匹配，不误中「本会话全允许」
+    await user.click(await screen.findByRole('button', { name: '允许' }))
+    expect(await screen.findByText(/审批提交失败：conflict/)).toBeTruthy()
   })
 })

@@ -87,6 +87,15 @@ describe('isSelfPageUrl', () => {
     expect(isSelfPageUrl('file:///D:/repo/other.html', cur)).toBe(false)
   })
 
+  it('拦截不同 host 的 file:（UNC/SMB 形态，host 盲区回归钉）', () => {
+    expect(isSelfPageUrl('file://evil-share/D:/repo/out/renderer/index.html', cur)).toBe(false)
+  })
+
+  it('盘符大小写与段内 %2E 编码不等同自身页（pathname 严格比较，fail-closed）', () => {
+    expect(isSelfPageUrl('file:///d:/repo/out/renderer/index.html', cur)).toBe(false)
+    expect(isSelfPageUrl('file:///D:/repo/out/renderer/index%2Ehtml', cur)).toBe(false)
+  })
+
   it('拦截远程 http(s)', () => {
     expect(isSelfPageUrl('https://example.com/', cur)).toBe(false)
   })

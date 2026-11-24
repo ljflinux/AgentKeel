@@ -43,6 +43,10 @@ export type TurnResult =
   | { ok: true }
   | { ok: false; code: number; detail: string }
 
+// fetch reject 的统一 detail（postTurn/approve/cancelTurn 三处共用——
+// 文案改动只动这一处）
+const CONNECT_FAIL_DETAIL = '无法连接 sidecar（可能正在重启）'
+
 async function readDetail(r: Response, fallback: string): Promise<string> {
   try {
     const j = (await r.json()) as { detail?: unknown }
@@ -64,7 +68,7 @@ export async function postTurn(body: TurnRequestPayload): Promise<TurnResult> {
   } catch {
     // sidecar 死亡/重启窗口期 fetch reject——映射进联合而非上抛
     // （消费方 Composer 是 void 调用，上抛=unhandled rejection 静默失败）
-    return { ok: false, code: 0, detail: '无法连接 sidecar（可能正在重启）' }
+    return { ok: false, code: 0, detail: CONNECT_FAIL_DETAIL }
   }
   if (r.status === 202) return { ok: true }
   return {
@@ -99,7 +103,7 @@ export async function approve(
       body: JSON.stringify({ decision })
     })
   } catch {
-    return { ok: false, code: 0, detail: '无法连接 sidecar（可能正在重启）' }
+    return { ok: false, code: 0, detail: CONNECT_FAIL_DETAIL }
   }
   if (r.ok) return { ok: true }
   return { ok: false, code: r.status, detail: await readDetail(r, `HTTP ${r.status}`) }
@@ -115,7 +119,7 @@ export async function cancelTurn(): Promise<TurnResult> {
       headers: { ...authHeaders() }
     })
   } catch {
-    return { ok: false, code: 0, detail: '无法连接 sidecar（可能正在重启）' }
+    return { ok: false, code: 0, detail: CONNECT_FAIL_DETAIL }
   }
   if (r.ok) return { ok: true }
   return { ok: false, code: r.status, detail: await readDetail(r, `HTTP ${r.status}`) }
