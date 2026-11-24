@@ -432,3 +432,172 @@ def test_backward_compat_no_param_unchanged(web, monkeypatch):
         assert key in body
     r2 = client.post("/api/turn", json={"message": "hi"})   # 无 session_id
     assert r2.status_code == 202
+
+
+# ── Task 4：sessions 端点矩阵 ──────────────────────────────────────
+
+def test_sessions_list_sorted_and_busy_marked(web):
+    """GET /api/sessions（spec §4.1）：updated_at 降序；busy 只标 owner。"""
+    state, client, _tmp = web
+    rec_b = state.store.create()
+    rec_b.title = "会话 B"
+    state.store.touch(rec_b)
+    state.store.save(rec_b)
+    state.active_id = rec_b.session_id
+    state.busy = True
+    state.owner_session_id = state.active_id        # B 在跑
+    r = client.get("/api/sessions")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["active_id"] == rec_b.session_id
+    ids = [s["session_id"] for s in body["sessions"]]
+    assert ids[0] == rec_b.session_id               # touched → 降序首位
+    busy_flags = {s["session_id"]: s["busy"] for s in body["sessions"]}
+    assert busy_flags[rec_b.session_id] is True
+    assert all(v is False for k, v in busy_flags.items()
+               if k != rec_b.session_id)
+    # 摘要字段齐（spec §4.1 SessionSummary）
+    for s in body["sessions"]:
+        assert set(s) >= {"session_id", "title", "created_at",
+                          "updated_at", "busy"}
+
+
+def test_create_session_switches_active_even_when_busy(web):
+    """POST /api/sessions（spec §4.1）：busy 放行（后台任务继续跑）；
+    新会话即活跃；空档案 title=新会话。"""
+    state, client, _tmp = web
+    state.busy = True
+    state.owner_session_id = state.active_id
+    r = client.post("/api/sessions")
+    assert r.status_code == 201
+    body = r.json()
+    assert body["session_id"] == state.active_id    # 已切换
+    assert body["title"] == "新会话"
+
+
+def test_activate_switches_and_persists(web):
+    """POST /api/sessions/{sid}/activate（spec §3.2 写入时机：切换）。"""
+    state, client, tmp = web
+    rec_a_id = state.active_id
+    rec_b = state.store.create()
+    # create 即落盘（Task 2 语义），先删档再切换——否则存在性断言测不出
+    # 「切换时 flush」这件事本身
+    f = Path(tmp) / ".agentkeel" / "sessions" / f"{rec_a_id}.json"
+    f.unlink()
+    assert not f.exists()
+    r = client.post(f"/api/sessions/{rec_b.session_id}/activate")
+    assert r.status_code == 200
+    assert state.active_id == rec_b.session_id
+    assert f.exists()                               # 切换把原活跃 flush 回盘
+
+
+def test_activate_unknown_404(web):
+    state, client, _tmp = web
+    assert client.post("/api/sessions/nope/activate").status_code == 404
+
+
+def test_delete_active_falls_back_to_latest_or_new(web):
+    """DELETE 活跃会话 → 回落最新余档；无余档则新建空会话（spec §4.2）。"""
+    state, client, _tmp = web
+    rec_b = state.store.create()
+    rec_b.updated_at = "2099-01-01T00:00:00.000Z"   # 比 A 新
+    r = client.delete(f"/api/sessions/{state.active_id}")
+    assert r.status_code == 200
+    assert state.active_id == rec_b.session_id
+    # 再删到只剩一个、删光
+    r = client.delete(f"/api/sessions/{rec_b.session_id}")
+    assert r.status_code == 200
+    assert state.active_id in state.store.records   # 新建空会话顶上
+    assert len(state.store.records) == 1
+
+
+def test_delete_busy_owner_409_but_other_ok(web):
+    """DELETE owner==busy → 409（spec §4.1）；DELETE 非 owner 放行。"""
+    state, client, _tmp = web
+    busy_id = state.active_id
+    other = state.store.create()
+    state.busy = True
+    state.owner_session_id = busy_id
+    assert client.delete(f"/api/sessions/{busy_id}").status_code == 409
+    assert client.delete(f"/api/sessions/{other.session_id}").status_code == 200
+
+
+def test_delete_unknown_404(web):
+    state, client, _tmp = web
+    assert client.delete("/api/sessions/nope").status_code == 404
+
+
+# ── Task 4 覆盖补缺（Task 3 评审 ae3da88 遗留契约）─────────────────
+
+def test_busy_409_names_owner_title(web, monkeypatch):
+    """busy 409 文案报 owner 会话标题（spec §5.3：用户看得见谁占着通道）。"""
+    state, client, _tmp = web
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None, **kwargs):
+        import time as _t
+        _t.sleep(0.3)
+        return "慢回复", hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+    state.active.title = "占坑会话"
+    r1 = client.post("/api/turn", json={"message": "第一个"})
+    assert r1.status_code == 202
+    # 无 SSE 订阅需求，_wait_subscribed 只会空转等满超时（turn 0.3s 早收尾）；
+    # busy=True 在 202 返回前已锁内置位，下方循环首轮即过
+    deadline = time.time() + 2
+    while not state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    r2 = client.post("/api/turn", json={"message": "第二个"})
+    assert r2.status_code == 409
+    assert "占坑会话" in r2.json()["detail"]
+    _wait_turn_over(state)
+
+
+def test_envelope_routes_to_non_active_session(web, monkeypatch):
+    """turn 路由到非活跃会话 B 时，事件信封带 B 的 session_id（spec §4.2
+    「即使 UI 已切走，事件仍流向原会话」）。"""
+    state, client, _tmp = web
+    rec_b = state.store.create()
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None, **kwargs):
+        emitter("message_delta", {"text": "x"})
+        return "done", hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+    got, t = _collect_events(client, state)
+    r = client.post("/api/turn", json={"message": "你好",
+                                       "session_id": rec_b.session_id})
+    assert r.status_code == 202
+    _wait_turn_over(state)
+    for s in list(state.bus._subscribers):
+        s.close()
+    t.join(5.0)
+    live = [e for e in got if e["type"] == "message_delta"]
+    assert live
+    for e in live:
+        assert e["data"]["session_id"] == rec_b.session_id
+
+
+def test_per_session_busy_projection(web, monkeypatch):
+    """api_state per-session 视图：owner 会话 busy=True，其余 False；
+    无参形态恒 owner 投影（v0.19 语义）。"""
+    state, client, _tmp = web
+    def fake_run_turn(user_input, cli, cfg, sid, hist, max_iter,
+                      emitter=None, cancel_check=None, on_fail=None, **kwargs):
+        import time as _t
+        _t.sleep(0.3)
+        return "慢回复", hist
+    monkeypatch.setattr(webserver.kernel, "run_turn", fake_run_turn)
+    other = state.store.create()
+    r = client.post("/api/turn", json={"message": "跑起来"})
+    assert r.status_code == 202
+    # 无 SSE 订阅需求，_wait_subscribed 只会空转等满超时（turn 0.3s 早收尾）；
+    # busy=True 在 202 返回前已锁内置位，下方循环首轮即过
+    deadline = time.time() + 2
+    while not state.busy and time.time() < deadline:
+        time.sleep(0.02)
+    owner_id = state.owner_session_id
+    r_owner = client.get(f"/api/state?session_id={owner_id}")
+    r_other = client.get(f"/api/state?session_id={other.session_id}")
+    assert r_owner.json()["busy"] is True
+    assert r_other.json()["busy"] is False
+    assert r_other.json()["pending_approval"] is None
+    _wait_turn_over(state)

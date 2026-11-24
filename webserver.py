@@ -159,6 +159,31 @@ class WebConfirm:
         return dict(self._meta) if self._meta else None
 
 
+def _switch_active(state: AppState, sid: str) -> None:
+    """切换活跃指针（spec §3.2 写入时机：切换）。原活跃 flush + 新活跃
+    touch（updated_at 推新 →「最近使用」排列表首），双写各自防御 try——
+    磁盘故障不得阻断切换。"""
+    old = state.store.records.get(state.active_id)
+    if old is not None and old.session_id != sid:
+        try:
+            state.store.save(old)
+        except OSError as e:
+            print(f"[警告] 会话档落盘失败（{e}）", file=sys.stderr)
+    new = state.store.records[sid]
+    state.store.touch(new)
+    state.active_id = sid
+    try:
+        state.store.save(new)
+    except OSError as e:
+        print(f"[警告] 会话档落盘失败（{e}）", file=sys.stderr)
+
+
+def _session_summary(state: AppState, rec: SessionRecord) -> dict:
+    return {"session_id": rec.session_id, "title": rec.title,
+            "created_at": rec.created_at, "updated_at": rec.updated_at,
+            "busy": state.busy and state.owner_session_id == rec.session_id}
+
+
 def build_state() -> AppState:
     """装配（spec §3.3）：与 REPL 同序列，跳过三个交互件。另如实点名三处
     M1 豁免（后人勿当漏装配修）：extensions 的 session_start/end 钩子不
@@ -257,13 +282,16 @@ def _worker(state: AppState, rec: SessionRecord, message: str, turn_id: str,
         # 才安全重绑 current_emit。
         state.current_emit = None
         state.busy = False
-        # turn 收尾落盘（spec §3.2 写入时机）。防御性 try：磁盘故障不得
-        # 把通道卡在 busy（busy 已清，档案下次收尾再补写）
+        # turn 收尾落盘（spec §3.2 写入时机）。档案若已被删则不落盘（防
+        # 幽灵档复活）。防御性 try 放宽 Exception：磁盘故障与 json.dumps
+        # 遇非可序列化条目的 TypeError 都不得穿出 daemon 线程裸 traceback
+        # （busy 已清无卡死面，档案下次收尾再补写）
         rec.updated_at = now_iso()
-        try:
-            state.store.save(rec)
-        except OSError as e:
-            print(f"[警告] 会话档落盘失败（{e}）", file=sys.stderr)
+        if rec.session_id in state.store.records:
+            try:
+                state.store.save(rec)
+            except Exception as e:
+                print(f"[警告] 会话档落盘失败（{e}）", file=sys.stderr)
 
 
 def create_app(state: AppState) -> FastAPI:
@@ -292,7 +320,7 @@ def create_app(state: AppState) -> FastAPI:
     @app.get("/api/state")
     def api_state(session_id: str | None = None):
         rec = (state.store.records.get(session_id)
-               if session_id else state.active)
+               if session_id else state.store.records.get(state.active_id))
         if rec is None:
             raise HTTPException(404, "没有这个会话")
         c = state.pending_confirm      # 先取引用再判空——投影与决议同拍时防 None.snapshot()
@@ -300,7 +328,9 @@ def create_app(state: AppState) -> FastAPI:
         # pending_confirm 在即投影——v0.18 哨兵 test_approval_state_
         # reprojection 在 busy==False 时直接经确认缝触发审批并断言投影
         # 非空，busy/owner 门只用于 per-session 视图
-        mine = state.busy and state.owner_session_id == rec.session_id
+        # 锁内读 busy/owner 两字段：消除跨拍撕裂（busy_lock 从不长持，无死锁面）
+        with state.busy_lock:
+            mine = state.busy and state.owner_session_id == rec.session_id
         pending = c.snapshot() if (c is not None
                                    and (session_id is None or mine)) else None
         mode, _source, _warn = router.effective_route_mode()
@@ -378,7 +408,8 @@ def create_app(state: AppState) -> FastAPI:
         if req.profile is not None and req.profile not in provider.profile_names():
             raise HTTPException(422, f"未知档案 '{req.profile}'（.env 的 LLM_PROFILES）")
         rec = (state.store.records.get(req.session_id)
-               if req.session_id else state.active)
+               if req.session_id
+               else state.store.records.get(state.active_id))
         if rec is None:
             raise HTTPException(404, "没有这个会话")
         with state.busy_lock:
@@ -415,8 +446,11 @@ def create_app(state: AppState) -> FastAPI:
         started_args: dict[int, dict] = {}
 
         def emit(type_, data):
+            # 归属一律用准入时捕获的 rec.session_id（turn 期间 owner 恒等于
+            # 它，写点唯一）：捕获值消除 emit 闭包对 state.owner_session_id
+            # 的跨线程读推理负担，零行为变化
             if type_ == "budget_update":   # 累计投影：写入 owner 档案
-                owner = state.store.records.get(state.owner_session_id)
+                owner = state.store.records.get(rec.session_id)
                 if owner is not None:
                     owner.cum_prompt += data.get("prompt") or 0
                     owner.cum_completion += data.get("completion") or 0
@@ -429,7 +463,7 @@ def create_app(state: AppState) -> FastAPI:
             elif type_ == "tool_call_finished":
                 name = str(data.get("name"))
                 if name in WRITE_TOOLS:
-                    owner = state.store.records.get(state.owner_session_id)
+                    owner = state.store.records.get(rec.session_id)
                     if owner is not None:
                         args = started_args.pop(
                             int(data.get("call_index") or 0), {})
@@ -439,7 +473,7 @@ def create_app(state: AppState) -> FastAPI:
                             "ok": bool(data.get("ok")),
                             "diff_preview": pending_previews.pop(name, "")})
             state.bus.publish(type_, {**data, "turn_id": turn_id,
-                                      "session_id": state.owner_session_id})
+                                      "session_id": rec.session_id})
 
         state.current_emit = emit
         message = format_message_with_attachments(req.message, req.attachments)
@@ -483,6 +517,39 @@ def create_app(state: AppState) -> FastAPI:
             # 审批挂起中取消 = 按 deny 决议（spec §6：取消即停止，
             # 被取消的 turn 不应再执行任何工具）
             state.pending_confirm.resolve("deny")
+        return {"ok": True}
+
+    @app.get("/api/sessions")
+    def api_sessions():
+        items = [_session_summary(state, rec) for rec in
+                 sorted(state.store.records.values(),
+                        key=lambda r: r.updated_at, reverse=True)]
+        return {"sessions": items, "active_id": state.active_id}
+
+    @app.post("/api/sessions", status_code=201)
+    def api_sessions_create():
+        # busy 放行（spec §4.1）：新建不碰 turn 通道，后台任务继续跑
+        rec = state.store.create()
+        _switch_active(state, rec.session_id)
+        return _session_summary(state, rec)
+
+    @app.post("/api/sessions/{sid}/activate")
+    def api_sessions_activate(sid: str):
+        if sid not in state.store.records:
+            raise HTTPException(404, "没有这个会话")
+        _switch_active(state, sid)
+        return {"session_id": sid}
+
+    @app.delete("/api/sessions/{sid}")
+    def api_sessions_delete(sid: str):
+        if sid not in state.store.records:
+            raise HTTPException(404, "没有这个会话")
+        if state.busy and state.owner_session_id == sid:
+            raise HTTPException(409, "会话有任务在执行，先取消再删除")
+        state.store.delete(sid)
+        if state.active_id == sid:
+            nxt = state.store.latest() or state.store.create()
+            state.active_id = nxt.session_id
         return {"ok": True}
 
     return app
