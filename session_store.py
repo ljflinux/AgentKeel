@@ -7,11 +7,16 @@ turn 收尾 / 切换 / 新建 / 删除（spec §3.2），其余时刻不写盘�
 原子写（Windows 主场钉死）：唯一 tmp 名（同目录 + uuid 后缀）+ os.replace
 ——Windows 上 os.rename 目标存在即抛 FileExistsError，必须用 replace。
 双线程交错（turn 收尾 worker 线程 vs 切换/新建/删除端点线程）下唯一
-tmp 名使双写互不踩档，最后 replace 者胜（整档快照语义，无需文件锁）。
+tmp 名使双写互不踩档（整档快照语义，无需文件锁）。进程内锁绑
+dump-replace 临界区（SessionStore._lock）——无锁时 A:dump→B:dump→
+B:replace→A:replace 交错会让旧快照最终落盘（新鲜度倒挂）；持锁后
+后进者胜 = 后写者胜。
 """
 import json
 import os
+import re
 import sys
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -53,15 +58,27 @@ class SessionRecord:
     @classmethod
     def from_disk(cls, d: dict) -> "SessionRecord":
         # 容错读取：缺键走默认（版本演进只增不删的前提取）；version 不符
-        # 不炸——镜像语义下旧档照读，写入时以当前 SCHEMA_VERSION 覆写
-        return cls(session_id=str(d["session_id"]),
+        # 不炸——镜像语义下旧档照读，写入时以当前 SCHEMA_VERSION 覆写。
+        # list 字段 isinstance 收窄：类型漂移回退默认空列表，而非 list(str)
+        # 静默碎裂成字符清单。session_id 钉死 8 位 hex（与 create 的
+        # uuid4().hex[:8] 零冲突）——crafted 档（如 "C:/foo"）借 pathlib
+        # 右操作数整体替换语义可致 save/delete 落/删目录外文件，不匹配
+        # 抛 ValueError 按损坏处理（load_all 捕住入 corrupt + stderr 警告）
+        sid = d["session_id"]
+        if not isinstance(sid, str) or not re.fullmatch(r"[0-9a-f]{8}", sid):
+            raise ValueError(f"bad session_id: {sid!r}")
+        v = d.get("history")
+        history = list(v) if isinstance(v, list) else []
+        v = d.get("file_activity")
+        file_activity = list(v) if isinstance(v, list) else []
+        return cls(session_id=sid,
                    title=str(d.get("title", "新会话")),
                    created_at=str(d.get("created_at") or now_iso()),
                    updated_at=str(d.get("updated_at") or now_iso()),
-                   history=list(d.get("history") or []),
+                   history=history,
                    cum_prompt=int(d.get("cum_prompt") or 0),
                    cum_completion=int(d.get("cum_completion") or 0),
-                   file_activity=list(d.get("file_activity") or []))
+                   file_activity=file_activity)
 
     def record_activity(self, entry: dict) -> None:
         """append-only 文件活动，超出上限丢最旧（spec §5.4）。"""
@@ -74,6 +91,7 @@ class SessionStore:
     def __init__(self, workspace: Path):
         self.dir = Path(workspace) / ".agentkeel" / "sessions"
         self.records: dict[str, SessionRecord] = {}
+        self._lock = threading.Lock()     # 绑 dump-replace 临界区（见 save）
 
     def load_all(self) -> list[str]:
         """启动加载：损坏单文件跳过 + stderr 警告，不炸启动；顺手清扫
@@ -104,21 +122,24 @@ class SessionStore:
         return rec
 
     def save(self, rec: SessionRecord) -> None:
-        """原子落盘（唯一 tmp 名 + os.replace，见模块 docstring）。"""
-        self.dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.dir / f"{rec.session_id}.{uuid.uuid4().hex[:8]}.tmp"
-        tmp.write_text(json.dumps(rec.to_disk(), ensure_ascii=False),
-                       encoding="utf-8")
-        os.replace(tmp, self.dir / f"{rec.session_id}.json")
+        """原子落盘（唯一 tmp 名 + os.replace，见模块 docstring）。进程内
+        锁绑 dump-replace 临界区，后进者胜 = 后写者胜。"""
+        with self._lock:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.dir / f"{rec.session_id}.{uuid.uuid4().hex[:8]}.tmp"
+            tmp.write_text(json.dumps(rec.to_disk(), ensure_ascii=False),
+                           encoding="utf-8")
+            os.replace(tmp, self.dir / f"{rec.session_id}.json")
 
     def delete(self, sid: str) -> None:
         """删内存档案 + 删落盘文件（spec §3.2 写入时机：删除）。文件已
-        不存在不算错（幂等）。"""
+        不存在不算错（幂等）；OSError 口径与 load_all 的 tmp 清扫一致
+        （Windows 下 AV/备份瞬时持锁致 PermissionError 是现实事件）。"""
         self.records.pop(sid, None)
         f = self.dir / f"{sid}.json"
         try:
             f.unlink()
-        except FileNotFoundError:
+        except OSError:
             pass
 
     def latest(self) -> SessionRecord | None:
