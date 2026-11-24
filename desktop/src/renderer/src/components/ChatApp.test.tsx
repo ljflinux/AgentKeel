@@ -507,4 +507,51 @@ describe('ChatApp 装配', () => {
     })
     expect(screen.queryByText(/来自会话：会话 B/)).toBeNull()
   })
+
+  it('竞态回归：turn_started 先于 202 落位，用户气泡仍插在流式槽之前', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    // /api/turn 用可控 promise 扣住 202 回包，复现「turn_started SSE 帧
+    // 先到、202 HTTP 后到」的回环竞态窗口（live 验收缺陷 ④ 真实时序）
+    let release202: ((r: Response) => void) | null = null
+    const held202 = new Promise<Response>((resolve) => { release202 = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url)
+      if (u.endsWith('/api/sessions'))
+        return new Response(JSON.stringify(SESSIONS1), { status: 200 })
+      if (u.includes('/api/workspace/'))
+        return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
+      if (u.endsWith('/api/turn')) return held202
+      return new Response(JSON.stringify(SNAP1), { status: 200 })
+    }))
+    const store = createAgentStore()
+    render(<ChatApp store={store} sessionStore={createSessionStore()}
+                    port={49152} />)
+    // 初载历史落地后再发送，防在飞 refreshState 回包把竞态现场洗掉
+    await screen.findByText('早前问题')
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('textbox'), '新问题')
+    await user.type(screen.getByRole('textbox'), '{Enter}')
+    // 202 resolve 之前先投递 turn_started → 流式槽已入列尾
+    act(() => {
+      FakeEventSource.last!.emit('turn_started', {
+        type: 'turn_started', seq: 1, ts: '', data: { session_id: 's1' }
+      })
+    })
+    await vi.waitFor(() => {
+      expect(store.getState().timeline.some(
+        (t) => t.kind === 'message' && t.streaming)).toBe(true)
+    })
+    // 放行 202：乐观插入必须落在末尾流式槽之前——修复前无条件追加会
+    // 排到流式槽之后（回答显示在问题上面），turn_done 重建再「跳」回
+    release202!(new Response(null, { status: 202 }))
+    await vi.waitFor(() => {
+      const tl = store.getState().timeline
+      const userAt = tl.findIndex((t) => t.kind === 'message' && !t.streaming &&
+        'content' in t && t.content === '新问题')
+      const slotAt = tl.findIndex((t) => t.kind === 'message' && t.streaming)
+      expect(userAt).toBeGreaterThan(-1)
+      expect(slotAt).toBe(userAt + 1)
+    })
+    expect(store.getState().busy).toBe(true)
+  })
 })

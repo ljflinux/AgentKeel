@@ -102,6 +102,11 @@ button:disabled { opacity:.5; cursor:default; }
 .shell3 {
   display: grid;
   grid-template-columns: var(--width-session-list) 1fr var(--width-right-panel);
+  /* 行高钉死为容器高：缺此声明时单一隐式行按 auto 随内容撑高，配合
+     grid item 默认 min-height:auto 会把 .chat-col 撑破 100vh → 整页
+     body 滚动、composer 被推到折叠线以下（live 验收缺陷 ②）。
+     minmax(0,·) 压掉内容下限，三栏各自 overflow-y 滚动的前提 */
+  grid-template-rows: minmax(0, 1fr);
   height: 100vh;
 }
 
@@ -109,12 +114,16 @@ button:disabled { opacity:.5; cursor:default; }
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* grid item 默认 min-height:auto 的内容下限 belt-and-braces（与
+     min-width: 0 对称）；三个 grid item 需成套声明 */
+  min-height: 0;
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
 }
 
 .right-panel {
   overflow-y: auto;
+  min-height: 0;
   padding: var(--space-3);
 }
 
@@ -129,6 +138,7 @@ button:disabled { opacity:.5; cursor:default; }
   flex-direction: column;
   padding: var(--space-2);
   overflow-y: auto;
+  min-height: 0; /* grid item 内容下限（同 .chat-col，见 .shell3 注） */
 }
 .session-list .new-session {
   margin-bottom: var(--space-2);

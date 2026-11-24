@@ -16,8 +16,10 @@ type Store = {
   getState: () => AgentState
 }
 
-/** 最后一个流式消息槽的下标；-1 = 无 */
-function lastStreamingIndex(timeline: TimelineItem[]): number {
+/** 最后一个流式消息槽的下标；-1 = 无。导出供 Composer 的 202 乐观插入
+ *  复用（用户气泡插到末尾流式槽之前保序，见 Composer.send 竞态注释）——
+ *  「流式槽在哪」单一事实源，两处判定不许分叉 */
+export function lastStreamingIndex(timeline: TimelineItem[]): number {
   for (let i = timeline.length - 1; i >= 0; i--) {
     const it = timeline[i]
     if (it.kind === 'message' && it.streaming) return i

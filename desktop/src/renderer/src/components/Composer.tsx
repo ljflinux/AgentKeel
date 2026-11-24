@@ -1,7 +1,8 @@
 import type { KeyboardEvent } from 'react'
 import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
-import type { AgentState } from '../stores/agentStore'
+import type { AgentState, DoneMsgItem } from '../stores/agentStore'
+import { lastStreamingIndex } from '../events/applyEvent'
 import { useUiStore } from '../stores/uiStore'
 import { useSessionStore } from '../stores/sessionStore'
 import type { SessionState } from '../stores/sessionStore'
@@ -48,13 +49,25 @@ export function Composer({
     if (r.ok) {
       // 用户气泡提前：202 即入 timeline，不等 turn_started（chunk 3 决策
       // #3；applyEvent 的 turn_started 只开槽 hint、不插用户气泡，与此
-      // 约定配套——历史重放场景由 refreshState 重建补回）
+      // 约定配套——历史重放场景由 refreshState 重建补回）。
+      // 竞态背景（live 验收缺陷 ④）：turn_started SSE 帧可能先于 202 回
+      // 包落位（回环网络谁先到不定）——届时末尾已有流式槽，无条件追加会
+      // 把用户气泡排到回答之后，turn_done 重建再「跳」回正确位置（可见
+      // 跳变）。故插到最后一个流式槽之前保序；busy 门控保证发送时至多一
+      // 个在飞槽（上轮必已终局定稿），插入点语义唯一
       const s = store.getState()
+      const user: DoneMsgItem = {
+        kind: 'message',
+        streaming: false,
+        role: 'user',
+        content: text
+      }
+      const at = lastStreamingIndex(s.timeline)
       store.setState({
-        timeline: [
-          ...s.timeline,
-          { kind: 'message', streaming: false, role: 'user', content: text }
-        ],
+        timeline:
+          at === -1
+            ? [...s.timeline, user]
+            : [...s.timeline.slice(0, at), user, ...s.timeline.slice(at)],
         busy: true
       })
       sessionStore.getState().setDraft(activeId, '')
