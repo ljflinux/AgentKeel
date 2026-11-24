@@ -215,11 +215,11 @@ def tools_for_soul_safe(name: str) -> list[str]:
 
 # ── 版本双源 ─────────────────────────────────────────────────────────
 
-def test_version_dual_source_v018():
+def test_version_dual_source_v020():
     """版本双源钉值（v15_2 一致性测试管相等，本用例管值）：commands 与
-    mcp.CLIENT_INFO 同步升 0.18——静态 pin 变更 = 显式契约事件。"""
-    assert commands.VERSION == "v0.18", commands.VERSION
-    assert mcp.CLIENT_INFO["version"] == "0.18", mcp.CLIENT_INFO
+    mcp.CLIENT_INFO 同步升 0.20——静态 pin 变更 = 显式契约事件。"""
+    assert commands.VERSION == "v0.20", commands.VERSION
+    assert mcp.CLIENT_INFO["version"] == "0.20", mcp.CLIENT_INFO
     assert mcp.CLIENT_INFO["name"] == "agentkeel"
 
 

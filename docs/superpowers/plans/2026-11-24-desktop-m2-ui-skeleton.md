@@ -4045,3 +4045,216 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 - [ ] **Step 8: 执行终检（向控制者汇报）**
 
 汇报清单：三套回归数字（pytest 总数 / vitest 总数 / e2e 2 条）、零改动证明两式输出（区间式 + 工作树式）、台账落档条数与销账/维持分布、三源版本值、`.tmp/v019_ledger.md` 删除确认（commit 成功后执行）。任何一项与预期偏差 → 停下说明，不自行放宽。
+
+---
+
+## 附录：挂账台账落档（Task 15 执行兑现）
+
+> 本节 = `.tmp/v019_ledger.md`（v0.19 PC Client 批挂账唯一载体，永不入库）全集
+> 誊抄入库 + M2 批执行期新增挂账。临时载体在本 commit 落地后退役（Step 7 成功
+> 后删除），此后本节是 ①-52 全集与 M2 新增挂账的入库载体。
+> 处置标记：**[本批销账]**=M2 批已修（附 commit 指针）/ [维持]=原样挂账 /
+> [M3]=顺延下一批 / [钉死]=文档化决策不再动 / [观察]=live 验收留意 /
+> [done]=v0.19 批内已销账。
+
+### （一）§8.2 全表 10 行逐行对账（⑤一行拆 desktop+webapp，共 11 处置）
+
+| §8.2 行 | 处置 | 兑现指针 |
+|---|---|---|
+| 52 will-navigate file: 窗口替换混淆面 | **本批销账** | T8：will-navigate 收窄为仅本应用自身页（94e4dc1）+ isSelfPageUrl host 比对收严（f9d67e9）+ sidecar 会话 token 端到端双保险（88dcb2d） |
+| ㊵ test-results/ 未 gitignore | **本批销账** | T8：desktop/.gitignore 增 `test-results/`（94e4dc1） |
+| ㉗ void 双落点 unhandled rejection | **本批销账** | T8：client 层收口 A/B 同形机制一并修（94e4dc1） |
+| ⑤ thinking-hint 残留（desktop 侧） | **本批销账** | T1：tokens.css 设计基准吸收（c5adb94） |
+| ⑤ thinking-hint 残留（webapp 侧） | 维持 → M3 | 复现台加 seq 断言收口；本批 webapp 零改动（红线） |
+| WebConfirm 竞态小锁 | **本批销账** | T6：小锁包住检查+赋值（a7e5d8f） |
+| 首批 §5.5 工具卡不入 history | 维持 → M3 | 本批缓解=卡片视图缓存（非 dirty 切回保卡片） |
+| 文档性顺车：㊺-51 台账修正 | **本批销账** | 本 commit：v0.19 计划文档七处内容锚点修正（2026-11-20-desktop-dialog-loop.md） |
+| 文档性顺车：webserver.py:315 斜杠文案「挂账 M2」→「M3」 | **本批销账** | Task 3 顺车落地，Task 15 复验（grep「挂账 M2」无命中） |
+| ㊺-52 挂账全集落档入库 | **本批销账** | 本附录即兑现 |
+| 其余 advisory（probeRuntime 超时、崩溃感知、单实例锁等） | 维持挂账 | M3 视需要 |
+
+### （二）v0.19 批挂账全集 ①-52 誊抄 + 处置标注
+
+#### Chunk 1-3（v0.18 遗留 + v0.19 批 Chunk 1-3）
+
+- ① [open] design-doc §3.3 补沙箱 iframe 向量 → **维持（M3，文档缺口）**
+- ② [done] 行档案归因 → **done（v0.19 批已销）**
+- ③ [done] dev server host 验证 → **done（v0.19 批已销）**
+- ④ [open] Chunk 5 E2E 应投 marker extension 实证 env 缝（现 smoke 走
+  fake_llm_server.py 直连，未过 marker extension 路径）→ **维持**（M2 E2E
+  同走 fake_llm_server 直连，未变）
+- ⑤ [open] M2 thinking-hint 残留 → **本批销账（desktop 侧，T1 c5adb94）/
+  webapp 侧维持（M3，见 §8.2 对账行）**
+- ⑥ [open] v0.17 fetch MCP 冷启动超时 → **维持**
+- ⑦ [观察] T8 spec 边缘备注 ×2：localhost DNS 异常、5173 被占 +1 → live 留意
+  → **维持观察**（已并入 v0.19 计划 live 清单第 7 条，本批 ㊻ 补齐现象表现）
+- ⑧ [done] dev CSP 空窗——T10 落地时销账 → **done（v0.19 批已销）**
+- ⑨ [done] T8→Task 14 api 层：base URL 127.0.0.1 字面 + ws:// 约束——围栏已
+  验证遵守 → **done（v0.19 批已销）**
+- ⑩ [open] vitest configLoader ESM/CJS 警告（Vite configLoader native 对
+  vitest.config.ts 按 CJS 加载的告警，功能无损）→ **维持**
+- ⑪ [open] T9 顺延 Minors：restart 组合测试 / probeRuntime 无超时 / types 判别
+  联合 → **维持（M3）**（probeRuntime 无超时=节三 advisory 1 同指一事，
+  ㊺ 交叉引用已补）
+- ⑫ [open] T10 M3：dev CSP 硬编码 5173 → **维持（M3）**
+- ⑬ [open] T10 可选 userinfo 测试变体（http://localhost:5173@evil.example）→
+  **维持**
+- ⑭ [钉死] file://evil-host/share UNC 窗内放行是文档化决策 → **钉死不变**
+- ⑮ [open] RTL cleanup 全局方案：Composer.test.tsx 已用 suite 本地 cleanup
+  （Task 16）；components.test.tsx 仍无（文本唯一性设计）——全局
+  setupFiles/globals:true 决策留后续裁决 → **维持**
+- ⑯ [open] T11 Minors：A ready-无-port 防御分支注释 / B void 补 .catch / C
+  重试空窗无反馈+双击闪烁 / D 退订断言补测 / E as DesktopApi→satisfies /
+  F error 屏 role="alert" → **维持**（B 与 ㉗ 同族，client 层收口后窗口收窄）
+- ⑰ [open] T12 Minors：initialAgentState 工厂化 / addAttachments 批内去重 Set
+  播种 / `?? p` 死分支注释+尾分隔符空名 / uiStore 复位快照+replace /
+  historyToTimeline+工厂隔离性补测 → **维持**
+- ⑱ [open] T13 Minors：M2 turn_error 无槽分支用例 / M3 env.data ?? {} 入口归一
+  / M5 防御分支覆盖三缺口 / M6 message_done 双扫描微效率 / M7 plan:[] vs null
+  下游区分（消费方实锤 ConversationView.tsx:64）→ **维持**（M2 渲染端
+  ConversationView 同构继承该水位）
+- ⑲ [open] T14 Minors：M1 EVENT_TYPES 16 名遍历用例 / M2 getBaseUrl 空串
+  fail-fast / M3 approve 非 2xx「不抛」契约用例 / M4 onerror 重连抖动同值
+  re-render / M5 同机信任不做运行时形状校验显式钉一处 / M6 approve/cancelTurn
+  JSDoc 措辞修正 → **维持**
+
+#### Task 15（对话流组件五件，commit 0b07129）
+
+- ⑳ [open] T15 M-b：ConversationView useEffect 跟随分支无测试 → **维持**
+- ㉑ [open] T15 M-c：useEffect → useLayoutEffect（理论性）→ **维持**
+- ㉒ [open] T15 M-d：ApprovalModal 决议期可重复点击（后端 409 幂等兜底）→
+  **维持**（M2 T13 审批全局化沿用同水位）
+- ㉓ [open] T15 S-a：ToolCard open 混合模式「勿改受控 onToggle」注释 → **维持**
+- ㉔ [open] T15 S-b：索引 key append-only 前提注释 → **维持**
+
+#### Task 16（Composer 三件套，commit 95f516c）
+
+- ㉕ [done] T16 评审 I-1：turn_error 后 turnOverride 残留——已修并销账 →
+  **done（v0.19 批已销）**
+- ㉖ [观察] T16 M-1：turn_done → refreshState 在飞窗口内徽章短暂残留 →
+  **维持观察**
+- ㉗ [open] void 调用 fetch reject 双落点（A=Composer void cancelTurn；
+  B=ChatApp void approve）→ **本批销账**（T8 94e4dc1：client 层
+  safePost 形状映射收口，A/B 同形机制一并修）
+- ㉘ [open] T16 M-3：Composer pickFiles().then(...) 无 .catch → **维持**
+- ㉙ [open] T16 M-4：半 override 无用例钉住 → **维持**
+- ㉚ [open] T16 M-5：停止键连点无防抖（409 幂等兜底）→ **维持**
+- ㉛ [open] T16 S-1：Composer 按字段选择器订阅 uiStore → **维持**
+- ㉜ [open] T16 S-2：Composer 双重判断冗余 + 值域注解 → **维持**
+
+#### Task 17（ChatApp 装配+styles，commit 04f6e94）
+
+- ㉝ [open] T17 M-1：needsRefresh 布尔信号可被在飞 refreshState 吞掉（修法=
+  代数计数）→ **维持（M3）**
+- ㉞ [open] T17 M-2：ChatApp.tsx:18 注释「M1 同构」不准 → **维持**
+- ㉟ [open] T17 M-3：初次/消费 refreshState 均无失败处理且首连失败无自愈 →
+  **维持（M3）**
+- ㊱ [open] T17 S-1：ChatApp.test T1 URL 断言可一字符强化 → **维持**
+- ㊲ [open] T17 S-2：port 变化重建分支无测试 → **维持**
+- ㊳ [观察] T17 S-3：port 变化瞬间 connected 假绿（纯理论记录即可）→
+  **观察**（状态错置已修：原误标 [open]，本批 ㊽ 改 [观察]）
+- ㊴ [观察] T18 环境注记：electron postinstall 被 pnpm 审批跳过，E2E 是首个真
+  启动时刻 → **维持观察**（本批 51 恢复一行式补齐命令 + PowerShell 形态）
+
+#### Task 18（E2E 冒烟，commit f2f7040 + 修复 882ad0f）
+
+- ㊵ [open] T18：test-results/ 不在 desktop/.gitignore → **本批销账**（T8
+  94e4dc1 增 `test-results/`）
+- ㊶ [open] T18 M-1：fakeLlm.on('error') 监听器 throw 归宿与注释不符 →
+  **维持**（M2 T14 沿用原形态，未触）
+- ㊷ [open] T18 M-2：probe fetch 无单次超时 → **维持**（同 ㊺/节三 advisory 1
+  同形机制家族）
+- ㊸ [open] T18 S-1：可补 turn_error 收尾 ❌ count 断言 → **维持**
+- ㊹ [open] T18 S-2：fake_llm_server.py wfile 写循环显式化早断 → **维持**
+
+#### Task 19（收尾落档，commit 3c3ae61）
+
+- ㊺ [open] T19 M-1：probeRuntime 无超时双归档无交叉引用 → **本批销账**（
+  v0.19 计划节三 advisory 1 补「=⑪ 内 probeRuntime 无超时」）
+- ㊻ [open] T19 S-1：live 清单第 7 条⑦部分无现象表现描述 → **本批销账**（
+  两种异常各补一句现象表现）
+- ㊼ [open] T19 S-2：live 清单第 5 条正向检查降级为括号来源注 → **本批销账**（
+  「关窗前先确认子进程可见」提为半句执行步骤，一增一灭完整对照）
+- ㊽ [open] T19 S-3：落档㊳ 状态错置（[open] 应为 [观察]）→ **本批销账**（
+  ㊳ 已改 [观察]）
+- ㊾ [open] T19 S-4：节三「（第二批）」vs 节四「M2 批」标题混用 → **本批销账**（
+  节四标题改「M2 批（=第二批）」）
+- ㊿ [open] T19 S-5：M2 批清单指针「spec §7」部分准确 → **本批销账**（改
+  「spec §2.2 + §7」）
+- 51 [open] T19 S-6：㊴ 补齐命令拆成叙述形态且 bash 前缀 cmd 不可用 →
+  **本批销账**（恢复一行式可复制 + 注明需 bash + 补 PowerShell 形态）
+
+#### 全批终审（APPROVED）
+
+- 52 [open] 终审 S-1：file: 导航窗口替换混淆面（will-navigate 对 file: 放行，
+  Origin "null" 在 CORS 白名单内）→ **本批销账**（T8：token 端到端 88dcb2d +
+  will-navigate 收窄仅本应用自身页 94e4dc1 + isSelfPageUrl host 比对收严
+  f9d67e9；⑭ 钉死语义未动，isLocalUrl 纯函数不变）
+
+> 载体其余小节（「批终态 2026-11-23」「派单注意」）为批次状态与派单执行注记、
+> 非开放挂账：批终态已被 M2 批交付取代；派单注意的 ⑮ cleanup 警告、⑦/㉟
+> live 留意项、关账纪律已分别由上文对应条目与本批执行吸收，不再单列。
+
+### （三）M2 批执行期新增挂账（本批评审产出，格式：来源任务｜条目｜处置）
+
+- T5｜①worker 守卫纳秒窗｜M3
+- T5｜②webserver.py/测试文件规模预警｜M3 拆分评估
+- T5｜③sid 碰撞/save tmp 语义｜M3
+- T5｜④三点契约修订｜已落档
+- T5｜⑤SKIP_DIRS 仅匹配目录名｜维持
+- T5｜⑥symlink 冗余断言｜已落
+- T5｜⑦file 端点 TOCTOU 读 MAX+1 判定｜M3
+- T5｜⑧tree symlink 目录名入树泄露｜M3
+- T5｜⑨session_store 模块 docstring 锁职责未同步｜M3 顺手
+- T5｜⑩load_all 无锁豁免注释｜M3 顺手
+- T6｜①WS 端点鉴权前瞻｜M3
+- T6｜②/docs openapi 未鉴权｜M3
+- T6｜③web_token/web fixture 重复｜维持
+- T7｜①IPC handle 注册挪 createWindow 前｜M3 顺手
+- T7｜②types.ts getToken docstring 中文｜M3 顺手
+- T7｜③主/渲染降级分工注释｜M3
+- T7｜④StrictMode 双 IPC｜维持备查
+- T9｜①readDetail 六 throw 并入+双模型约定注释｜M3 顺手
+- T9｜②getWorkspaceTree 端点断言补｜M3
+- T9｜③英文 docstring 统一｜M3
+- T9｜④sid 编码/错误串形状｜M3
+- T9｜⑤无合并展开统一｜M3
+- T10｜①forget(sid) evict+SessionMarks.dirty 责任 docstring｜M3
+- T10｜②resync 对账 marks busy｜M3（消费面已由 T12 cache-hit busy 双源 + T13
+  审批兜底大幅收窄）
+- T10｜③OR-sticky 反向测试｜M3
+- T10｜④CachedView 只读契约 docstring｜M3
+- T10｜⑤ApplyOpts activeId='' 语义 docstring｜M3
+- T11｜Minor 1 busy 双源｜**销账**（fee18eb）
+- T11｜disposed guard｜**销账**（ef39621）
+- T11｜CachedView 不含 pendingApproval｜**销账**（架构性解决：T13 363a2a9
+  审批全局化，pending 不再随切换灌回）
+- T12｜①preview 失败静默踢回列表｜M3（错误呈现收尾）
+- T12｜②树静态快照无重拉｜M3
+- T12｜③preview 缺 alive 式卸载守卫｜M3 顺手
+- T12｜④RightPanel.test beforeEach/afterEach 口径统一｜M3 顺手
+- T13｜①needsRefresh .then 补 .catch 一行收口｜M3 顺手
+- T13｜②drafts[''] 翻正迁移｜M3（'' 键残留归 T10 forget 家族）
+- T13｜③textAtSend 比对守卫｜M3（既有水位延续）
+- T14｜①playwright.config workers:1 补 why 注释｜M3 顺手
+- T14｜②B 轮 turn_error 归因点｜M3
+- T14｜候选升级：fake LLM 回显模式→三向互斥｜M3
+- T15｜E2E 首轮冷启动偶发红：A/B 用例 ：122 B 标题翻正断言超时（首轮全负载
+  19.1s，复跑三轮 3.6-3.7s 全绿）——turn 收尾单发刷新竞态窗口，与 ㉟/T13①/
+  T10② 同族｜维持（不新增修法，M3 刷新竞态家族一并看）
+
+### （四）执行期口径记录（固化，防后续批次误读）
+
+- E2E 统一口径：`cd desktop && pnpm run e2e`（= electron-vite build +
+  playwright test）。本计划 Task 14 Step 2 写的 `pnpm exec playwright test`
+  是文本缺口——裸 playwright 会用旧 `out/` 构建产物，改代码后跑必红；以本条
+  口径为准，不改原文。
+- T12 三处计划外改动裁定记录（spec 评审定性正当）：setSidecarPort 移 render
+  体=真实首载 bug 修复（还原实验实证）、disposed guard、ChatApp.test 进
+  commit=计划遗漏项。
+- T15 执行期连带：tests/test_v15_1_offline.py 横幅钉子同步
+  （`[AgentKeel v0.18 — Prompts]` → `[AgentKeel v0.20 — Prompts]`）——计划
+  Step 1 只核查了 test_v15_2 不硬编码版本串，漏了 v15_1 横幅测试同样硬编码；
+  属升版的必要连带，随主 commit 一并提交。
+- 数字基线：本批收尾实测 pytest 428 passed / 1 skipped、vitest 119 passed /
+  14 files、E2E 2 passed（计划预估总数已过时，红线=全绿，以实际为准）。

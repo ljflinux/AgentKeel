@@ -5198,15 +5198,21 @@ git commit -m "docs(v0.19): desktop batch closeout ledger (live acceptance, advi
 3. **附件路径注入端到端**：真实文件经对话框选入 + format_message_with_attachments
    生效可见（发出的 prompt 里出现路径清单）
 4. **真实 write 工具审批模态流**：ApprovalModal 弹出 → 批准/拒绝 → 工具卡落定
-5. **关窗收树目检**：直接点 × 关窗后任务管理器中 python（main.py --web）进程树
-   无残留（并纳 Task 11 Step 5 第 2/4 条：运行期任务管理器应见 python 子进程；
-   收树走 before-quit → taskkill /T /F）
+5. **关窗收树目检**：关窗前先在任务管理器确认 python（main.py --web）子进程
+   可见，再点 × 关窗，进程树应无残留（并纳 Task 11 Step 5 第 2/4 条：运行期
+   应见子进程 → 关窗后消失，一增一灭完整对照；收树走 before-quit →
+   taskkill /T /F）
 6. **dev 冒烟（来源 Task 11 Step 5 顺延，用户手动验收）**：`cd desktop && pnpm dev`
    ——窗口应出现，短暂「正在启动 sidecar…」后进入对话区（含 `:端口` 字样）；
    把仓库根 python 改名模拟无运行时，应见错误屏 + 重试按钮，主进程不崩
    （验证 probeRuntime + ENOENT 监听）。若任一异常，回对应任务修（spawn env /
    probeRuntime / 收树路径），其余视觉项留本清单终验
-7. **live 留意项（台账⑦/㉟）**：localhost DNS 异常、5173 被占 +1（⑦）；
+7. **live 留意项（台账⑦/㉟）**：localhost DNS 异常（现象：hosts/代理把
+   localhost 解析改写、不再指向本机回环——dev 态窗口加载 `localhost:5173`
+   白屏或 dev console 出现 CSP/CORS 拒绝；sidecar API 基址用 `127.0.0.1`
+   字面不受 DNS 影响，受影响的是 dev 页面加载与 CORS origin 串匹配）、
+   5173 被占 +1（现象：`pnpm dev` 控制台提示端口占用、dev server 实际起在
+   5174+，CORS 白名单与 dev CSP 注入仍钉 5173 即静默失效）（⑦）；
    首连空 UI 路径——refreshState 失败无自愈，若首连即失败 UI 持续空到下一置位
    事件（㉟；SidecarGate 端口探测使失败窗口极窄，可顺带观察）
 
@@ -5221,16 +5227,17 @@ v0.19 bump 随下一批（M2/第二批）收尾任务执行——#163 的 M1 终
 ### 三、评审 advisory 挂账（第二批）
 
 1. **probeRuntime 无超时**：python wrapper 挂起 → gate 永停「正在启动」；包
-   3-5s 超时即可（sidecar.ts probe fetch，与㊷同形机制，第二批一并落）
+   3-5s 超时即可（=⑪ 内 probeRuntime 无超时，两处同指一事；sidecar.ts probe
+   fetch，与㊷同形机制，第二批一并落）
 2. **sidecar 运行期崩溃主进程不感知**：exit 监听只在 start 窗口内活跃；随第
    二批会话管理一并考虑
 3. **单实例锁**：chunk 2 头决策已记录取舍（未做，第二批视需要）
 
-### 四、M2 批挂账
+### 四、M2 批（=第二批）挂账
 
 多会话 / 右侧面板 / Minimap / WorkBuddy 视觉精修 / 拖拽选文件
 （`webUtils.getPathForFile` 经 preload 暴露，chunk 4 头决策砍除留痕）/
-打包形态（electron-builder）——spec §7 后续批次清单。
+打包形态（electron-builder）——spec §2.2 + §7 后续批次清单。
 
 ### 五、评审挂账全集（①-㊹）
 
@@ -5343,7 +5350,7 @@ v0.19 bump 随下一批（M2/第二批）收尾任务执行——#163 的 M1 终
   error→retry→新 port 的重连+setSidecarPort+二次 refreshState 链路五用例未
   覆盖。当前结构下 error 屏先卸载 ChatApp，分支实为防御性冗余，优先级低；
   可并入⑳ useEffect 分支测试家族
-- ㊳ [open] T17 S-3：port 变化瞬间 connected 假绿——close() 不触发 onerror，
+- ㊳ [观察] T17 S-3：port 变化瞬间 connected 假绿——close() 不触发 onerror，
   旧连接关闭后 connected 残留 true 直至新连接 onopen（sse.ts:47-49 +
   ChatApp.tsx:69）。实践中 port 变化必经 error 屏卸载，纯理论记录即可
 
@@ -5352,10 +5359,13 @@ v0.19 bump 随下一批（M2/第二批）收尾任务执行——#163 的 M1 终
 - ㊴ [观察] T18 环境注记：electron@45 devDep 的 postinstall（下载 ~150MB
   二进制）被 pnpm 构建审批跳过 → node_modules/electron 只有 JS 壳，此前
   vitest/jsdom 与 electron-vite build 均不碰真二进制，E2E 是首个真启动时刻
-  （`electron.launch: Electron failed to install correctly`）。本机已补齐：
-  ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ 执行
-  node node_modules/electron/install.js（GitHub 源与 npmmirror.com/mirrors
-  前缀 fetch failed，CDN 前缀 200 OK）。CI/他人环境复现需同款补救；治本=
+  （`electron.launch: Electron failed to install correctly`）。本机已补齐（一行
+  式可复制，需 bash；Windows PowerShell 先
+  `$env:ELECTRON_MIRROR='https://cdn.npmmirror.com/binaries/electron/'` 再
+  `node node_modules/electron/install.js`）：
+  `ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ node node_modules/electron/install.js`
+  （GitHub 源与 npmmirror.com/mirrors 前缀 fetch failed，CDN 前缀
+  200 OK）。CI/他人环境复现需同款补救；治本=
   package.json `pnpm.onlyBuiltDependencies` 审批 electron
 - ㊵ [open] T18（spec 评审发现）：`test-results/` 不在 desktop/.gitignore 与根
   .gitignore——每次 e2e 跑后生成（.last-run.json）造成未跟踪脏面（Task 19
