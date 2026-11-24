@@ -4,10 +4,14 @@ import {
   cancelTurn,
   getState,
   postTurn,
+  setAuthToken,
   setSidecarPort
 } from './client'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  setAuthToken('')
+  vi.unstubAllGlobals()
+})
 
 describe('api/client', () => {
   it('postTurn 202 → ok:true，请求体含可选 override 字段', async () => {
@@ -75,7 +79,23 @@ describe('api/client', () => {
     )
     await cancelTurn()
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:49152/api/cancel', { method: 'POST' }
+      'http://127.0.0.1:49152/api/cancel',
+      expect.objectContaining({ method: 'POST' })
+    )
+  })
+
+  it('setAuthToken 后 fetch 带 Authorization Bearer（spec §6.1）', async () => {
+    setSidecarPort(49152)
+    setAuthToken('t'.repeat(64))
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Response(null, { status: 202 })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await postTurn({ message: 'x' })
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      `Bearer ${'t'.repeat(64)}`
     )
   })
 })

@@ -33,7 +33,8 @@ beforeEach(() => {
     getStatus: vi.fn(async () => null),
     // 契约要求返回退订函数（评审修复 I2）——桩给 no-op 即可
     onSidecar: (_cb: (s: SidecarStatus) => void): (() => void) => () => {},
-    retrySidecar: vi.fn(async () => {})
+    retrySidecar: vi.fn(async () => {}),
+    getToken: vi.fn(async () => 't'.repeat(64))
   } as DesktopApi
 })
 

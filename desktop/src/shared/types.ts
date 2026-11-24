@@ -17,6 +17,10 @@ export interface DesktopApi {
   /** 订阅 sidecar 状态推送；返回退订函数（effect cleanup 调用，防重复订阅） */
   onSidecar(cb: (s: SidecarStatus) => void): () => void
   retrySidecar(): Promise<void>
+  /** Fetch the sidecar session token (spec 6.1). fetch sends Bearer,
+   *  EventSource appends ?token=. Generated in main before spawn,
+   *  delivered over IPC. */
+  getToken(): Promise<string>
 }
 
 // ── M1 事件协议（16 事件统一信封，events.py 同构） ──────────────────

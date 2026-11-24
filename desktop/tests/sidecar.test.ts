@@ -351,4 +351,36 @@ describe('SidecarManager', () => {
     await m.stop()
     expect(spawnMock).not.toHaveBeenCalled()
   })
+
+  it('waitReady 就绪探测携带 Bearer token（spec §6.1：无 header 则被 401 挡死）', async () => {
+    stubHappyPath()
+    const fetchMock = vi.fn(
+      async (_url: string | URL, init?: RequestInit) => ({
+        ok: true,
+        status: 200
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const m = new SidecarManager({ ...baseOpts, token: 'a'.repeat(64) })
+    await expect(m.start()).resolves.toBe(49152)
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined
+    const headers = init?.headers as Record<string, string> | undefined
+    expect(headers?.Authorization).toBe(`Bearer ${'a'.repeat(64)}`)
+  })
+
+  it('无 token：探测请求不带 Authorization 头（手动启动形态兼容）', async () => {
+    stubHappyPath()
+    const fetchMock = vi.fn(
+      async (_url: string | URL, init?: RequestInit) => ({
+        ok: true,
+        status: 200
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const m = new SidecarManager({ ...baseOpts })
+    await expect(m.start()).resolves.toBe(49152)
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined
+    const headers = init?.headers as Record<string, string> | undefined
+    expect(headers?.Authorization).toBeUndefined()
+  })
 })

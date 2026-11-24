@@ -19,7 +19,8 @@ function stubApi(
       listeners.push(cb)
       return () => {}
     },
-    retrySidecar
+    retrySidecar,
+    getToken: vi.fn(async () => 't'.repeat(64))
   } as DesktopApi
   return {
     // React 19 自动批处理下 emit 需包 act，同步断言才可见（执行期实测修订）

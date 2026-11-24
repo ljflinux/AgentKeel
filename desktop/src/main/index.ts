@@ -2,11 +2,15 @@ import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { SidecarManager } from './sidecar'
+import { generateToken } from './token'
 import { externalOpenable, isLocalUrl } from './url-gate'
 import type { SidecarStatus } from '../shared/types'
 
 const isDev = !!process.env.ELECTRON_RENDERER_URL // electron-vite 约定
 const DEV_URL = process.env.ELECTRON_RENDERER_URL
+
+// 会话 token（spec §6.1）：主进程生成一次，spawn env 注入与 IPC 下发共用
+const sessionToken = generateToken()
 
 let win: BrowserWindow | null = null
 let manager: SidecarManager | null = null
@@ -107,12 +111,16 @@ app.whenReady().then(async () => {
   manager = new SidecarManager({
     cwd: repoRoot,
     workspace: process.env.AGENTKEEL_WORKSPACE || homedir(),
+    token: sessionToken,
     onStatus: pushStatus
   })
 
   // 初值兜底（评审 I3）：推送与 renderer effect 注册之间有时序缝，mount
   // 时主动拉一次 lastStatus
   ipcMain.handle('sidecar:status:get', () => lastStatus)
+
+  // token 是必发件（spec §6.1）：渲染端拿不到时直接让 IPC 抛错，不设降级
+  ipcMain.handle('auth:token:get', () => sessionToken)
 
   ipcMain.handle('sidecar:retry', async () => {
     if (!manager) return

@@ -13,6 +13,25 @@ export function getBaseUrl(): string {
   return baseUrl
 }
 
+let authToken = ''
+
+/** Injected by ChatApp mount over IPC (spec 6.1). Empty string = no
+ *  token, all fetches go without Authorization (manual sidecar start
+ *  debugging mode). */
+export function setAuthToken(t: string): void {
+  authToken = t
+}
+
+/** For sse.ts to build the EventSource query (EventSource cannot set
+ *  custom headers). */
+export function getAuthToken(): string {
+  return authToken
+}
+
+function authHeaders(): Record<string, string> {
+  return authToken ? { Authorization: `Bearer ${authToken}` } : {}
+}
+
 export interface TurnRequestPayload {
   message: string
   attachments?: string[]
@@ -39,7 +58,7 @@ export async function postTurn(body: TurnRequestPayload): Promise<TurnResult> {
   try {
     r = await fetch(`${baseUrl}/api/turn`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     })
   } catch {
@@ -59,7 +78,7 @@ export async function postTurn(body: TurnRequestPayload): Promise<TurnResult> {
 /** GET /api/state 投影（非 200 抛 Error）；网络层错误（fetch reject）
  *  由调用方处理，本函数只映射 HTTP 状态 */
 export async function getState(): Promise<StateSnapshot> {
-  const r = await fetch(`${baseUrl}/api/state`)
+  const r = await fetch(`${baseUrl}/api/state`, { headers: authHeaders() })
   if (!r.ok) throw new Error(`GET /api/state -> ${r.status}`)
   return (await r.json()) as StateSnapshot
 }
@@ -74,7 +93,7 @@ export async function approve(
 ): Promise<void> {
   await fetch(`${baseUrl}/api/approve/${reqId}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ decision })
   })
 }
@@ -82,5 +101,8 @@ export async function approve(
 /** POST /api/cancel 空 body（无返回体消费）；网络层错误（fetch reject）
  *  由调用方处理，本函数只映射 HTTP 状态 */
 export async function cancelTurn(): Promise<void> {
-  await fetch(`${baseUrl}/api/cancel`, { method: 'POST' })
+  await fetch(`${baseUrl}/api/cancel`, {
+    method: 'POST',
+    headers: { ...authHeaders() }
+  })
 }

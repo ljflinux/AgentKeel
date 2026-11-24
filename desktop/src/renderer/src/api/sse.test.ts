@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { connectEvents } from './sse'
-import { setSidecarPort } from './client'
+import { setAuthToken, setSidecarPort } from './client'
 import type { EventEnvelope } from '../../../shared/types'
 
 class FakeEventSource {
@@ -34,7 +34,10 @@ class FakeEventSource {
   }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  setAuthToken('')
+  vi.unstubAllGlobals()
+})
 
 describe('api/sse', () => {
   it('连 /api/events；named 帧解析完整信封回传', () => {
@@ -70,5 +73,15 @@ describe('api/sse', () => {
     const src = FakeEventSource.last!
     src.emitRaw('message_delta', '{broken')
     expect(got).toEqual([])
+  })
+
+  it('setAuthToken 后 EventSource URL 拼 ?token=（原生 ES 不能设 header）', () => {
+    setSidecarPort(49152)
+    setAuthToken('t'.repeat(64))
+    vi.stubGlobal('EventSource', FakeEventSource)
+    connectEvents(() => {}, () => {})
+    expect(FakeEventSource.last!.url).toBe(
+      `http://127.0.0.1:49152/api/events?token=${'t'.repeat(64)}`
+    )
   })
 })

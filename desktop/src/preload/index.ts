@@ -14,7 +14,8 @@ const api: DesktopApi = {
       ipcRenderer.off('sidecar:status', wrapped)
     }
   },
-  retrySidecar: (): Promise<void> => ipcRenderer.invoke('sidecar:retry')
+  retrySidecar: (): Promise<void> => ipcRenderer.invoke('sidecar:retry'),
+  getToken: (): Promise<string> => ipcRenderer.invoke('auth:token:get')
 }
 
 contextBridge.exposeInMainWorld('api', api)

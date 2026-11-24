@@ -1,5 +1,5 @@
 import type { EventEnvelope } from '../../../shared/types'
-import { getBaseUrl } from './client'
+import { getBaseUrl, getAuthToken } from './client'
 
 export interface EventsConnection {
   close(): void
@@ -31,7 +31,11 @@ export function connectEvents(
   onEnvelope: (e: EventEnvelope) => void,
   onStatus: (connected: boolean) => void
 ): EventsConnection {
-  const source = new EventSource(`${getBaseUrl()}/api/events`)
+  // 原生 EventSource 不能设自定义 header——token 走 query（spec §6.1）
+  const tokenQs = getAuthToken()
+    ? `?token=${encodeURIComponent(getAuthToken())}`
+    : ''
+  const source = new EventSource(`${getBaseUrl()}/api/events${tokenQs}`)
   source.onopen = () => onStatus(true)
   source.onerror = () => onStatus(false)
   for (const type of EVENT_TYPES) {

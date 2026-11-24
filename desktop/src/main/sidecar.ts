@@ -9,6 +9,7 @@ export interface SidecarOptions {
   workspace: string // AGENT_WORKSPACE（tools 沙箱 / bash cwd / prompt 三处效应）
   port?: number // 注入端口（测试确定性）；缺省取系统空闲端口
   readinessTimeoutMs?: number // 默认 60_000（MCP 冷启动可超 30s，spec §3.2）
+  token?: string // 会话 token（spec §6.1）；空/缺省 = 不注入 env、探测不带 header（手动启动形态兼容）
   onStatus?: (s: SidecarStatus) => void
 }
 
@@ -50,6 +51,7 @@ export class SidecarManager {
   private readonly workspace: string
   private readonly port?: number
   private readonly readinessTimeoutMs: number
+  private readonly token?: string
   private readonly onStatus?: (s: SidecarStatus) => void
 
   constructor(opts: SidecarOptions) {
@@ -59,6 +61,7 @@ export class SidecarManager {
     this.workspace = opts.workspace
     this.port = opts.port
     this.readinessTimeoutMs = opts.readinessTimeoutMs ?? 60_000
+    this.token = opts.token
     this.onStatus = opts.onStatus
   }
 
@@ -110,13 +113,14 @@ export class SidecarManager {
       throw new Error('start 已被 stop/restart 打断（spawn 前放弃）')
     }
     this.onStatus?.({ phase: 'starting', port })
-    // env 只覆盖两键、其余继承——PATH 必须继承，否则 Windows 找不到 python
+    // env 只覆盖基础键、其余继承——PATH 必须继承，否则 Windows 找不到 python
     const child = spawn(this.command, this.args, {
       cwd: this.cwd,
       env: {
         ...process.env,
         WEB_PORT: String(port),
-        AGENT_WORKSPACE: this.workspace
+        AGENT_WORKSPACE: this.workspace,
+        ...(this.token ? { AGENTKEEL_TOKEN: this.token } : {})
       },
       stdio: 'inherit', // dev 期 sidecar 日志直通终端；打包后无控制台静默无害
       windowsHide: true
@@ -222,8 +226,14 @@ export class SidecarManager {
     while (Date.now() < deadline) {
       if (isCancelled()) return
       try {
-        // I1：单请求 2s 硬超时——单个挂死请求不再击穿整体 deadline
-        const r = await fetch(url, { signal: AbortSignal.timeout(2000) })
+        // I1：单请求 2s 硬超时——单个挂死请求不再击穿整体 deadline；
+        // 有 token 时带 Bearer header（spec §6.1：无则被服务端 401 挡死）
+        const r = await fetch(url, {
+          signal: AbortSignal.timeout(2000),
+          headers: this.token
+            ? { Authorization: `Bearer ${this.token}` }
+            : undefined
+        })
         if (r.ok) return
       } catch {
         /* 未起/未就绪/单请求 abort，继续轮询 */

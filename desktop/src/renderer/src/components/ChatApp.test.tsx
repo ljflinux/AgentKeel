@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
-import type { EventEnvelope } from '../../../shared/types'
+import type { DesktopApi, EventEnvelope, SidecarStatus } from '../../../shared/types'
 import { createAgentStore } from '../stores/agentStore'
 import { ChatApp } from './ChatApp'
 
@@ -8,7 +8,7 @@ class FakeEventSource {
   static last: FakeEventSource | null = null
   closed = false
   private listeners = new Map<string, ((e: MessageEvent) => void)[]>()
-  constructor(_url: string) {
+  constructor(public url: string) {
     FakeEventSource.last = this
   }
   addEventListener(type: string, cb: (e: MessageEvent) => void): void {
@@ -44,10 +44,22 @@ const SNAP2 = { ...SNAP1, route_mode: 'react' }
 
 afterEach(() => {
   cleanup()
+  delete (window as { api?: unknown }).api
   vi.unstubAllGlobals()
 })
 
 describe('ChatApp 装配', () => {
+  beforeEach(() => {
+    window.api = {
+      pickFiles: vi.fn(async () => []),
+      getStatus: vi.fn(async () => null),
+      // 契约要求返回退订函数——桩给 no-op（同 Composer.test 口径）
+      onSidecar: (_cb: (s: SidecarStatus) => void): (() => void) => () => {},
+      retrySidecar: vi.fn(async () => {}),
+      getToken: vi.fn(async () => '')
+    } as DesktopApi
+  })
+
   it('mount：setSidecarPort 生效 + 初次 refreshState（徽章 + 历史重放）', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
     const fetchMock = vi.fn(
@@ -56,6 +68,7 @@ describe('ChatApp 装配', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
     render(<ChatApp store={createAgentStore()} port={49152} />)
+    await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     expect(FakeEventSource.last!.closed).toBe(false)
     // baseUrl 生效的证据链：fetch URL 指向注入端口（getState 走 getBaseUrl）
     expect(String(fetchMock.mock.calls[0][0])).toContain(':49152')
@@ -72,6 +85,7 @@ describe('ChatApp 装配', () => {
       vi.fn(async () => new Response(JSON.stringify(SNAP1), { status: 200 }))
     )
     render(<ChatApp store={createAgentStore()} port={49152} />)
+    await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     // emit 包 act：帧驱动 setState 同步落盘后再断言（testing-library 的
     // auto-act 只包 render/userEvent，不包裸事件回调）
     act(() => {
@@ -129,14 +143,27 @@ describe('ChatApp 装配', () => {
     expect(store.getState().turnOverride).toBeNull()
   })
 
-  it('unmount：EventSource close（不泄漏连接）', () => {
+  it('unmount：EventSource close（不泄漏连接）', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response(JSON.stringify(SNAP1), { status: 200 }))
     )
     const { unmount } = render(<ChatApp store={createAgentStore()} port={49152} />)
+    await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     unmount()
     expect(FakeEventSource.last!.closed).toBe(true)
+  })
+
+  it('getToken 非空 → EventSource URL 带 ?token=（token 先于连接）', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(SNAP1), { status: 200 }))
+    )
+    vi.mocked(window.api.getToken).mockResolvedValue('t'.repeat(64))
+    render(<ChatApp store={createAgentStore()} port={49152} />)
+    await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
+    expect(FakeEventSource.last!.url).toContain(`?token=${'t'.repeat(64)}`)
   })
 })

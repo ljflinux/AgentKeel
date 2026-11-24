@@ -4,9 +4,10 @@ import type { StoreApi } from 'zustand'
 import type { AgentState } from '../stores/agentStore'
 import { historyToTimeline } from '../stores/agentStore'
 import { applyEvent } from '../events/applyEvent'
-import { approve, getState, setSidecarPort } from '../api/client'
+import { approve, getState, setAuthToken, setSidecarPort } from '../api/client'
 import type { ApprovalDecision } from '../api/client'
 import { connectEvents } from '../api/sse'
+import type { EventsConnection } from '../api/sse'
 import { TitleBar } from './TitleBar'
 import { ConversationView } from './ConversationView'
 import { ApprovalModal } from './ApprovalModal'
@@ -54,22 +55,38 @@ export function ChatApp({
     }))
   }
 
-  // SSE 接线：mount 一次；端口流动（重试换端口）时重建连接
+  // SSE 接线：mount 一次；token 经 IPC 落位后才建连接（同一 async 续体
+  // 保证 EventSource 构造时 authToken 已就绪——then 式独立 effect 按声明
+  // 序执行会输给同步 connect，401 死锁）；端口流动（重试换端口）时重建
   useEffect(() => {
-    setSidecarPort(port)
-    const conn = connectEvents(
-      (e) => {
-        // turn_error 不走 refreshState 链（applyEvent 不置 needsRefresh，M1
-        // 同水位）——但「本轮」标注随本轮终局归零是统一不变量：成功轮/
-        // 中断轮经 refreshState 归零，失败轮在此特判（评审 I-1：否则
-        // turnOverride 残留，徽章（本轮）标注跨轮说谎）
-        if (e.type === 'turn_error') store.setState({ turnOverride: null })
-        applyEvent(store, e)
-      },
-      (connected) => store.setState({ connected })
-    )
-    void refreshState() // 初次：历史重放 + 徽章 + 选择器列表
-    return () => conn.close()
+    let conn: EventsConnection | null = null
+    let disposed = false
+    void (async () => {
+      try {
+        const t = await window.api.getToken()
+        if (!disposed) setAuthToken(t)
+      } catch {
+        if (!disposed) setAuthToken('') // IPC 失败 = 无 token 模式，不阻断装配
+      }
+      if (disposed) return
+      setSidecarPort(port)
+      conn = connectEvents(
+        (e) => {
+          // turn_error 不走 refreshState 链（applyEvent 不置 needsRefresh，M1
+          // 同水位）——但「本轮」标注随本轮终局归零是统一不变量：成功轮/
+          // 中断轮经 refreshState 归零，失败轮在此特判（评审 I-1：否则
+          // turnOverride 残留，徽章（本轮）标注跨轮说谎）
+          if (e.type === 'turn_error') store.setState({ turnOverride: null })
+          applyEvent(store, e)
+        },
+        (connected) => store.setState({ connected })
+      )
+      void refreshState() // 初次：历史重放 + 徽章 + 选择器列表
+    })()
+    return () => {
+      disposed = true
+      conn?.close()
+    }
   }, [port, store])
 
   // needsRefresh 消费：applyEvent 置位 → 此处异步拉全量投影
