@@ -17,6 +17,7 @@ import { ConversationView } from './ConversationView'
 import { ApprovalModal } from './ApprovalModal'
 import { Composer } from './Composer'
 import { SessionList } from './SessionList'
+import { RightPanel } from './RightPanel'
 
 /** 装配层（M2 三栏，spec §5.1）：SSE 帧 → applyEvent（跨会话过滤）→
  *  store → 各组件纯消费。switchTo 是会话切换唯一入口：当前视图整组
@@ -38,6 +39,12 @@ export function ChatApp({
 }) {
   const pendingApproval = useStore(store, (s) => s.pendingApproval)
   const needsRefresh = useStore(store, (s) => s.needsRefresh)
+
+  // 端口同步落位（render 期、同值幂等）：RightPanel 子 effect 先于本组件
+  // 的异步续体发起首个 workspace/tree fetch——setSidecarPort 若留在续体
+  // await 之后，首载树请求会打出无端口的相对路径（fetch file:// 失败 →
+  // 「工作空间不可用」且无重试）。token 仍走 IPC await（授权语义不变）
+  setSidecarPort(port)
 
   const refreshState = async (): Promise<void> => {
     const sid = sessionStore.getState().activeId
@@ -139,7 +146,6 @@ export function ChatApp({
         if (!disposed) setAuthToken('') // IPC 失败 = 无 token 模式，不阻断装配
       }
       if (disposed) return
-      setSidecarPort(port)
       conn = connectEvents(
         (e) => {
           const sid = (e.data as { session_id?: string }).session_id
@@ -213,7 +219,7 @@ export function ChatApp({
         <Composer store={store} />
       </div>
       <aside className="right-panel">
-        {/* Task 12 落 RightPanel；本任务占位 */}
+        <RightPanel sessionStore={sessionStore} />
       </aside>
     </div>
   )

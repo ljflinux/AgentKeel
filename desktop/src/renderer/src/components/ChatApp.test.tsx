@@ -54,6 +54,11 @@ const SESSIONS1 = {
   active_id: 's1'
 }
 
+// T12 起 RightPanel mount 真实发起 /api/workspace/tree——必须按形状分流
+// 回 TreeResponse：SNAP（StateSnapshot）是 200 而非 reject，`tree.nodes`
+// 为 undefined 会让 TreeView 的 nodes.map 崩溃卸掉整棵树
+const WORKSPACE_TREE = { root: '/', nodes: [], truncated: false }
+
 /** M2 mount 同时打 /api/state 与 /api/sessions——按 URL 分流，
  *  防止 SNAP 形状灌进 setSessions 崩掉 SessionList */
 function mockFetch(snap = SNAP1, sessions = SESSIONS1) {
@@ -61,6 +66,8 @@ function mockFetch(snap = SNAP1, sessions = SESSIONS1) {
     const u = String(url)
     if (u.endsWith('/api/sessions'))
       return new Response(JSON.stringify(sessions), { status: 200 })
+    if (u.includes('/api/workspace/'))
+      return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
     return new Response(JSON.stringify(snap), { status: 200 })
   })
 }
@@ -91,7 +98,8 @@ describe('ChatApp 装配', () => {
                     port={49152} />)
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     expect(FakeEventSource.last!.closed).toBe(false)
-    // baseUrl 生效的证据链：首个 fetch（串行双载下是 /api/sessions）
+    // baseUrl 生效的证据链：首个 fetch（T12 起是 RightPanel 的 tree 请求，
+    // 子 effect 先于父组件异步续体发起；串行双载的 /api/sessions 随后）
     // URL 已指向注入端口
     expect(String(fetchMock.mock.calls[0][0])).toContain(':49152')
     expect(await screen.findByText('范式 auto')).toBeTruthy()
@@ -126,6 +134,9 @@ describe('ChatApp 装配', () => {
       const u = String(url)
       if (u.endsWith('/api/sessions'))
         return new Response(JSON.stringify(SESSIONS1), { status: 200 })
+      // workspace 分流在计数前：RightPanel 的树请求不得吃掉 stateCalls===1
+      if (u.includes('/api/workspace/'))
+        return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
       stateCalls += 1
       return new Response(
         JSON.stringify(stateCalls === 1 ? SNAP1 : SNAP2), { status: 200 })
@@ -196,13 +207,16 @@ describe('ChatApp 装配', () => {
       pending_approval: { req_id: 'r1', name: 'rm -rf', diff_preview: '- x' }
     }
     // 按 URL 分流：/api/approve 返 409，/api/state 正常投影，
-    // /api/sessions 返快照（M2 mount 双初载都要喂）
+    // /api/sessions 返快照（M2 mount 双初载都要喂），/api/workspace/* 返
+    // 合法树（T12 起 RightPanel mount 真实打树端点，见 WORKSPACE_TREE 注）
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: RequestInfo | URL) => {
         const u = String(url)
         if (u.endsWith('/api/sessions'))
           return new Response(JSON.stringify(SESSIONS1), { status: 200 })
+        if (u.includes('/api/workspace/'))
+          return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
         if (u.includes('/api/approve/')) {
           return new Response(JSON.stringify({ detail: 'conflict' }), { status: 409 })
         }
@@ -239,6 +253,8 @@ describe('ChatApp 装配', () => {
         return new Response(
           JSON.stringify({ ...sessionsSnap, active_id: activeNow }),
           { status: 200 })
+      if (u.includes('/api/workspace/'))
+        return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
       if (u.includes('/activate')) {
         activeNow = u.includes('sB') ? 'sB' : 'sA'
         return new Response(null, { status: 204 })
@@ -314,10 +330,14 @@ describe('ChatApp 装配', () => {
         return new Response(
           JSON.stringify({ ...sessionsSnap, active_id: activeNow }),
           { status: 200 })
+      if (u.includes('/api/workspace/'))
+        return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
       if (u.includes('/activate')) {
         activeNow = u.includes('sB') ? 'sB' : 'sA'
         return new Response(null, { status: 204 })
       }
+      // workspace 分流在计数前：RightPanel 的树请求不得吃掉 stateCalls===1
+      // 的慢回包（吃了则初载 state 变即时回包，竞态设计失效）
       stateCalls += 1
       if (stateCalls === 1) {
         // 初载 /api/state（串行双载下发起时 sid='sA'）拖 50ms——
@@ -358,6 +378,9 @@ describe('ChatApp 装配', () => {
       const u = String(url)
       if (u.endsWith('/api/sessions'))
         return new Response(JSON.stringify(SESSIONS1), { status: 200 })
+      // workspace 分流在计数前：RightPanel 的树请求不得吃掉 stateCalls===1
+      if (u.includes('/api/workspace/'))
+        return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
       stateCalls += 1
       if (stateCalls === 1) {
         // 初载拖 50ms：sessions（即时回包）先落翻正 activeId='s1'，state
