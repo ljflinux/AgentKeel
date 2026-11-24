@@ -104,3 +104,33 @@ test('冒烟：窗口 → sidecar 就绪 → 对话一轮 → 假回答流式上
     page.getByRole('button', { name: '发送' })
   ).toBeVisible({ timeout: 30_000 })
 })
+
+test('M2 多会话：A/B 互不串线（切换后各见各的对话）', async () => {
+  if (!page) throw new Error('page 未初始化')
+  const nav = page.locator('.session-list')
+  // 第 1 条已让会话 1 完成一轮：列表出现其标题（=message[:24]）
+  await expect(nav.getByText('你好')).toBeVisible({ timeout: 15_000 })
+
+  // 新建会话 B 并对话一轮
+  await page.getByRole('button', { name: '＋ 新会话' }).click()
+  await page.getByRole('textbox').fill('消息B')
+  await page.getByRole('textbox').press('Enter')
+  await expect(
+    page.getByRole('button', { name: '发送' })
+  ).toBeVisible({ timeout: 30_000 })
+  // turn 收尾补刷列表（Task 13）后 B 标题从「新会话」变「消息B」
+  await expect(nav.getByText('消息B')).toBeVisible({ timeout: 15_000 })
+
+  // 切回 A：feed 限定断言（TitleBar 也显示标题，page 级查询会双命中）
+  await nav.getByText('你好').click()
+  const feed = page.locator('.feed')
+  await expect(feed.getByText('你好')).toBeVisible({ timeout: 15_000 })
+  await expect(feed.getByText('链路全通')).toBeVisible()
+  await expect(feed.getByText('消息B')).toHaveCount(0)
+
+  // 切到 B：只见 B 的内容，A 的不串入
+  await nav.getByText('消息B').click()
+  await expect(feed.getByText('消息B')).toBeVisible({ timeout: 15_000 })
+  await expect(feed.getByText('链路全通')).toBeVisible() // B 也有（固定回复）
+  await expect(feed.getByText('你好')).toHaveCount(0)
+})
