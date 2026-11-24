@@ -91,7 +91,8 @@ describe('ChatApp 装配', () => {
                     port={49152} />)
     await vi.waitFor(() => expect(FakeEventSource.last).not.toBeNull())
     expect(FakeEventSource.last!.closed).toBe(false)
-    // baseUrl 生效的证据链：fetch URL 指向注入端口（getState 走 getBaseUrl）
+    // baseUrl 生效的证据链：首个 fetch（串行双载下是 /api/sessions）
+    // URL 已指向注入端口
     expect(String(fetchMock.mock.calls[0][0])).toContain(':49152')
     expect(await screen.findByText('范式 auto')).toBeTruthy()
     expect(await screen.findByText('早前问题')).toBeTruthy()
@@ -253,6 +254,9 @@ describe('ChatApp 装配', () => {
     // sessions 快照已落地。within(nav) 窄化必选：'会话 A' 同时出现在左栏
     // 列表与 TitleBar 会话标题两处——裸 findByText 多命中直接抛错
     await within(screen.getByRole('navigation')).findByText('会话 A')
+    // 串行双载下 state 晚于 sessions 落地——等初载重放渲染再推事件，
+    // 否则守卫放行的合法 state 回包会把 emit 进来的工具卡洗掉
+    await screen.findByText('早前问题')
 
     // A 活跃态推一帧工具事件（带 session_id，活跃 → 进时间线）
     act(() => {
@@ -316,7 +320,8 @@ describe('ChatApp 装配', () => {
       }
       stateCalls += 1
       if (stateCalls === 1) {
-        // mount 初载（activeId=''）拖 50ms——制造「回包晚到」竞态窗口
+        // 初载 /api/state（串行双载下发起时 sid='sA'）拖 50ms——
+        // 制造「回包晚到」竞态窗口
         return new Promise((resolve) => setTimeout(
           () => resolve(new Response(JSON.stringify(stateA), { status: 200 })), 50))
       }
@@ -337,12 +342,36 @@ describe('ChatApp 装配', () => {
       expect(at && 'content' in at && at.content === 'B 的提问').toBe(true)
     })
 
-    // 放行 A 的慢回包：发起时 activeId=''，现值 'sB'——守卫应整包丢弃
+    // 放行 A 的慢回包：发起时 sid='sA'，现值 'sB'——守卫应整包丢弃
     await new Promise((resolve) => setTimeout(resolve, 80))
     const contents = store.getState().timeline
       .filter((t) => t.kind === 'message' && !t.streaming)
       .map((t) => ('content' in t ? t.content : ''))
     expect(contents).toContain('B 的提问')
     expect(contents).not.toContain('早前问题')
+  })
+
+  it('世代守卫：无点击变体——初载慢回包放行后首屏渲染活跃会话历史', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    let stateCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url)
+      if (u.endsWith('/api/sessions'))
+        return new Response(JSON.stringify(SESSIONS1), { status: 200 })
+      stateCalls += 1
+      if (stateCalls === 1) {
+        // 初载拖 50ms：sessions（即时回包）先落翻正 activeId='s1'，state
+        // 晚到——若双初载并行发起，state 按旧值 '' 判代被守卫误杀 → 空首屏
+        return new Promise((resolve) => setTimeout(
+          () => resolve(new Response(JSON.stringify(SNAP1), { status: 200 })), 50))
+      }
+      return new Response(JSON.stringify(SNAP1), { status: 200 })
+    }))
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
+    // 期间零点击：串行双载下 state 自带正确 sid 守卫放行 → 历史渲染；
+    // 守卫误杀则 timeline 全空，此断言超时红
+    expect(await screen.findByText('早前问题')).toBeTruthy()
+    expect(screen.getByText('早前回答')).toBeTruthy()
   })
 })

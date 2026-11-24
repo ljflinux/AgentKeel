@@ -168,8 +168,15 @@ export function ChatApp({
         },
         (connected) => store.setState({ connected })
       )
-      void refreshState()      // 初次：活跃会话历史重放 + 徽章
-      void refreshSessions()   // 初次：会话列表
+      // 初次双载（串行）：sessions（轻端点）先落——activeId 从服务端投影
+      // 翻正，随后 state（重端点）自带正确 sid，晚到守卫自然放行正确首屏；
+      // 并行则 sessions 回包先翻 activeId，state 守卫按发起时旧值误杀首屏
+      try {
+        await refreshSessions() // 会话列表失败不阻断首屏对话
+      } catch {
+        /* 沉默：列表拉不到时首屏仍按无活跃会话装配 */
+      }
+      void refreshState() // 活跃会话历史重放 + 徽章
     })()
     return () => {
       disposed = true
