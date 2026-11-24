@@ -435,4 +435,76 @@ describe('ChatApp 装配', () => {
     })
     expect(screen.queryByText(/来自会话：会话 B/)).toBeNull()
   })
+
+  it('终审 I-1 回归：审批挂起中切到无缓存会话，模态不被误清且 resolved 仍可清', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const stateA = { ...SNAP1, session_id: 'sA', file_activity: [],
+                     pending_approval: null }
+    // sC 快照：pending_approval=null（审批 owner 是 B，投影按 owner 门返回空）
+    const stateC = { ...SNAP1, session_id: 'sC', file_activity: [],
+                     pending_approval: null, history: [] }
+    const sessionsSnap = {
+      sessions: [
+        { session_id: 'sA', title: '会话 A', created_at: '', updated_at: '', busy: false },
+        { session_id: 'sB', title: '会话 B', created_at: '', updated_at: '', busy: false },
+        { session_id: 'sC', title: '会话 C', created_at: '', updated_at: '', busy: false }
+      ],
+      active_id: 'sA'
+    }
+    // mock 贴真实服务端语义（同「M2 切换」用例）：activate 改服务端活跃态；
+    // /api/state 按 session_id query 分流 sA/sC 返回不同快照——sC 的投影
+    // 无审批正是终审指出的误清触发条件
+    let activeNow = 'sA'
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url)
+      if (u.endsWith('/api/sessions'))
+        return new Response(
+          JSON.stringify({ ...sessionsSnap, active_id: activeNow }),
+          { status: 200 })
+      if (u.includes('/api/workspace/'))
+        return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
+      if (u.includes('/activate')) {
+        activeNow = u.includes('sC') ? 'sC' : 'sA'
+        return new Response(null, { status: 204 })
+      }
+      if (u.includes('session_id=sC'))
+        return new Response(JSON.stringify(stateC), { status: 200 })
+      return new Response(JSON.stringify(stateA), { status: 200 })
+    }))
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
+    await within(screen.getByRole('navigation')).findByText('会话 A')
+    await screen.findByText('早前问题')
+
+    // 会话 B 的 turn 触发审批：SSE 帧（审批全局事件，不经跨会话过滤）→
+    // pending = {sid: sB}，模态弹出
+    act(() => {
+      FakeEventSource.last!.emit('approval_requested', {
+        type: 'approval_requested', seq: 1, ts: '',
+        data: { req_id: 'r1', name: 'write_file', diff_preview: '--- a',
+                session_id: 'sB' }
+      })
+    })
+    expect(await screen.findByText(/来自会话：会话 B/)).toBeTruthy()
+
+    // 切到本进程从未打开过的会话 C（sessions 列表有它、sessionStore 无
+    // stow 缓存 → switchTo 走 refreshState 全量重建分支）。收窄前这里
+    // 无条件 clearPending() 把 sB 的挂起审批清掉——模态必须仍在；
+    // 等 sA 历史被 C 的空快照洗掉 = refreshState 的 pending 分支已执行
+    // （分支在 store.setState 之前，此断言同时钉住时序）
+    fireEvent.click(
+      within(screen.getByRole('navigation')).getByText('会话 C'))
+    await vi.waitFor(() => {
+      expect(screen.queryByText('早前问题')).toBeNull()
+    })
+    expect(screen.queryByText(/来自会话：会话 B/)).toBeTruthy()
+
+    // 正向清零路径不受收窄影响：决议帧照常清掉模态
+    act(() => {
+      FakeEventSource.last!.emit('approval_resolved', {
+        type: 'approval_resolved', seq: 2, ts: '', data: { session_id: 'sB' }
+      })
+    })
+    expect(screen.queryByText(/来自会话：会话 B/)).toBeNull()
+  })
 })

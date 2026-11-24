@@ -58,7 +58,11 @@ export function ChatApp({
     // 的回包不落 pending，语义与视图整包丢弃一致
     if (snap.pending_approval) {
       sessionStore.getState().setPending(sid, snap.pending_approval)
-    } else {
+    } else if (sessionStore.getState().pending?.sid === sid) {
+      // 审批全局单份（sessionStore.pending 跨会话共享）：投影无审批只在
+      // pending 属于当前刷新会话时才清——切到无缓存会话的全量重建不得
+      // 误清其他会话的挂起审批（终审 I-1）；决议后的恢复路径
+      // （approval_resolved 短路清 / owner 匹配时的投影重投影）均不受影响
       sessionStore.getState().clearPending()
     }
     store.setState({
