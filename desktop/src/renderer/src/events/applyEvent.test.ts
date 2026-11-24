@@ -199,16 +199,6 @@ describe('applyEvent 16 事件矩阵', () => {
     })
   })
 
-  it('approval_requested / approval_resolved：模态数据进出', () => {
-    const st = createAgentStore()
-    applyEvent(st, env('approval_requested', {
-      req_id: 'r1', name: 'write_file', diff_preview: '--- a\n+++ b'
-    }))
-    expect(st.getState().pendingApproval).toMatchObject({ req_id: 'r1' })
-    applyEvent(st, env('approval_resolved', { req_id: 'r1' }))
-    expect(st.getState().pendingApproval).toBeNull()
-  })
-
   it('resync：全清 + needsRefresh=true + 保留 connected 与选择器列表', () => {
     const st = createAgentStore()
     applyEvent(st, env('turn_started'))

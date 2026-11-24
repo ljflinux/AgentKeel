@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
+import type { ApprovalPayload } from '../../../shared/types'
 import type { AgentState } from '../stores/agentStore'
 import { historyToTimeline } from '../stores/agentStore'
 import { useSessionStore } from '../stores/sessionStore'
@@ -37,7 +38,7 @@ export function ChatApp({
   sessionStore?: StoreApi<SessionState>
   port: number
 }) {
-  const pendingApproval = useStore(store, (s) => s.pendingApproval)
+  const pending = useStore(sessionStore, (s) => s.pending)
   const needsRefresh = useStore(store, (s) => s.needsRefresh)
 
   // 端口同步落位（render 期、同值幂等）：RightPanel 子 effect 先于本组件
@@ -53,6 +54,13 @@ export function ChatApp({
     // 整包灌进新活跃视图（覆盖 mount 初载 / needsRefresh / switchTo 三路径）
     if ((sessionStore.getState().activeId || '') !== (sid || '')) return
     if (sid) sessionStore.getState().setActivity(sid, snap.file_activity) // 无活跃会话（初装）不写 activity 键
+    // 审批态迁 sessionStore（spec §5.3），置于世代守卫之后——被守卫丢弃
+    // 的回包不落 pending，语义与视图整包丢弃一致
+    if (snap.pending_approval) {
+      sessionStore.getState().setPending(sid, snap.pending_approval)
+    } else {
+      sessionStore.getState().clearPending()
+    }
     store.setState({
       busy: snap.busy,
       badge: { routeMode: snap.route_mode, profile: snap.profile,
@@ -60,7 +68,6 @@ export function ChatApp({
                est: false },
       selectorLists: { routeModes: snap.route_modes,
                        availableProfiles: snap.available_profiles },
-      pendingApproval: snap.pending_approval,
       timeline: historyToTimeline(snap.history),
       tools: {},
       plan: null,
@@ -105,7 +112,7 @@ export function ChatApp({
                        // 键灰死（与 SessionList 渲染的双源口径一致）
                        busy: ss.sessions.find((x) => x.session_id === sid)?.busy ??
                              ss.marks[sid]?.busy ?? false,
-                       pendingApproval: null, needsRefresh: false,
+                       needsRefresh: false,
                        turnOverride: null })
       ss.setMark(sid, { dirty: false })
     } else {
@@ -125,7 +132,7 @@ export function ChatApp({
       // 新会话 marks 显式清零：防 refreshSessions 网络回包窗口期内残键带脏徽章
       ss.setMark(rec.session_id, { busy: false, dirty: false })
       store.setState({ timeline: [], tools: {}, plan: null, busy: false,
-                       pendingApproval: null, needsRefresh: false,
+                       needsRefresh: false,
                        turnOverride: null })
       void refreshSessions()
     } catch (e) {
@@ -154,6 +161,20 @@ export function ChatApp({
           if (e.type === 'turn_error' &&
               (!sid || sid === sessionStore.getState().activeId)) {
             store.setState({ turnOverride: null })
+          }
+          // 审批特判（applyEvent 之前短路）：审批是全局事件（服务端
+          // WebConfirm 单份），不经跨会话过滤——背景会话审批帧也须弹模态
+          if (e.type === 'approval_requested') {
+            // 无 session_id 的帧兜底活跃会话（emit 注入保证有，防御性）
+            const aSid = (e.data as { session_id?: string }).session_id ??
+              sessionStore.getState().activeId
+            sessionStore.getState().setPending(
+              aSid, e.data as unknown as ApprovalPayload)
+            return
+          }
+          if (e.type === 'approval_resolved') {
+            sessionStore.getState().clearPending()
+            return
           }
           applyEvent(store, e, {
             activeId: sessionStore.getState().activeId,
@@ -191,9 +212,13 @@ export function ChatApp({
     }
   }, [port, store, sessionStore])
 
-  // needsRefresh 消费：applyEvent 置位 → 此处异步拉全量投影
+  // needsRefresh 消费：applyEvent 置位 → 此处异步拉全量投影；
+  // 会话列表随行补刷（E2E T14 依赖）——后台会话轮次终局后标题/忙碌态
+  // 落左栏，无需手动切换会话
   useEffect(() => {
-    if (needsRefresh) void refreshState()
+    if (needsRefresh) {
+      void refreshState().then(() => void refreshSessions())
+    }
   }, [needsRefresh])
 
   return (
@@ -203,9 +228,15 @@ export function ChatApp({
       <div className="chat-col">
         <TitleBar store={store} sessionStore={sessionStore} />
         <ConversationView store={store} />
-        {pendingApproval && (
+        {pending && (
           <ApprovalModal
-            payload={pendingApproval}
+            payload={pending.payload}
+            fromTitle={
+              // getState() 读而非订阅：sessions 刷新时模态标注不实时更新
+              // 可接受（生命周期短）；订阅会让整个 ChatApp 随列表重渲染
+              sessionStore.getState().sessions.find(
+                (x) => x.session_id === pending.sid)?.title
+            }
             onApprove={(reqId, d) => {
               // 组件契约（components.test.tsx 钉死）：onApprove(req_id, decision) 双参
               void approve(reqId, d).then((res) => {

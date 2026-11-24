@@ -6,7 +6,6 @@ import type {
 } from '../stores/agentStore'
 import { initialAgentState } from '../stores/agentStore'
 import type {
-  ApprovalPayload,
   EventEnvelope,
   PlanStep,
   ToolCallPayload
@@ -242,12 +241,6 @@ export function applyEvent(store: Store, env: EventEnvelope,
       })
       break
     }
-    case 'approval_requested':
-      store.setState({ pendingApproval: env.data as unknown as ApprovalPayload })
-      break
-    case 'approval_resolved':
-      store.setState({ pendingApproval: null })
-      break
     case 'resync':
       // 全清重建（M1 historyLen=-1 + refreshState 同款）；连接态与选择器
       // 列表保留——重建瞬间不闪空

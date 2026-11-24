@@ -226,8 +226,8 @@ describe('ChatApp 装配', () => {
     render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
                     port={49152} />)
     const user = userEvent.setup()
-    // modal 随 refreshState 落 pendingApproval 后出现，「允许」name 完整
-    // 匹配，不误中「本会话全允许」
+    // modal 随 refreshState 落 sessionStore.pending 后出现，「允许」name
+    // 完整匹配，不误中「本会话全允许」
     await user.click(await screen.findByRole('button', { name: '允许' }))
     expect(await screen.findByText(/审批提交失败：conflict/)).toBeTruthy()
   })
@@ -396,5 +396,43 @@ describe('ChatApp 装配', () => {
     // 守卫误杀则 timeline 全空，此断言超时红
     expect(await screen.findByText('早前问题')).toBeTruthy()
     expect(screen.getByText('早前回答')).toBeTruthy()
+  })
+
+  it('M2 审批全局化：背景会话审批帧 → 模态弹出 + 来源标注；resolved 关闭', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const stateA = { ...SNAP1, session_id: 'sA', file_activity: [],
+                     pending_approval: null }
+    const sessionsSnap = {
+      sessions: [
+        { session_id: 'sA', title: '会话 A', created_at: '', updated_at: '', busy: false },
+        { session_id: 'sB', title: '会话 B', created_at: '', updated_at: '', busy: false }
+      ],
+      active_id: 'sA'
+    }
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url)
+      if (u.includes('/api/workspace/'))
+        return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
+      return new Response(JSON.stringify(
+        u.endsWith('/api/sessions') ? sessionsSnap : stateA), { status: 200 })
+    }))
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
+    // within(nav) 窄化：'会话 A' 同时出现在左栏列表与 TitleBar 会话标题两处
+    await within(screen.getByRole('navigation')).findByText('会话 A')
+    act(() => {
+      FakeEventSource.last!.emit('approval_requested', {
+        type: 'approval_requested', seq: 1, ts: '',
+        data: { req_id: 'r1', name: 'write_file', diff_preview: '--- a',
+                session_id: 'sB' }
+      })
+    })
+    expect(await screen.findByText(/来自会话：会话 B/)).toBeTruthy()
+    act(() => {
+      FakeEventSource.last!.emit('approval_resolved', {
+        type: 'approval_resolved', seq: 2, ts: '', data: { session_id: 'sB' }
+      })
+    })
+    expect(screen.queryByText(/来自会话：会话 B/)).toBeNull()
   })
 })

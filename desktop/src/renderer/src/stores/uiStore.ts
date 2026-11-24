@@ -6,14 +6,12 @@ export interface Attachment {
 }
 
 interface UiState {
-  draft: string
   attachments: Attachment[]
   /** '' = 跟随全局（不传 override）；显式选项含 auto（chunk 头决策 #4） */
   routeMode: string
   profile: string
   followBottom: boolean
   sendError: string
-  setDraft(d: string): void
   addAttachments(paths: string[]): void
   removeAttachment(path: string): void
   setRouteMode(m: string): void
@@ -23,13 +21,11 @@ interface UiState {
 }
 
 export const useUiStore = create<UiState>((set) => ({
-  draft: '',
   attachments: [],
   routeMode: '',
   profile: '',
   followBottom: true,
   sendError: '',
-  setDraft: (d) => set({ draft: d }),
   addAttachments: (paths) =>
     set((s) => ({
       attachments: [

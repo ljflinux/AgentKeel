@@ -239,3 +239,4 @@ button:disabled { opacity:.5; cursor:default; }
   cursor: pointer;
   padding: 0 0 var(--space-2);
 }
+.from-session { color: var(--fg-secondary); font-size: var(--font-size-sm); }

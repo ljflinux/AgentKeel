@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { DesktopApi, SidecarStatus } from '../../../shared/types'
 import { createAgentStore } from '../stores/agentStore'
+import { createSessionStore } from '../stores/sessionStore'
 import { useUiStore } from '../stores/uiStore'
 import { postTurn, cancelTurn } from '../api/client'
 import { Composer } from './Composer'
@@ -16,13 +17,18 @@ vi.mock('../api/client', () => ({
 const postTurnMock = vi.mocked(postTurn)
 const cancelTurnMock = vi.mocked(cancelTurn)
 
+// 每用例新建会话档防串染（与 ChatApp.test 同纪律）；草稿 per-session，
+// 组件默认读 activeId 会话的键——档内预置活跃 's1'
+let ss: ReturnType<typeof createSessionStore>
+
 beforeEach(() => {
   postTurnMock.mockReset()
   postTurnMock.mockResolvedValue({ ok: true })
   cancelTurnMock.mockReset()
   cancelTurnMock.mockResolvedValue({ ok: true })
+  ss = createSessionStore()
+  ss.getState().setActive('s1')
   useUiStore.setState({
-    draft: '',
     attachments: [],
     routeMode: '',
     profile: '',
@@ -47,7 +53,7 @@ afterEach(() => {
 
 describe('Composer', () => {
   it('空 draft 发送禁用；输入后启用；三件套元素齐', async () => {
-    render(<Composer store={createAgentStore()} />)
+    render(<Composer store={createAgentStore()} sessionStore={ss} />)
     const send = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement
     expect(send.disabled).toBe(true)
     expect(screen.getByRole('button', { name: /添加文件/ })).toBeTruthy()
@@ -62,7 +68,7 @@ describe('Composer', () => {
       'D:\\a\\b.py',
       '/tmp/note.md'
     ])
-    render(<Composer store={createAgentStore()} />)
+    render(<Composer store={createAgentStore()} sessionStore={ss} />)
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /添加文件/ }))
     expect(await screen.findByText('b.py')).toBeTruthy()
@@ -81,7 +87,7 @@ describe('Composer', () => {
       }
     })
     const user = userEvent.setup()
-    render(<Composer store={store} />)
+    render(<Composer store={store} sessionStore={ss} />)
     await user.type(screen.getByRole('textbox'), '干活')
     await user.selectOptions(screen.getByRole('combobox', { name: '模式' }), 'plan')
     await user.selectOptions(screen.getByRole('combobox', { name: '模型' }), 'glm')
@@ -104,7 +110,7 @@ describe('Composer', () => {
       routeMode: 'plan',
       profile: 'glm'
     })
-    expect(useUiStore.getState().draft).toBe('')
+    expect(ss.getState().getDraft('s1')).toBe('')
     expect(useUiStore.getState().attachments).toEqual([])
     // 选择器保留（下一轮继续用同档），气泡入列后 sendError 不出现
     expect(useUiStore.getState().routeMode).toBe('plan')
@@ -114,7 +120,7 @@ describe('Composer', () => {
   it("选择器保持 ''（跟随全局）→ payload 只含 message，turnOverride null", async () => {
     const store = createAgentStore()
     const user = userEvent.setup()
-    render(<Composer store={store} />)
+    render(<Composer store={store} sessionStore={ss} />)
     await user.type(screen.getByRole('textbox'), 'hi')
     await user.type(screen.getByRole('textbox'), '{Enter}')
     await vi.waitFor(() => {
@@ -138,7 +144,7 @@ describe('Composer', () => {
       detail: '已有任务在执行'
     })
     const user = userEvent.setup()
-    render(<Composer store={store} />)
+    render(<Composer store={store} sessionStore={ss} />)
     await user.type(screen.getByRole('textbox'), 'hi')
     await user.selectOptions(screen.getByRole('combobox', { name: '模式' }), 'plan')
     await user.type(screen.getByRole('textbox'), '{Enter}')
@@ -153,7 +159,7 @@ describe('Composer', () => {
     const store = createAgentStore()
     store.setState({ busy: true })
     const user = userEvent.setup()
-    render(<Composer store={store} />)
+    render(<Composer store={store} sessionStore={ss} />)
     expect(screen.queryByRole('button', { name: '发送' })).toBeNull()
     await user.click(screen.getByRole('button', { name: '停止' }))
     expect(cancelTurnMock).toHaveBeenCalledTimes(1)
@@ -164,7 +170,7 @@ describe('Composer', () => {
     store.setState({ busy: true })
     cancelTurnMock.mockResolvedValue({ ok: false, code: 0, detail: 'boom' })
     const user = userEvent.setup()
-    render(<Composer store={store} />)
+    render(<Composer store={store} sessionStore={ss} />)
     await user.click(screen.getByRole('button', { name: '停止' }))
     expect(await screen.findByText(/取消失败：boom/)).toBeTruthy()
   })

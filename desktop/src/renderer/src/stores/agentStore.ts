@@ -1,6 +1,5 @@
 import { create } from 'zustand'
 import type {
-  ApprovalPayload,
   HistoryMessage,
   PlanStep,
   ToolCallPayload
@@ -53,7 +52,6 @@ export interface AgentState {
   /** call_index → 卡片详情；timeline 里的 ToolItem 只持引用保序 */
   tools: ToolMap
   plan: PlanStep[] | null
-  pendingApproval: ApprovalPayload | null
   busy: boolean
   /** applyEvent 置位 → 装配层消费后执行 refreshState（chunk 头决策 #2） */
   needsRefresh: boolean
@@ -68,7 +66,6 @@ export const initialAgentState: AgentState = {
   timeline: [],
   tools: {},
   plan: null,
-  pendingApproval: null,
   busy: false,
   needsRefresh: false,
   badge: {

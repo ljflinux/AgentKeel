@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type {
+  ApprovalPayload,
   FileActivityEntry,
   PlanStep,
   SessionSummary
@@ -27,12 +28,16 @@ export interface SessionState {
   marks: Record<string, SessionMarks>
   /** 每会话输入草稿（text-only，spec §5.2 YAGNI：附件暂全局） */
   drafts: Record<string, string>
+  /** 全局审批（服务端 WebConfirm 单份 ⇒ 同一时刻至多一个，spec §5.3） */
+  pending: { sid: string; payload: ApprovalPayload } | null
   cache: Record<string, CachedView>
   activityBySession: Record<string, FileActivityEntry[]>
   setSessions(snap: { sessions: SessionSummary[]; active_id: string }): void
   setActive(id: string): void
   setDraft(sid: string, text: string): void
   getDraft(sid: string): string
+  setPending(sid: string, payload: ApprovalPayload): void
+  clearPending(): void
   setMark(sid: string, patch: Partial<SessionMarks>): void
   stow(sid: string, view: CachedView): void
   /** 读不清（缓存常驻，LRU 不设——human-scale 接受，spec §5.2） */
@@ -46,6 +51,7 @@ export function createSessionStore() {
     activeId: '',
     marks: {},
     drafts: {},
+    pending: null,
     cache: {},
     activityBySession: {},
     setSessions: (snap) =>
@@ -64,6 +70,8 @@ export function createSessionStore() {
     setDraft: (sid, text) =>
       set((s) => ({ drafts: { ...s.drafts, [sid]: text } })),
     getDraft: (sid) => get().drafts[sid] ?? '',
+    setPending: (sid, payload) => set({ pending: { sid, payload } }),
+    clearPending: () => set({ pending: null }),
     setMark: (sid, patch) =>
       set((s) => ({
         marks: {

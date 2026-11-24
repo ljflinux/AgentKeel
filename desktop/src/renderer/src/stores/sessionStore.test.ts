@@ -50,6 +50,15 @@ describe('sessionStore', () => {
     expect(st.getState().peek('ghost')).toBeUndefined()
   })
 
+  it('pending 审批态：setPending 落 sid+payload，clearPending 清空', () => {
+    st.getState().setPending('a', { req_id: 'r1', name: 'write_file',
+                                    diff_preview: '--- a' })
+    expect(st.getState().pending?.sid).toBe('a')
+    expect(st.getState().pending?.payload.req_id).toBe('r1')
+    st.getState().clearPending()
+    expect(st.getState().pending).toBeNull()
+  })
+
   it('setActivity 按 session_id 分键', () => {
     st.getState().setActivity('a', [{ ts: '', name: 'write_file',
       path: 'a.txt', ok: true, diff_preview: '' }])

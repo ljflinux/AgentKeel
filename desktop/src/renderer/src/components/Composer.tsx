@@ -3,16 +3,29 @@ import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
 import type { AgentState } from '../stores/agentStore'
 import { useUiStore } from '../stores/uiStore'
+import { useSessionStore } from '../stores/sessionStore'
+import type { SessionState } from '../stores/sessionStore'
 import { postTurn, cancelTurn } from '../api/client'
 import type { TurnRequestPayload } from '../api/client'
 
 /** Composer 三件套（spec §5.2）：＋添加文件（路径注入，spec §2 决策）、
  *  模式/模型 per-turn 下拉（'' = 跟随全局不传字段）、发送/停止双态键。
- *  busy 禁发不禁输（chunk 4 决策）：textarea 恒可输入，仅键受控。 */
-export function Composer({ store }: { store: StoreApi<AgentState> }) {
+ *  busy 禁发不禁输（chunk 4 决策）：textarea 恒可输入，仅键受控。
+ *  草稿 per-session（spec §5.3）：注入点同 ChatApp（测试隔离），附件/
+ *  routeMode/profile/sendError 仍全局 uiStore（§5.2 YAGNI）。 */
+export function Composer({
+  store,
+  sessionStore = useSessionStore
+}: {
+  store: StoreApi<AgentState>
+  sessionStore?: StoreApi<SessionState>
+}) {
   const busy = useStore(store, (s) => s.busy)
   const selectorLists = useStore(store, (s) => s.selectorLists)
-  const { draft, attachments, routeMode, profile, sendError } = useUiStore()
+  const activeId = useStore(sessionStore, (s) => s.activeId)
+  // ?? '' 兜底是字符串字面量——空串恒等稳定，无重渲染循环
+  const draft = useStore(sessionStore, (s) => s.drafts[s.activeId] ?? '')
+  const { attachments, routeMode, profile, sendError } = useUiStore()
 
   const send = async (): Promise<void> => {
     const text = draft.trim()
@@ -44,7 +57,8 @@ export function Composer({ store }: { store: StoreApi<AgentState> }) {
         ],
         busy: true
       })
-      useUiStore.setState({ draft: '', attachments: [] })
+      sessionStore.getState().setDraft(activeId, '')
+      useUiStore.setState({ attachments: [] })
     } else {
       // 409 双保险 / 422 挡不住的 API 直发兜底——错误一行显示，对话流不动
       useUiStore.getState().setSendError(r.detail)
@@ -84,7 +98,8 @@ export function Composer({ store }: { store: StoreApi<AgentState> }) {
       <div className="input-row">
         <textarea
           value={draft}
-          onChange={(e) => useUiStore.getState().setDraft(e.target.value)}
+          onChange={(e) =>
+            sessionStore.getState().setDraft(activeId, e.target.value)}
           onKeyDown={onKeyDown}
           placeholder="输入任务，Enter 发送，Shift+Enter 换行"
         />

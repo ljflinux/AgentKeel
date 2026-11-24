@@ -9,7 +9,6 @@ describe('agentStore', () => {
     expect(s.busy).toBe(false)
     expect(s.needsRefresh).toBe(false)
     expect(s.selectorLists).toEqual({ routeModes: [], availableProfiles: [] })
-    expect(s.pendingApproval).toBeNull()
   })
 })
 
@@ -18,7 +17,6 @@ describe('uiStore', () => {
   // 手动复位防串染：上一用例残留会把去重断言搞成假红
   beforeEach(() => {
     useUiStore.setState({
-      draft: '',
       attachments: [],
       routeMode: '',
       profile: '',
@@ -27,11 +25,9 @@ describe('uiStore', () => {
     })
   })
 
-  it('setDraft / setRouteMode / setProfile 原样写入', () => {
-    useUiStore.getState().setDraft('你好')
+  it('setRouteMode / setProfile 原样写入', () => {
     useUiStore.getState().setRouteMode('plan')
     useUiStore.getState().setProfile('glm')
-    expect(useUiStore.getState().draft).toBe('你好')
     expect(useUiStore.getState().routeMode).toBe('plan')
     expect(useUiStore.getState().profile).toBe('glm')
   })

@@ -95,6 +95,13 @@ describe('ApprovalModal', () => {
     await user.click(screen.getByRole('button', { name: '本会话全允许' }))
     expect(approve).toHaveBeenCalledWith('r1', 'allow_all')
   })
+
+  it('fromTitle 有值时显示来源会话标注', () => {
+    render(<ApprovalModal payload={{
+      req_id: 'r1', name: 'write_file', diff_preview: 'd'
+    }} onApprove={vi.fn()} fromTitle="会话 B" />)
+    expect(screen.getByText(/来自会话：会话 B/)).toBeTruthy()
+  })
 })
 
 describe('ConversationView', () => {
