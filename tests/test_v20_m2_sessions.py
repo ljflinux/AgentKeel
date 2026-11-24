@@ -220,6 +220,12 @@ fastapi = pytest.importorskip("fastapi")     # 先挡 fastapi 缺失，再 impor
 from fastapi.testclient import TestClient
 
 
+# ── Task 6a：令牌鉴权 ──────────────────────────────────────────────
+# web_token fixture：与 web fixture 同隔离纪律，差异仅一处——
+# create_app(state, token=TEST_TOKEN)。模块顶定义：
+TEST_TOKEN = "t" * 64            # 自造测试值，非真实凭据（可入库存）
+
+
 @pytest.fixture()
 def web(monkeypatch, tmp_path):
     """装配好的 AppState + TestClient（不含 uvicorn）。test_v18_web_offline
@@ -256,6 +262,49 @@ def web(monkeypatch, tmp_path):
         state = webserver.build_state()
         assert provider.current_profile() == "default"   # 隔离保证自我执法
         app = webserver.create_app(state)
+        client = TestClient(app)
+    except BaseException:
+        _restore()
+        raise
+    yield state, client, tmp_path
+    _restore()
+
+
+@pytest.fixture()
+def web_token(monkeypatch, tmp_path):
+    """web 同款 + create_app 携带 token（鉴权矩阵用例）。yield
+    (state, client, tmp_path)。"""
+    import mcp, extensions, commands
+    monkeypatch.setattr(mcp, "load_tools", lambda: [])
+    monkeypatch.setattr(extensions, "load_all", lambda **k: None)
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_MODEL", "fake")
+    # 置空而非 delenv（v18 同款注释）：init_profiles 内部 load_dotenv(override=False)，
+    # delenv 后 .env 的 LLM_PROFILES 被灌回走多档案路径；setenv("") 顶得住
+    monkeypatch.setenv("LLM_PROFILES", "")
+    monkeypatch.setenv("AGENT_WORKSPACE", str(tmp_path))   # 会话落盘隔离（承重行：缺它落到用户主目录）
+    saved_confirm = tools._interactive_confirm
+    saved_override = tools._approve_override
+    saved_hk = (compaction._hk_client, compaction._hk_cfg)
+    saved_profiles = (provider._PROFILES, provider._CURRENT)
+    saved_ctx = (subagent._client, subagent._cfg,
+                 subagent._max_iterations, subagent._session_id)
+
+    def _restore():
+        """全部手工还原收拢一处：setup 段抛异常也要跑（v18 同款）。"""
+        console.set_spinner_enabled(True)
+        tools.set_interactive_confirm(saved_confirm)
+        tools._approve_override = saved_override
+        assert (tools._interactive_confirm is None
+                and tools._approve_override is None)
+        compaction._hk_client, compaction._hk_cfg = saved_hk
+        provider._PROFILES, provider._CURRENT = saved_profiles
+        subagent._client, subagent._cfg, subagent._max_iterations, subagent._session_id = saved_ctx
+
+    try:
+        state = webserver.build_state()
+        assert provider.current_profile() == "default"   # 隔离保证自我执法
+        app = webserver.create_app(state, token=TEST_TOKEN)
         client = TestClient(app)
     except BaseException:
         _restore()
@@ -756,3 +805,102 @@ def test_workspace_file_binary_422_and_truncation(web):
     body = r.json()
     assert body["truncated"] is True
     assert len(body["content"]) == 256 * 1024        # 只预览前 256KB
+
+
+def test_token_missing_or_wrong_rejected(web_token):
+    _state, client, _tmp = web_token
+    assert client.get("/api/state").status_code == 401
+    assert client.get("/api/state",
+                      params={"token": "x" * 64}).status_code == 401
+    r = client.get("/api/state", headers={"Authorization": "Bearer wrong"})
+    assert r.status_code == 401
+    assert r.json() == {"detail": "unauthorized"}   # 不 echo 提供值
+
+
+def test_token_bearer_header_and_query_accepted(web_token):
+    _state, client, _tmp = web_token
+    r = client.get("/api/state",
+                   headers={"Authorization": f"Bearer {TEST_TOKEN}"})
+    assert r.status_code == 200
+    r2 = client.get("/api/state", params={"token": TEST_TOKEN})   # SSE 兜底
+    assert r2.status_code == 200
+
+
+def test_token_non_api_paths_open_and_no_token_app_unaffected(web_token):
+    """仅 /api/* 拦截；无 token 形态（webapp create_app(state)）零影响。
+    不堆叠 web fixture：两个 fixture 各自 build_state 都会注册新 WebConfirm，
+    先 teardown 的一方 restore 回非 None confirm，撞碎 _restore 的
+    `assert is None` 自执法——无 token 形态直接用同 state 现建。"""
+    _state, client_t, _tmp = web_token
+    assert client_t.get("/").status_code == 200     # 页面不拦
+    plain = TestClient(webserver.create_app(_state))   # webapp 无 token 形态
+    assert plain.get("/api/state").status_code == 200   # 无 token 全放行
+
+
+def test_token_preflight_options_bypasses_auth(web_token):
+    """CORS 外层（spec §6.1 安装顺序）：preflight OPTIONS 不带凭据也 200；
+    401 响应带 CORS 放行头。"""
+    _state, client, _tmp = web_token
+    pre = client.options("/api/state", headers={
+        "Origin": "null",
+        "Access-Control-Request-Method": "GET"})
+    assert pre.status_code == 200
+    denied = client.get("/api/state", headers={"Origin": "null"})
+    assert denied.status_code == 401
+    assert denied.headers.get("access-control-allow-origin") is not None
+
+
+# ── Task 6b：WebConfirm 竞态锁（spec §2.1 第 5 项「彻底关窗」）──────
+
+def test_webconfirm_resolve_wins_over_timeout(web):
+    """行为探针（主窗口）：resolve() 完整落地后，无论 wait 返回什么，
+    __call__ 返回 resolve 裁决——超时路径让位。resolve 必须落在 patched
+    wait 内部：__call__ 一进来就 _begin（重置 _decision=None + clear event），
+    事前 resolve 的裁决会被 _begin 抹掉，测的就不是目标窗口了。「wait
+    返回 False、resolve 恰在返回与检查之间落地」正是注释描述的竞态窗。"""
+    state, client, _tmp = web
+    from webserver import WebConfirm
+    confirm = WebConfirm(state)
+    state.pending_confirm = confirm
+    state.current_emit = lambda t, d: None
+    def fake_wait(timeout=None):
+        confirm.resolve("allow")                       # wait 假超时前裁决落地
+        return False
+    confirm._event.wait = fake_wait
+    got = confirm("写文件", "write_file", {"path": "a.txt", "content": "x"})
+    assert got is True
+    assert confirm._decision == "allow"
+
+
+def test_webconfirm_timeout_judgement_and_resolve_share_lock(web):
+    """结构探针（残余窗口的载体）：超时判定段与 resolve 段都在同一把
+    _lock 临界区内。行为探针只能钉「resolve 先落地」的主窗口；is_set()
+    检查与赋值之间的纳秒级交错无法行为级决定性复现，靠锁的结构串行
+    关闭——本探针锁死实现载体（回退即红）。"""
+    state, client, _tmp = web
+    import webserver as ws_mod
+    confirm = ws_mod.WebConfirm(state)
+    state.pending_confirm = confirm
+    state.current_emit = lambda t, d: None
+
+    real_lock = confirm._lock
+    seq: list[str] = []
+
+    class SpyLock:
+        def __enter__(self):
+            seq.append("acquire")
+            return real_lock.__enter__()
+
+        def __exit__(self, *a):
+            seq.append("release")
+            return real_lock.__exit__(*a)
+
+    confirm._event.wait = lambda timeout=None: False
+    confirm._lock = SpyLock()
+    confirm("写文件", "write_file", {"path": "a.txt"})
+    assert "acquire" in seq and seq.count("acquire") == seq.count("release")
+
+    seq.clear()
+    confirm._lock = SpyLock()
+    confirm.resolve("deny")
+    assert seq == ["acquire", "release"]

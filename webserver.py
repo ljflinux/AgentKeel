@@ -6,10 +6,12 @@ WebConfirm）。turn 生命周期事件归本层，turn 内部事件归内核（
 
 本模块只在 python main.py --web 时被 import——CLI 用户不需要 fastapi。
 """
+import hmac
 import json
 import os
 import sys
 import threading
+import urllib.parse
 import uuid
 from dataclasses import dataclass, field
 
@@ -29,7 +31,7 @@ from session_store import SessionRecord, SessionStore, now_iso
 
 from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 
@@ -120,6 +122,7 @@ class WebConfirm:
         self._state = state
         self._timeout_s = timeout_s
         self._event = threading.Event()
+        self._lock = threading.Lock()
         self._decision = None
         self._meta = None
         self.req_id = ""
@@ -143,11 +146,13 @@ class WebConfirm:
         decided = self._event.wait(timeout=self._timeout_s)
         # 超时从严 = deny；但 wait 返回 False ≠ 无人决议——resolve 可能恰在
         # 超时与赋值之间落地（patched wait 探针实证过"端点 200 allow / 事件
-        # timeout / 工具 deny"的三方不一致）。赋值前复查 event 收掉这个窗口
-        # 的大头；残余是 is_set() 检查与 resolve 赋值的纳秒级交错，仍理论可达
-        # （彻底关窗需小锁包住检查+赋值，挂账 M2）——不是"已消除竞态"。
-        if not decided and not self._event.is_set():
-            self._decision = "timeout"
+        # timeout / 工具 deny"的三方不一致）。M2 已用 _lock 彻底关窗（spec
+        # §2.1 第 5 项）：resolve 与本判定同锁串行，且 resolve 锁内先赋值后
+        # 置位——锁内见 is_set() 为 True 时 _decision 必已是 resolve 值，
+        # 纳秒级交错窗口不复存在（不再是 v0.18 的"收大头"）。
+        with self._lock:
+            if not decided and not self._event.is_set():
+                self._decision = "timeout"
         self._state.pending_confirm = None
         emit = self._state.current_emit
         if emit:
@@ -156,8 +161,9 @@ class WebConfirm:
         return self._decision in ("allow", "allow_all")
 
     def resolve(self, decision: str) -> None:
-        self._decision = decision
-        self._event.set()
+        with self._lock:                # 与超时判定同锁串行（spec §2.1 第 5 项）
+            self._decision = decision
+            self._event.set()
 
     def is_decided(self) -> bool:
         """端点判 409 用：决议是否已落地（resolve 置位 event 即算）。"""
@@ -314,8 +320,49 @@ def _worker(state: AppState, rec: SessionRecord, message: str, turn_id: str,
                 print(f"[警告] 会话档落盘失败（{e}）", file=sys.stderr)
 
 
-def create_app(state: AppState) -> FastAPI:
+class TokenAuthMiddleware:
+    """纯 ASGI 令牌鉴权（spec §6.1）。不用 BaseHTTPMiddleware——SSE 流式
+    响应经它有缓冲风险，纯 ASGI 原样透传零影响。仅拦 /api/*；Bearer
+    header 优先、?token= query 兜底（EventSource 无法设 header）；恒时
+    比较；失败响应不回显提供值。"""
+
+    def __init__(self, app, token: str):
+        self.app = app
+        self._token = token.encode("utf-8")
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+        supplied = None
+        for k, v in scope.get("headers", []):
+            if k == b"authorization":
+                supplied = v.decode("latin-1")
+                break
+        if supplied is None:
+            qs = urllib.parse.parse_qs(
+                scope.get("query_string", b"").decode("latin-1"))
+            supplied = (qs.get("token") or [None])[0]
+        ok = False
+        if supplied is not None:
+            cand = (supplied[7:] if supplied[:7].lower() == "bearer "
+                    else supplied)
+            ok = hmac.compare_digest(cand.encode("utf-8"), self._token)
+        if ok:
+            await self.app(scope, receive, send)
+            return
+        resp = JSONResponse({"detail": "unauthorized"}, status_code=401)
+        await resp(scope, receive, send)
+
+
+def create_app(state: AppState, token: str | None = None) -> FastAPI:
     app = FastAPI(title="AgentKeel Web")
+
+    if token:
+        # 内层（先 add）：CORS 后 add 在外层——preflight OPTIONS 由 CORS
+        # 直接应答不经 401；401 响应穿出时带上 CORS 放行头
+        # （spec §6.1 安装顺序）
+        app.add_middleware(TokenAuthMiddleware, token=token)
 
     # Desktop 批（spec §3.3）：渲染进程（file:// → Origin "null"）与 dev
     # HMR（electron-vite 5173）直连 loopback。不开 *——白名单外 origin
@@ -650,8 +697,9 @@ def serve() -> None:
     """入口：装配 + uvicorn 阻塞运行。"""
     import uvicorn
     port = int(os.getenv("WEB_PORT", "").strip() or 8000)
+    token = os.getenv("AGENTKEEL_TOKEN") or None   # 未设 = 关闭（webapp 兼容）
     state = build_state()
-    app = create_app(state)
+    app = create_app(state, token=token)
     print(f"[web] http://{WEB_HOST}:{port}  （Ctrl+C 退出）")
     try:
         uvicorn.run(app, host=WEB_HOST, port=port, log_level="warning")
