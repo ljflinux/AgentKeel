@@ -182,6 +182,7 @@ export function ChatApp({
       } catch {
         /* 沉默：列表拉不到时首屏仍按无活跃会话装配 */
       }
+      if (disposed) return // await 窗口期已卸载/换端口时不再发后续请求
       void refreshState() // 活跃会话历史重放 + 徽章
     })()
     return () => {
