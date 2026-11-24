@@ -41,6 +41,15 @@ APP_DIR = Path(__file__).resolve().parent
 WRITE_TOOLS = {"write_file"}
 TITLE_MAX_CHARS = 24               # spec §4.2：首条用户消息前 24 字符
 
+# spec §4.1/§4.3（含三点契约修订，见任务头声明）：workspace 只读面。
+# 私档目录不入树；节点预算防巨树拖垮渲染端；预览截断 256KB（truncated
+# 标记，不静默丢）
+WORKSPACE_TREE_SKIP_DIRS = {".agentkeel", ".git", "node_modules",
+                            "__pycache__"}
+WORKSPACE_TREE_MAX_NODES = 500
+WORKSPACE_TREE_MAX_DEPTH = 6
+WORKSPACE_PREVIEW_MAX_BYTES = 256 * 1024
+
 
 def format_message_with_attachments(message: str,
                                     attachments: list[str]) -> str:
@@ -567,6 +576,72 @@ def create_app(state: AppState) -> FastAPI:
             if nxt is not None:
                 state.active_id = nxt.session_id
         return {"ok": True}
+
+    @app.get("/api/workspace/tree")
+    def api_workspace_tree():
+        budget = WORKSPACE_TREE_MAX_NODES
+
+        def build(d: Path, rel: str, depth: int) -> tuple[list, bool]:
+            nonlocal budget
+            if depth > WORKSPACE_TREE_MAX_DEPTH:
+                return [], False
+            try:
+                entries = sorted(d.iterdir(),
+                                 key=lambda p: (p.is_file(), p.name.lower()))
+            except OSError:
+                return [], False
+            out: list = []
+            truncated = False
+            for p in entries:
+                if budget <= 0:
+                    truncated = True
+                    break
+                # path 全程携带相对 workspace 的路径（src、src/a.py）——
+                # 渲染端点击回传 file 端点的就是它
+                child_rel = f"{rel}/{p.name}" if rel else p.name
+                if p.is_dir():
+                    if p.name in WORKSPACE_TREE_SKIP_DIRS:
+                        continue
+                    budget -= 1
+                    kids, kid_trunc = build(p, child_rel, depth + 1)
+                    out.append({"name": p.name, "path": child_rel,
+                                "type": "dir", "children": kids})
+                    truncated = truncated or kid_trunc
+                else:
+                    budget -= 1
+                    out.append({"name": p.name, "path": child_rel,
+                                "type": "file"})
+            return out, truncated
+
+        nodes, truncated = build(state.workspace, "", 0)
+        return {"root": str(state.workspace), "nodes": nodes,
+                "truncated": truncated}
+
+    @app.get("/api/workspace/file")
+    def api_workspace_file(path: str):
+        root = Path(state.workspace).resolve()
+        target = (root / path).resolve()
+        # 防穿越（spec §4.3）：resolve 后必须仍落 workspace 内（resolve
+        # 解引用 symlink，逃逸链接同被挡）。越界与不存在统一 404 + 统一
+        # detail——分叉本身就泄露 workspace 边界存在性（契约修订 ③）
+        no_such = "没有这个文件"
+        if target != root and root not in target.parents:
+            raise HTTPException(404, no_such)
+        if not target.is_file():
+            raise HTTPException(404, no_such)
+        try:
+            size = target.stat().st_size
+            with target.open("rb") as fh:
+                data = fh.read(WORKSPACE_PREVIEW_MAX_BYTES)
+        except OSError as e:
+            raise HTTPException(400, f"读取失败：{e}")
+        if b"\x00" in data:
+            # 二进制（NUL 字节）不给文本预览（spec §4.1；按已读前缀判定，
+            # 与截断语义一致）
+            raise HTTPException(422, "二进制文件不支持文本预览")
+        return {"path": path,
+                "content": data.decode("utf-8", errors="replace"),
+                "truncated": size > WORKSPACE_PREVIEW_MAX_BYTES}
 
     return app
 

@@ -636,3 +636,122 @@ def test_sessions_endpoints_concurrent_smoke(web, monkeypatch):
         t.join(5.0)
     assert errors == []
     assert state.active_id in state.store.records
+
+
+# ── Task 5：workspace tree / file + 防穿越 ─────────────────────────
+
+def test_workspace_tree_lists_and_skips_agentkeel(web):
+    state, client, tmp = web
+    ws = Path(tmp)
+    (ws / "src").mkdir(exist_ok=True)
+    (ws / "src" / "a.py").write_text("x=1", encoding="utf-8")
+    (ws / "b.txt").write_text("hi", encoding="utf-8")
+    (ws / ".agentkeel" / "sessions").mkdir(parents=True, exist_ok=True)
+    (ws / ".agentkeel" / "sessions" / "secret.json").write_text("{}", encoding="utf-8")
+    r = client.get("/api/workspace/tree")
+    assert r.status_code == 200
+    body = r.json()
+    paths = []
+    def walk(nodes):
+        for n in nodes:
+            paths.append(n["path"])
+            walk(n.get("children") or [])
+    walk(body["nodes"])
+    assert "b.txt" in paths and "src/a.py" in paths
+    assert not any(".agentkeel" in p for p in paths)   # 私档不入树
+    assert body["truncated"] is False
+
+
+def test_workspace_tree_dirs_before_files_and_truncated(web, monkeypatch):
+    """排序：目录优先、各自字母序；节点预算触顶 truncated=True。
+    预算 4：aa_dir + zz_dir + inner（zz_dir 的子节点）+ a_file.txt 恰好
+    用完，z_file.txt 被跳过——同时钉「文件在列时目录必在前」与「触顶
+    截断」两件事（单文件布局下文件恒为被跳项，两者不可兼得）。"""
+    import webserver as ws_mod
+    monkeypatch.setattr(ws_mod, "WORKSPACE_TREE_MAX_NODES", 4)
+    state, client, tmp = web
+    ws = Path(tmp)
+    (ws / "zz_dir" / "inner").mkdir(parents=True, exist_ok=True)
+    (ws / "aa_dir").mkdir(exist_ok=True)
+    (ws / "a_file.txt").write_text("x", encoding="utf-8")
+    (ws / "z_file.txt").write_text("y", encoding="utf-8")
+    r = client.get("/api/workspace/tree")
+    body = r.json()
+    names = [n["name"] for n in body["nodes"]]
+    assert names.index("zz_dir") < names.index("a_file.txt")   # 目录在前
+    assert "a_file.txt" in names
+    assert "z_file.txt" not in names                           # 预算触顶被跳
+    assert body["truncated"] is True
+
+
+def test_workspace_file_preview_ok_and_missing(web):
+    state, client, tmp = web
+    (Path(tmp) / "note.md").write_text("# 标题\n正文", encoding="utf-8")
+    r = client.get("/api/workspace/file", params={"path": "note.md"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["content"].startswith("# 标题")
+    assert body["truncated"] is False
+    assert client.get("/api/workspace/file",
+                      params={"path": "ghost.md"}).status_code == 404
+
+
+def test_workspace_file_blocks_traversal_and_escape(web):
+    """防穿越（spec §4.3）：../ 越界与外部绝对路径一律 404（不泄露
+    存在性差异）。先在 workspace 外放一个真实文件，证明拒绝的是
+    「越界」而非「不存在」。"""
+    state, client, tmp = web
+    outside = Path(tmp).parent / "outside_secret.txt"
+    outside.write_text("TOP SECRET", encoding="utf-8")
+    try:
+        (Path(tmp) / "sub").mkdir(exist_ok=True)
+        (Path(tmp) / "sub" / "f.txt").write_text("ok", encoding="utf-8")
+        # ../ 越界（拼到 workspace 外）
+        assert client.get("/api/workspace/file",
+                          params={"path": "sub/../../outside_secret.txt"}
+                          ).status_code == 404
+        # 外部绝对路径
+        assert client.get("/api/workspace/file",
+                          params={"path": str(outside)}).status_code == 404
+        # 合法相对路径不受影响
+        assert client.get("/api/workspace/file",
+                          params={"path": "sub/f.txt"}).status_code == 200
+    finally:
+        outside.unlink(missing_ok=True)
+
+
+def test_workspace_file_blocks_symlink_escape(web):
+    """symlink 指向 workspace 外 → 404（resolve 解引用，spec §7 测试清单
+    「symlink」项；越界/不存在统一 404 统一 detail）。Windows 无特权建
+    symlink 会 OSError——平台/权限不支持则 skip。"""
+    state, client, tmp = web
+    outside = Path(tmp).parent / "outside_link_target.txt"
+    outside.write_text("TOP SECRET", encoding="utf-8")
+    link = Path(tmp) / "evil.lnk"
+    try:
+        link.symlink_to(outside)
+        assert client.get("/api/workspace/file",
+                          params={"path": "evil.lnk"}).status_code == 404
+        r_ok = client.get("/api/workspace/file",
+                          params={"path": "evil.lnk"})
+        assert "TOP SECRET" not in (r_ok.text or "")
+    except OSError:
+        pytest.skip("当前平台/权限不支持 symlink")
+    finally:
+        outside.unlink(missing_ok=True)
+
+
+def test_workspace_file_binary_422_and_truncation(web):
+    """二进制（NUL 字节）→ 422 不给文本预览（spec §4.1/§7「二进制 422」）；
+    >256KB 截断标记 truncated=True（spec §9「截断与二进制态」）。"""
+    state, client, tmp = web
+    (Path(tmp) / "img.bin").write_bytes(b"\x00\x01binary")
+    assert client.get("/api/workspace/file",
+                      params={"path": "img.bin"}).status_code == 422
+    big = "x" * (256 * 1024 + 10)                    # ASCII：字节=字符
+    (Path(tmp) / "big.txt").write_text(big, encoding="utf-8")
+    r = client.get("/api/workspace/file", params={"path": "big.txt"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["truncated"] is True
+    assert len(body["content"]) == 256 * 1024        # 只预览前 256KB
