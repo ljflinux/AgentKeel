@@ -576,6 +576,85 @@ describe('ChatApp 装配', () => {
     expect(document.activeElement?.tagName).toBe('TEXTAREA')
   })
 
+  it('M3 hero 发送链：hero 输入回车 → 乐观 user 气泡入 timeline、hero 退场 dock 现身', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    // /api/turn 显式 202 空回包（贴真实服务端语义，同竞态用例口径）：
+    // send 的乐观插入与 busy 置真都走 r.ok 分支
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url)
+      if (u.endsWith('/api/sessions'))
+        return new Response(JSON.stringify(SESSIONS1), { status: 200 })
+      if (u.includes('/api/workspace/'))
+        return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
+      if (u.endsWith('/api/turn')) return new Response(null, { status: 202 })
+      return new Response(JSON.stringify({ ...SNAP1, history: [] }), { status: 200 })
+    }))
+    const store = createAgentStore()
+    render(<ChatApp store={store} sessionStore={createSessionStore()}
+                    port={49152} />)
+    // 空快照初载 → 欢迎态 hero（此刻 hero composer 是唯一 textbox）
+    expect(await screen.findByText('你好，今天要做点什么？')).toBeTruthy()
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('textbox'), 'hero 首问')
+    await user.type(screen.getByRole('textbox'), '{Enter}')
+    // 乐观插入：202 即入 timeline（不等 turn_started，与 dock 链路同一 send()）
+    await vi.waitFor(() => {
+      expect(store.getState().timeline.some(
+        (t) => t.kind === 'message' && !t.streaming &&
+          'content' in t && t.content === 'hero 首问')).toBe(true)
+    })
+    // timelineEmpty 翻假 → hero 退场、user 气泡上屏、dock composer 挂载
+    expect(screen.queryByText('你好，今天要做点什么？')).toBeNull()
+    expect(screen.getByText('hero 首问')).toBeTruthy()
+    expect(document.querySelector('.hero-composer')).toBeNull()
+    expect(document.querySelector('.composer:not(.hero-composer)')).not.toBeNull()
+    // 首发送焦点续接（spec §2.1）：焦点落 dock 输入框
+    expect(document.activeElement?.tagName).toBe('TEXTAREA')
+  })
+
+  it('M3 hero 反向：有内容会话切到空会话 → hero 重现、dock 退场', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const stateA = { ...SNAP1, session_id: 'sA', file_activity: [] }
+    const stateB = { ...SNAP1, session_id: 'sB', file_activity: [], history: [] }
+    const sessionsSnap = {
+      sessions: [
+        { session_id: 'sA', title: '会话 A', created_at: '', updated_at: '', busy: false },
+        { session_id: 'sB', title: '会话 B', created_at: '', updated_at: '', busy: false }
+      ],
+      active_id: 'sA'
+    }
+    // mock 贴真实服务端语义（同「M2 切换」用例）：activate 改服务端活跃态；
+    // /api/state 按 session_id query 分流，B 带空历史
+    let activeNow = 'sA'
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url)
+      if (u.endsWith('/api/sessions'))
+        return new Response(
+          JSON.stringify({ ...sessionsSnap, active_id: activeNow }),
+          { status: 200 })
+      if (u.includes('/api/workspace/'))
+        return new Response(JSON.stringify(WORKSPACE_TREE), { status: 200 })
+      if (u.includes('/activate')) {
+        activeNow = u.includes('sB') ? 'sB' : 'sA'
+        return new Response(null, { status: 204 })
+      }
+      if (u.includes('session_id=sB'))
+        return new Response(JSON.stringify(stateB), { status: 200 })
+      return new Response(JSON.stringify(stateA), { status: 200 })
+    }))
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
+    await within(screen.getByRole('navigation')).findByText('会话 A')
+    await screen.findByText('早前问题') // A 有内容 → 对话流（非 hero）
+    // 切到空会话 B：无缓存走 refreshState 全量重建 → timeline 清空
+    fireEvent.click(
+      within(screen.getByRole('navigation')).getByText('会话 B'))
+    expect(await screen.findByText('你好，今天要做点什么？')).toBeTruthy()
+    expect(screen.queryByText('早前问题')).toBeNull()
+    expect(document.querySelector('.hero-composer')).not.toBeNull()
+    expect(document.querySelector('.composer:not(.hero-composer)')).toBeNull()
+  })
+
   it('M3 技能页：菜单进入 → 中栏替换、左右栏保留；Esc 回对话（spec §3.3）', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
     vi.stubGlobal('fetch', mockFetch())

@@ -124,11 +124,6 @@ details.plan-card summary { padding:6px 12px; cursor:pointer;
                      border:1px solid var(--border);
                          border-radius:var(--radius-control);
                      padding:10px 14px; resize:none; font:inherit; }
-.composer select { background:var(--bg-card); color:var(--fg-primary);
-                   border:1px solid var(--border);
-                       border-radius:var(--radius-control);
-                   padding:10px 8px; font:inherit; cursor:pointer; }
-.composer select:disabled { opacity:.5; }
 .send-error { color:var(--bad); font-size:var(--font-size-sm); }
 
 /* ── 按钮基形 ── */

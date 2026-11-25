@@ -134,3 +134,16 @@ test('M2 多会话：A/B 互不串线（切换后各见各的对话）', async (
   await expect(feed.getByText('链路全通')).toBeVisible() // B 也有（固定回复）
   await expect(feed.getByText('你好')).toHaveCount(0)
 })
+
+test('M3 菜单与技能页：⚓ 开菜单 → 技能与连接器替换中栏 → Esc 回对话', async () => {
+  if (!page) throw new Error('page 未初始化')
+  await page.getByText('⚓ AgentKeel ▾').click()
+  await expect(page.getByTestId('app-menu')).toBeVisible()
+  // busy 已回落（上一条以「发送」键可见收尾），入口不置灰
+  await page.getByRole('menuitem', { name: /技能与连接器/ }).click()
+  await expect(page.getByTestId('skills-page')).toBeVisible({ timeout: 10_000 })
+  // 左栏保留（spec §3.3：中栏替换，三栏壳不拆）
+  await expect(page.locator('.session-list')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('skills-page')).toHaveCount(0)
+})
