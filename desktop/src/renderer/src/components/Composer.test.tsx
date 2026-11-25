@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { DesktopApi, SidecarStatus } from '../../../shared/types'
 import { createAgentStore } from '../stores/agentStore'
@@ -210,5 +210,57 @@ describe('Composer', () => {
       .disabled).toBe(false)
     await user.click(screen.getByRole('button', { name: '＋' }))
     expect(screen.getByTestId('plus-menu')).toBeTruthy()
+  })
+
+  it('↑↓ 历史：↑ 召回最近定稿；继续 ↑ 上翻；↓ 到底回草稿；编辑脱离', async () => {
+    const store = createAgentStore()
+    store.setState({
+      timeline: [
+        { kind: 'message', streaming: false, role: 'user', content: '第一问' },
+        { kind: 'message', streaming: false, role: 'assistant', content: '答' },
+        { kind: 'message', streaming: false, role: 'user', content: '第二问' }
+      ]
+    })
+    const user = userEvent.setup()
+    render(<Composer store={store} sessionStore={ss} />)
+    const ta = screen.getByRole('textbox') as HTMLTextAreaElement
+    await user.type(ta, '{arrowup}')
+    expect(ta.value).toBe('第二问')
+    await user.type(ta, '{arrowup}')
+    expect(ta.value).toBe('第一问')
+    await user.type(ta, '{arrowdown}')
+    expect(ta.value).toBe('第二问')
+    await user.type(ta, '{arrowdown}')
+    expect(ta.value).toBe('')
+    // 编辑脱离：召回后输入 → 回草稿态；再 ↑ 回到最近一条
+    await user.type(ta, '{arrowup}')
+    expect(ta.value).toBe('第二问')
+    await user.type(ta, 'x')
+    expect(ta.value).toBe('第二问x')
+    await user.type(ta, '{arrowup}')
+    expect(ta.value).toBe('第二问')
+  })
+
+  it('切换会话重置历史态（回到目标会话草稿）', async () => {
+    const store = createAgentStore()
+    store.setState({
+      timeline: [
+        { kind: 'message', streaming: false, role: 'user', content: '第一问' },
+        { kind: 'message', streaming: false, role: 'user', content: '第二问' }
+      ]
+    })
+    const user = userEvent.setup()
+    render(<Composer store={store} sessionStore={ss} />)
+    const ta = screen.getByRole('textbox') as HTMLTextAreaElement
+    await user.type(ta, '{arrowup}')
+    expect(ta.value).toBe('第二问')
+    act(() => ss.getState().setActive('s2')) // 同步 DOM 断言须在 act 内落定
+    expect(ta.value).toBe('') // s2 无草稿、历史态已随 activeId 重置
+    // 判别力：若无 reset effect，hist 残留 index 0，此处 ↑ 会移到 index 1 显
+    // 示「第一问」；有 reset 时 hist 已归草稿态，draft「第二问」非空且光标在
+    // 末行，↑ 放行光标移动，值保持「第二问」
+    act(() => ss.getState().setActive('s1'))
+    await user.type(ta, '{arrowup}')
+    expect(ta.value).toBe('第二问')
   })
 })

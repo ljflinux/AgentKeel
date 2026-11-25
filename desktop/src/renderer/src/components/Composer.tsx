@@ -10,10 +10,15 @@ import type { SessionState } from '../stores/sessionStore'
 import { postTurn, cancelTurn } from '../api/client'
 import type { TurnRequestPayload } from '../api/client'
 import { Popover } from './Popover'
+import {
+  INITIAL_HISTORY, historyDown, historyReset, historyUp,
+  historyValue, userMessages
+} from '../lib/inputHistory'
+import type { HistoryState } from '../lib/inputHistory'
 
 type MenuKind = 'plus' | 'mode' | 'model' | null
 
-/** Composer 三件套弹层化（spec §2.2）：＋（文件弹层）、模式/模型 per-turn
+/** Composer 三件套弹层化 + ↑↓ 输入历史（spec §2.2/§2.3）：＋（文件弹层）、模式/模型 per-turn
  *  弹层（'' = 跟随全局不传字段）、发送/停止双态键。busy 禁发不禁输；
  *  两形态触发钮 busy 禁用（旧 select disabled 语义平移），＋不禁（纯本地）。
  *  草稿 per-session（spec §5.3）；附件/routeMode/profile/sendError 全局
@@ -30,8 +35,11 @@ export function Composer({
   const activeId = useStore(sessionStore, (s) => s.activeId)
   // ?? '' 兜底是字符串字面量——空串恒等稳定，无重渲染循环
   const draft = useStore(sessionStore, (s) => s.drafts[s.activeId] ?? '')
+  const timeline = useStore(store, (s) => s.timeline)
   const { attachments, routeMode, profile, sendError } = useUiStore()
   const [menu, setMenu] = useState<MenuKind>(null)
+  // ↑↓ 历史态（spec §2.3）：会话切换即重置（历史源是本会话 timeline）
+  const [hist, setHist] = useState<HistoryState>(INITIAL_HISTORY)
   const plusRef = useRef<HTMLButtonElement>(null)
   const modeRef = useRef<HTMLButtonElement>(null)
   const modelRef = useRef<HTMLButtonElement>(null)
@@ -39,7 +47,15 @@ export function Composer({
   useEffect(() => {
     if (busy) setMenu(null)
   }, [busy])
+  useEffect(() => {
+    setHist(INITIAL_HISTORY) // 切会话：历史态作废（spec §2.3 编辑脱离的会话级版本）
+  }, [activeId])
   const close = (): void => setMenu(null)
+  const recall = (h: HistoryState): void => {
+    setHist(h)
+    // ?? '' 兜底：resync 清 timeline 不触发会话重置 effect，hist 残留时 index 可悬空
+    sessionStore.getState().setDraft(activeId, historyValue(h, userMessages(timeline)) ?? '')
+  }
 
   const send = async (): Promise<void> => {
     const text = draft.trim()
@@ -80,6 +96,7 @@ export function Composer({
         busy: true
       })
       sessionStore.getState().setDraft(activeId, '')
+      setHist(INITIAL_HISTORY) // 发送后回草稿态（spec §2.3）
       useUiStore.setState({ attachments: [] })
     } else {
       // 409 双保险 / 422 挡不住的 API 直发兜底——错误一行显示，对话流不动
@@ -88,6 +105,29 @@ export function Composer({
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+    // IME 组合态放行：候选翻页 ↑↓ 与候选提交 Enter 不劫持（isComposing 覆盖 Chromium 组合期 keydown）
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    const ta = e.currentTarget
+    if (e.key === 'ArrowUp') {
+      // 首行判定：光标前无换行 = 在首行 → 劫持翻历史；非首行 ↑ 交给光标移动不劫持（spec §2.3）
+      const before = ta.value.slice(0, ta.selectionStart)
+      const next = historyUp(hist, ta.value, userMessages(timeline),
+                             !before.includes('\n'))
+      if (next) {
+        e.preventDefault()
+        recall(next)
+        return
+      }
+    }
+    if (e.key === 'ArrowDown') {
+      const after = ta.value.slice(ta.selectionStart)
+      const next = historyDown(hist, !after.includes('\n'))
+      if (next) {
+        e.preventDefault()
+        recall(next)
+        return
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       void send()
@@ -151,8 +191,10 @@ export function Composer({
       <div className="input-row">
         <textarea
           value={draft}
-          onChange={(e) =>
-            sessionStore.getState().setDraft(activeId, e.target.value)}
+          onChange={(e) => {
+            if (hist.index !== -1) setHist(historyReset()) // 编辑脱离历史态
+            sessionStore.getState().setDraft(activeId, e.target.value)
+          }}
           onKeyDown={onKeyDown}
           placeholder="输入任务，Enter 发送，Shift+Enter 换行"
         />
