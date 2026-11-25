@@ -10,7 +10,6 @@ export interface StreamingMsgItem {
   kind: 'message'
   streaming: true
   text: string
-  hasHint: boolean // thinking-hint 呼吸占位（§5.5：静默期防「卡住」感知）
 }
 export interface DoneMsgItem {
   kind: 'message'

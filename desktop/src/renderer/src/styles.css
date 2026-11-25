@@ -40,10 +40,6 @@ body { margin:0; background:var(--bg-page); color:var(--fg-primary);
 .bubble.md pre { background:var(--bg-code); padding:10px;
                      border-radius:8px;
                  overflow-x:auto; }
-.bubble .pre { white-space:pre-wrap; }
-.thinking-hint { color:var(--fg-secondary); font-style:italic;
-                 animation:thinkpulse 1.4s ease-in-out infinite; }
-@keyframes thinkpulse { 0%,100%{opacity:.35} 50%{opacity:1} }
 .jump { position:absolute; right:24px; bottom:16px; }
 
 /* ── 工具卡 / 计划卡（M1 同名对齐）── */

@@ -105,12 +105,12 @@ describe('ApprovalModal', () => {
 })
 
 describe('ConversationView', () => {
-  it('timeline 交错保序：消息/流式槽(hint)/工具卡按序渲染', () => {
+  it('timeline 交错保序：消息/流式槽/工具卡按序渲染', () => {
     const st = storeWith({
       timeline: [
         { kind: 'message', streaming: false, role: 'assistant', content: '第一问答案' },
         { kind: 'tool', callIndex: 0 },
-        { kind: 'message', streaming: true, text: '', hasHint: true }
+        { kind: 'message', streaming: true, text: '' }
       ],
       tools: { 0: { call_index: 0, name: 'list_dir', arguments: {},
                     status: 'running' } }
@@ -124,8 +124,19 @@ describe('ConversationView', () => {
     // timeline 三项全数进断言：流式槽也带 data-kind="message"（与定稿
     // 同标）——少断言一项会漏掉「流式槽丢 data-kind」这类回归
     expect(order).toEqual(['message', 'tool', 'message'])
-    expect(screen.getByText(/思考中/)).toBeTruthy() // hint 占位
     expect(screen.getByText('第一问答案')).toBeTruthy()
+  })
+
+  it('流式槽实时走 react-markdown：未闭合围栏已渲染为代码块、源码反引号不直出（spec §5.3）', () => {
+    const st = storeWith({
+      timeline: [
+        { kind: 'message', streaming: true, text: '写代码：\n\n```py\nprint(1' }
+      ]
+    })
+    const { container } = render(<ConversationView store={st} />)
+    expect(container.querySelector('.bubble.md')).toBeTruthy()
+    expect(container.querySelector('pre code')).toBeTruthy()
+    expect(container.textContent).not.toContain('```')
   })
 
   it('user/assistant 定稿消息按 role 显示 who；定稿走 react-markdown', () => {

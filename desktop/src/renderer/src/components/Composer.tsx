@@ -48,7 +48,7 @@ export function Composer({
     }
     if (r.ok) {
       // 用户气泡提前：202 即入 timeline，不等 turn_started（chunk 3 决策
-      // #3；applyEvent 的 turn_started 只开槽 hint、不插用户气泡，与此
+      // #3；applyEvent 的 turn_started 只开空文本流式槽、不插用户气泡，与此
       // 约定配套——历史重放场景由 refreshState 重建补回）。
       // 竞态背景（live 验收缺陷 ④）：turn_started SSE 帧可能先于 202 回
       // 包落位（回环网络谁先到不定）——届时末尾已有流式槽，无条件追加会

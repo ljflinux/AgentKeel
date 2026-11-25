@@ -27,18 +27,6 @@ export function lastStreamingIndex(timeline: TimelineItem[]): number {
   return -1
 }
 
-/** 清流式槽的 thinking-hint（§5.5：delta/工具卡/计划卡到达时清）。
- *  只在有槽时有意义——无槽返回原数组（M1 streamingEl?.hint 同款语义） */
-function withHintCleared(timeline: TimelineItem[]): TimelineItem[] {
-  const i = lastStreamingIndex(timeline)
-  if (i === -1) return timeline
-  const it = timeline[i]
-  if (it.kind !== 'message' || !it.streaming) return timeline
-  const next = timeline.slice()
-  next[i] = { ...it, hasHint: false }
-  return next
-}
-
 /** 把下标 i 的流式槽替换为定稿消息（本函数处理的定稿路径全是 assistant；
  *  user 气泡两条进入路径：send() 202 乐观插入（chunk 头决策 #3）与历史
  *  重放 historyToTimeline） */
@@ -92,7 +80,7 @@ export function applyEvent(store: Store, env: EventEnvelope,
           ? s.timeline
           : [
               ...s.timeline,
-              { kind: 'message', streaming: true, text: '', hasHint: true }
+              { kind: 'message', streaming: true, text: '' }
             ]
       })
       break
@@ -101,9 +89,9 @@ export function applyEvent(store: Store, env: EventEnvelope,
       const text = (env.data as { text?: string }).text ?? ''
       const i = lastStreamingIndex(s.timeline)
       if (i === -1) {
-        // 防御：无槽现开（M1 appendDelta 同款；hint 直接 false——已有内容）
+        // 防御：无槽现开（M1 appendDelta 同款）
         const slot: StreamingMsgItem = {
-          kind: 'message', streaming: true, text, hasHint: false
+          kind: 'message', streaming: true, text
         }
         store.setState({ timeline: [...s.timeline, slot] })
         break
@@ -111,7 +99,7 @@ export function applyEvent(store: Store, env: EventEnvelope,
       const it = s.timeline[i]
       if (it.kind !== 'message' || !it.streaming) break
       const next = s.timeline.slice()
-      next[i] = { ...it, text: it.text + text, hasHint: false }
+      next[i] = { ...it, text: it.text + text }
       store.setState({ timeline: next })
       break
     }
@@ -176,10 +164,7 @@ export function applyEvent(store: Store, env: EventEnvelope,
     case 'tool_call_started': {
       const p = env.data as unknown as ToolCallPayload
       store.setState({
-        timeline: withHintCleared([
-          ...s.timeline,
-          { kind: 'tool', callIndex: p.call_index }
-        ]),
+        timeline: [...s.timeline, { kind: 'tool', callIndex: p.call_index }],
         tools: { ...s.tools, [p.call_index]: { ...p, status: 'running' } }
       })
       break
@@ -211,9 +196,7 @@ export function applyEvent(store: Store, env: EventEnvelope,
       const hasPlan = s.timeline.some((it) => it.kind === 'plan')
       store.setState({
         plan,
-        timeline: withHintCleared(
-          hasPlan ? s.timeline : [...s.timeline, { kind: 'plan' }]
-        )
+        timeline: hasPlan ? s.timeline : [...s.timeline, { kind: 'plan' }]
       })
       break
     }

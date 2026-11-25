@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
 import ReactMarkdown from 'react-markdown'
@@ -9,8 +9,10 @@ import { PlanCard } from './PlanCard'
 
 const FOLLOW_THRESHOLD_PX = 120
 
-/** 定稿消息：user 气泡纯文本（历史重放），assistant 走 react-markdown */
-function DoneMessage({ item }: { item: DoneMsgItem }) {
+/** 定稿消息：user 气泡纯文本（历史重放），assistant 走 react-markdown。
+ *  memo：每 delta 重渲染时跳过已定稿项的全量 markdown 重解析——定稿项
+ *  引用在 applyEvent 不可变更新下稳定，浅比较即命中，成本只剩流式槽 */
+const DoneMessage = memo(function DoneMessage({ item }: { item: DoneMsgItem }) {
   if (item.role === 'user') {
     return (
       <div className="msg user" data-kind="message">
@@ -27,7 +29,7 @@ function DoneMessage({ item }: { item: DoneMsgItem }) {
       </div>
     </div>
   )
-}
+})
 
 /** 对话流：timeline 保序渲染 + §5.6 滚动跟随（距底 >120px 暂停 + 浮标） */
 export function ConversationView({ store }: { store: StoreApi<AgentState> }) {
@@ -67,12 +69,8 @@ export function ConversationView({ store }: { store: StoreApi<AgentState> }) {
             return (
               <div className="msg assistant" data-kind="message" key={`s${i}`}>
                 <div className="who">Agent</div>
-                <div className="bubble">
-                  {item.hasHint && item.text === '' ? (
-                    <span className="thinking-hint">（思考中…）</span>
-                  ) : (
-                    <span className="pre">{item.text}</span>
-                  )}
+                <div className="bubble md">
+                  <ReactMarkdown>{item.text}</ReactMarkdown>
                 </div>
               </div>
             )

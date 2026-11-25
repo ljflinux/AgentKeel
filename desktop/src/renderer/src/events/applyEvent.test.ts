@@ -16,14 +16,13 @@ function last(s: AgentState) {
 }
 
 describe('applyEvent 16 事件矩阵', () => {
-  it('turn_started：busy=true + 开流式槽（thinking-hint 占位）', () => {
+  it('turn_started：busy=true + 开流式槽（空文本槽，无 hint 字段）', () => {
     const st = createAgentStore()
     applyEvent(st, env('turn_started'))
     const s = st.getState()
     expect(s.busy).toBe(true)
-    expect(last(s)).toEqual({
-      kind: 'message', streaming: true, text: '', hasHint: true
-    })
+    // toEqual 严格形：槽对象不得再携带 hint 字段（spec §5.3 清理防复发）
+    expect(last(s)).toEqual({ kind: 'message', streaming: true, text: '' })
   })
 
   it('turn_started 幂等：已有流式槽不重复开', () => {
@@ -33,14 +32,13 @@ describe('applyEvent 16 事件矩阵', () => {
     expect(st.getState().timeline).toHaveLength(1)
   })
 
-  it('message_delta：追加文本并清 hint', () => {
+  it('message_delta：追加文本（槽形严格无 hint 字段）', () => {
     const st = createAgentStore()
     applyEvent(st, env('turn_started'))
     applyEvent(st, env('message_delta', { text: '你' }))
     applyEvent(st, env('message_delta', { text: '好' }))
     const s = st.getState()
-    expect(last(s)).toMatchObject({ kind: 'message', streaming: true,
-      text: '你好', hasHint: false })
+    expect(last(s)).toEqual({ kind: 'message', streaming: true, text: '你好' })
   })
 
   it('message_delta 防御：无流式槽时现开槽（M1 appendDelta 同款）', () => {
@@ -126,7 +124,7 @@ describe('applyEvent 16 事件矩阵', () => {
     expect(s.needsRefresh).toBe(true)
   })
 
-  it('tool_call_started：清 hint + tools[call_index] running + timeline 插卡', () => {
+  it('tool_call_started：tools[call_index] running + timeline 插卡', () => {
     const st = createAgentStore()
     applyEvent(st, env('turn_started'))
     applyEvent(st, env('tool_call_started', {
@@ -135,7 +133,7 @@ describe('applyEvent 16 事件矩阵', () => {
     const s = st.getState()
     expect(s.tools[0]).toMatchObject({ name: 'list_dir', status: 'running' })
     expect(last(s)).toEqual({ kind: 'tool', callIndex: 0 })
-    expect(s.timeline[0]).toMatchObject({ streaming: true, hasHint: false })
+    expect(s.timeline[0]).toEqual({ kind: 'message', streaming: true, text: '' })
   })
 
   it('tool_call_finished：定稿耗时/结果/失败态', () => {
@@ -163,7 +161,7 @@ describe('applyEvent 16 事件矩阵', () => {
     expect(st.getState().timeline).toEqual([])
   })
 
-  it('plan_created：清 hint + 计划清单 pending + timeline 插 plan 槽', () => {
+  it('plan_created：计划清单 pending + timeline 插 plan 槽', () => {
     const st = createAgentStore()
     applyEvent(st, env('turn_started'))
     applyEvent(st, env('plan_created', {
@@ -175,7 +173,7 @@ describe('applyEvent 16 事件矩阵', () => {
       { id: 's2', task: '实现', status: 'pending' }
     ])
     expect(last(s)).toEqual({ kind: 'plan' })
-    expect(s.timeline[0]).toMatchObject({ streaming: true, hasHint: false })
+    expect(s.timeline[0]).toEqual({ kind: 'message', streaming: true, text: '' })
   })
 
   it('step_started / step_finished：步骤状态机 ▶ / ☑', () => {
