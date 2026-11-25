@@ -487,11 +487,12 @@ def test_backward_compat_no_param_unchanged(web, monkeypatch):
 # ── Task 4：sessions 端点矩阵 ──────────────────────────────────────
 
 def test_sessions_list_sorted_and_busy_marked(web):
-    """GET /api/sessions（spec §4.1）：updated_at 降序；busy 只标 owner。"""
+    """GET /api/sessions（spec §4.1）：(created_at, session_id) 元组倒序；
+    busy 只标 owner。"""
     state, client, _tmp = web
     rec_b = state.store.create()
     rec_b.title = "会话 B"
-    state.store.touch(rec_b)
+    rec_b.created_at = "2099-01-01T00:00:00.000Z"   # 显式钉死，不赌时钟精度
     state.store.save(rec_b)
     state.active_id = rec_b.session_id
     state.busy = True
@@ -501,7 +502,7 @@ def test_sessions_list_sorted_and_busy_marked(web):
     body = r.json()
     assert body["active_id"] == rec_b.session_id
     ids = [s["session_id"] for s in body["sessions"]]
-    assert ids[0] == rec_b.session_id               # touched → 降序首位
+    assert ids[0] == rec_b.session_id               # created_at 最新 → 首位
     busy_flags = {s["session_id"]: s["busy"] for s in body["sessions"]}
     assert busy_flags[rec_b.session_id] is True
     assert all(v is False for k, v in busy_flags.items()
@@ -510,6 +511,53 @@ def test_sessions_list_sorted_and_busy_marked(web):
     for s in body["sessions"]:
         assert set(s) >= {"session_id", "title", "created_at",
                           "updated_at", "busy"}
+
+
+def test_sessions_list_tiebreak_by_session_id(web):
+    """同 created_at 并列时按 session_id 字典序倒序（spec §4.1 稳定排序：
+    同毫秒会话不再随内部 dict 顺序抖动）。"""
+    state, client, _tmp = web
+    base = "2026-03-01T00:00:00.000Z"
+    rec_a = state.store.create()
+    rec_a.created_at = base
+    rec_a.title = "同毫秒 A"
+    state.store.save(rec_a)
+    rec_z = state.store.create()
+    rec_z.created_at = base
+    rec_z.title = "同毫秒 Z"
+    state.store.save(rec_z)
+    r = client.get("/api/sessions")
+    assert r.status_code == 200
+    body = r.json()
+    ids = [s["session_id"] for s in body["sessions"]]
+    ia, iz = ids.index(rec_a.session_id), ids.index(rec_z.session_id)
+    assert abs(ia - iz) == 1                        # 两并列会话相邻
+    tied = [body["sessions"][i] for i in sorted((ia, iz))]
+    assert tied == sorted(tied, key=lambda s: s["session_id"],
+                          reverse=True)             # 字典序大者在前
+
+
+def test_sessions_list_order_immune_to_touch(web):
+    """回归（spec §4.1）：turn 收尾 touch/save（updated_at 推进）后列表
+    顺序零漂移——排序键已与 updated_at 解耦。"""
+    state, client, _tmp = web
+    rec_x = state.store.create()
+    # created_at 与 updated_at 必须都钉旧值：SessionRecord 构造时两者同为
+    # now_iso()（session_store.py:42-43），只钉 created_at 则 updated_at 仍比
+    # 夹具新 → 旧排序下 X 天然居首，touch 前后不动，红门虚设
+    rec_x.created_at = "2026-04-01T00:00:00.000Z"
+    rec_x.updated_at = "2026-04-01T00:00:00.000Z"   # 双旧值 → 旧排序恒居次位
+    rec_x.title = "次序 X"
+    state.store.save(rec_x)
+    before = [s["session_id"]
+              for s in client.get("/api/sessions").json()["sessions"]]
+    assert before[1] == rec_x.session_id            # 前提自证：X 确居次位
+    rec_x.title = "次序 X 改"
+    state.store.touch(rec_x)          # 模拟 turn 收尾：updated_at 被推进
+    state.store.save(rec_x)
+    after = [s["session_id"]
+             for s in client.get("/api/sessions").json()["sessions"]]
+    assert before == after            # 旧实现下 X 跳到首位 → 必红
 
 
 def test_create_session_switches_active_even_when_busy(web):

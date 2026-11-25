@@ -586,9 +586,13 @@ def create_app(state: AppState, token: str | None = None) -> FastAPI:
 
     @app.get("/api/sessions")
     def api_sessions():
+        # 稳定排序（spec §4.1）：(created_at, session_id) 元组倒序——
+        # 按创建先后，同毫秒并列时 session_id 字典序大者在前，
+        # 消除 updated_at 同刻并列随 dict 迭代顺序的漂移
         items = [_session_summary(state, rec) for rec in
                  sorted(state.store.snapshot(),
-                        key=lambda r: r.updated_at, reverse=True)]
+                        key=lambda r: (r.created_at, r.session_id),
+                        reverse=True)]
         return {"sessions": items, "active_id": state.active_id}
 
     @app.post("/api/sessions", status_code=201)
