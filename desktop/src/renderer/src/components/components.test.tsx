@@ -67,15 +67,21 @@ describe('ToolCard', () => {
 })
 
 describe('PlanCard', () => {
-  it('◻ pending / ▶ running / ☑ done', () => {
-    render(<PlanCard plan={[
+  it('quiet：<details> 默认收起；summary 带完成计数，展开区含 ◻▶☑ 步骤', () => {
+    const { container } = render(<PlanCard plan={[
       { id: 's1', task: '调研', status: 'done' },
       { id: 's2', task: '实现', status: 'running' },
       { id: 's3', task: '验证', status: 'pending' }
     ]} />)
+    const d = container.querySelector('details') as HTMLDetailsElement
+    expect(d).toBeTruthy()
+    expect(d.open).toBe(false) // 默认收起（spec §5.2 quiet 化）
+    expect(screen.getByText('计划（1/3 完成）')).toBeTruthy()
+    // jsdom 不做可见性裁剪：收起态的展开区仍可查文本——状态机断言保留
     expect(screen.getByText('☑ 调研')).toBeTruthy()
     expect(screen.getByText('▶ 实现')).toBeTruthy()
     expect(screen.getByText('◻ 验证')).toBeTruthy()
+    expect(d.getAttribute('data-kind')).toBe('plan') // timeline 保序锚点
   })
 })
 

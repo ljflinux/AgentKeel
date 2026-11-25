@@ -52,8 +52,14 @@ details.tool .body { padding:8px 12px;
 details.tool .args { color:var(--warn); }
 details.tool .res { white-space:pre-wrap; max-height:220px; overflow-y:auto; }
 details.tool.fail { border-color:var(--bad); }
-.plan-steps { margin:8px 0; color:var(--fg-secondary);
-                  font-size:var(--font-size-md); }
+/* 计划卡 quiet 化（spec §5.2）：details 默认收起，summary 一行计数 */
+details.plan-card { border:1px solid var(--border); border-radius:8px;
+                    margin:8px 0; background:var(--bg-raised); }
+details.plan-card summary { padding:6px 12px; cursor:pointer;
+                            color:var(--fg-secondary);
+                            font-size:var(--font-size-md); }
+.plan-steps { margin:0 12px 8px; color:var(--fg-secondary);
+              font-size:var(--font-size-md); }
 .plan-steps .done { color:var(--ok); }
 
 /* ── 审批模态 ── */
