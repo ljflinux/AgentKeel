@@ -554,4 +554,24 @@ describe('ChatApp 装配', () => {
     })
     expect(store.getState().busy).toBe(true)
   })
+
+  it('M3 欢迎态：空 timeline 渲染 hero；有内容切回对话流（spec §2.1）', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', mockFetch({ ...SNAP1, history: [] }))
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
+    expect(await screen.findByText('你好，今天要做点什么？')).toBeTruthy()
+    expect(screen.getByRole('textbox')).toBeTruthy() // hero composer 可输入
+    expect(screen.queryByText('早前问题')).toBeNull()
+    // delta 进流式槽 → timeline 非空 → hero 隐、对话流现
+    act(() => {
+      FakeEventSource.last!.emit('message_delta', {
+        type: 'message_delta', seq: 1, ts: '', data: { text: '开始回答' }
+      })
+    })
+    expect(await screen.findByText('开始回答')).toBeTruthy()
+    expect(screen.queryByText('你好，今天要做点什么？')).toBeNull()
+    // 首发送焦点续接（M3 评审补强）：hero 卸载后焦点交回 dock 输入框
+    expect(document.activeElement?.tagName).toBe('TEXTAREA')
+  })
 })

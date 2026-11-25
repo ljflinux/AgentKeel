@@ -263,4 +263,10 @@ describe('Composer', () => {
     await user.type(ta, '{arrowup}')
     expect(ta.value).toBe('第二问')
   })
+
+  it('hero 形态：wrapper 类换 hero-composer（皮肤归 CSS）', () => {
+    const { container } = render(
+      <Composer store={createAgentStore()} sessionStore={ss} hero />)
+    expect(container.querySelector('.composer.hero-composer')).toBeTruthy()
+  })
 })

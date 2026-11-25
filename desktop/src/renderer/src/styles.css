@@ -324,3 +324,19 @@ button:disabled { opacity:.5; cursor:default; }
                  border-radius: var(--radius-control); padding: 10px 8px;
                  font: inherit; cursor: pointer; white-space: nowrap; }
 .composer .ctl:disabled { opacity: 0.5; cursor: default; }
+
+/* ── 欢迎态 hero（spec §2.1）：空 timeline 中栏整体替换 ── */
+.hero { flex: 1; display: flex; flex-direction: column;
+        align-items: center; justify-content: center;
+        gap: var(--space-6); min-height: 0; }
+.hero h1 { font-size: var(--font-size-lg); font-weight: 600;
+           color: var(--fg-primary); margin: 0; }
+.composer.hero-composer {
+  /* 覆盖 .composer 的 10px 20% 横向大内边距——680px 框内不吃 20%；
+     900px 媒询内的窄窗覆盖（特异性 0-1-0）也一并被本块 0-2-0 压过 */
+  padding: var(--space-3) var(--space-4);
+  width: min(680px, 92%);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}

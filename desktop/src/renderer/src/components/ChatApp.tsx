@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
 import type { ApprovalPayload } from '../../../shared/types'
@@ -40,6 +40,19 @@ export function ChatApp({
 }) {
   const pending = useStore(sessionStore, (s) => s.pending)
   const needsRefresh = useStore(store, (s) => s.needsRefresh)
+  const timelineEmpty = useStore(store, (s) => s.timeline.length === 0)
+
+  // 首发送焦点续接（spec §2.1）：hero 态输入回车发送 → timelineEmpty 翻假 →
+  // hero 卸载、dock 挂载，dock textarea 无 autoFocus，焦点会落 body——键盘
+  // 连续性回归（v0.19 纯 dock 下焦点本就保留在输入框）。此刻 hero 已卸载，
+  // querySelector 只会命中 dock 的输入框，无歧义
+  const prevEmpty = useRef(true)
+  useEffect(() => {
+    if (prevEmpty.current && !timelineEmpty) {
+      document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
+    }
+    prevEmpty.current = timelineEmpty
+  }, [timelineEmpty])
 
   // 端口同步落位（render 期、同值幂等）：RightPanel 子 effect 先于本组件
   // 的异步续体发起首个 workspace/tree fetch——setSidecarPort 若留在续体
@@ -231,7 +244,14 @@ export function ChatApp({
                    onNew={() => void handleNew()} />
       <div className="chat-col">
         <TitleBar store={store} sessionStore={sessionStore} />
-        <ConversationView store={store} />
+        {timelineEmpty ? (
+          <div className="hero">
+            <h1>你好，今天要做点什么？</h1>
+            <Composer store={store} hero />
+          </div>
+        ) : (
+          <ConversationView store={store} />
+        )}
         {pending && (
           <ApprovalModal
             payload={pending.payload}
@@ -252,7 +272,7 @@ export function ChatApp({
             }}
           />
         )}
-        <Composer store={store} />
+        {!timelineEmpty && <Composer store={store} />}
       </div>
       <aside className="right-panel">
         <RightPanel sessionStore={sessionStore} />

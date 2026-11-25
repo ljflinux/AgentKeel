@@ -25,10 +25,13 @@ type MenuKind = 'plus' | 'mode' | 'model' | null
  *  uiStore。弹层互斥由 menu 单态实现（menu===kind 才 open）。 */
 export function Composer({
   store,
-  sessionStore = useSessionStore
+  sessionStore = useSessionStore,
+  hero = false
 }: {
   store: StoreApi<AgentState>
   sessionStore?: StoreApi<SessionState>
+  /** 欢迎态（spec §2.1）：换 hero-composer 皮肤，逻辑零差异 */
+  hero?: boolean
 }) {
   const busy = useStore(store, (s) => s.busy)
   const selectorLists = useStore(store, (s) => s.selectorLists)
@@ -162,7 +165,7 @@ export function Composer({
   )
 
   return (
-    <div className="composer">
+    <div className={hero ? 'composer hero-composer' : 'composer'}>
       <div className="att-row">
         {attachments.map((a) => (
           <span className="chip" key={a.path} title={`${a.path}（以文本读入）`}>
