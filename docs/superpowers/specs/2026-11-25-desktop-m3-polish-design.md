@@ -1,7 +1,7 @@
 # AgentKeel Desktop M3 精装批设计
 
 日期:2026-11-25
-状态:设计获批(brainstorming 六节逐节过审),spec 评审第 3 轮
+状态:设计获批(brainstorming 六节逐节过审),spec 评审第 4 轮(第 3 轮 Approved;第 4 轮仅覆盖其后新增的 §2.4)
 入口:M2 计划附录台账(`docs/superpowers/plans/2026-11-24-desktop-m2-ui-skeleton.md`)+ live 验收三项(①版本 ③排序 ⑦html 预览)+ 用户反馈「整体界面简陋」+ WorkBuddy-UI/ 六张截图对表
 
 ## 0. 背景与范围
@@ -64,7 +64,7 @@
 | `font-size:12px` 若干 | badge/chip/fa-item 等 | `var(--font-size-sm)`(值不变,token 化) |
 | `font-size:13px` 若干 | tool summary/body、plan-steps | `var(--font-size-md)`(值不变,token 化) |
 | `border-radius:10px` 若干 | badge/chip/add/textarea/select | `var(--radius-control)`(10→8) |
-| `border-radius:4px`/`8px` 散点 | code 小圆角、tool 卡等 | `4px` 维持(小于 control 层的微圆角不设 token,守卫不管 px 圆角) |
+| `border-radius:4px`/`8px` 散点 | code 小圆角、tool 卡等 | `4px`/`8px` 维持(小于 control 层的微圆角不设 token,守卫不管 px 圆角) |
 
 **红线**:styles.css 零 hex 字面量、零 `font-size: NNpx` 字面量(px 间距/尺寸/微圆角不在守卫范围)。配套静态守卫测试见 §6.1。
 
@@ -110,7 +110,7 @@
 
 ### 3.2 版本号注入(live ①)
 
-- electron-vite renderer 配置 `define` 注入 `VITE_APP_VERSION` ← desktop/package.json version;关于卡消费。版本注入本身零 sidecar/主进程改动(本批主进程唯一净增面是 §4.2 preview handler,勿混淆)。
+- electron-vite renderer 配置 `define` 注入 `VITE_APP_VERSION` ← desktop/package.json version;关于卡消费。版本注入本身零 sidecar/主进程改动(本批主进程唯一净增面是 §4.2 preview handler;dev 头 frame-src 属编辑非净增,勿混淆)。
 - 版本单一落点 = 关于卡;标题栏不加 badge(YAGNI,用户已认)。
 
 ### 3.3 技能与连接器页(截图 5,A 案)
