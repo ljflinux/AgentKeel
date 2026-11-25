@@ -2,12 +2,35 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
 import ReactMarkdown from 'react-markdown'
-import type { AgentState } from '../stores/agentStore'
-import type { DoneMsgItem } from '../stores/agentStore'
+import type { AgentState, DoneMsgItem, ToolMap } from '../stores/agentStore'
+// PlanStep 从 shared/types 来（agentStore 不再导出它，误从那里 import 会 TS2305）
+import type { PlanStep } from '../../../shared/types'
 import { ToolCard } from './ToolCard'
 import { PlanCard } from './PlanCard'
 
 const FOLLOW_THRESHOLD_PX = 120
+
+/** 思考条文案（spec §5.1 三档优先级；纯函数便于测试）：
+ *  1) call_index 最大的工具卡（任意状态）→「🔧 name 参数摘要」
+ *  2) 计划有 running 步骤 →「▶ 步骤名」
+ *  3) 兜底 →「思考中…」 */
+export function stripContent(
+  tools: ToolMap,
+  plan: PlanStep[] | null
+): string {
+  const indices = Object.keys(tools).map(Number)
+  if (indices.length > 0) {
+    const t = tools[Math.max(...indices)]
+    // 兜底守卫：载荷缺 arguments 字段时 stringify(undefined) 返回 undefined，
+    // .length 会抛 TypeError 崩整棵渲染树（评审 Minor）
+    const args = JSON.stringify(t.arguments) ?? '{}'
+    const brief = args.length > 48 ? `${args.slice(0, 48)}…` : args
+    return `🔧 ${t.name} ${brief}`
+  }
+  const running = plan?.find((s) => s.status === 'running')
+  if (running) return `▶ ${running.task}`
+  return '思考中…'
+}
 
 /** 定稿消息：user 气泡纯文本（历史重放），assistant 走 react-markdown。
  *  memo：每 delta 重渲染时跳过已定稿项的全量 markdown 重解析——定稿项
@@ -66,12 +89,25 @@ export function ConversationView({ store }: { store: StoreApi<AgentState> }) {
             return plan ? <PlanCard key={`p${i}`} plan={plan} /> : null
           }
           if (item.streaming) {
+            const strip = (
+              <div className="activity-strip">{stripContent(tools, plan)}</div>
+            )
+            if (item.text === '') {
+              // 空文本槽：思考条是该槽唯一渲染物（spec §5.1 槽位归属）
+              // Task 3→5 交接：Task 3 中间态此槽曾短暂渲染空气泡，Task 5 起由思考条接管
+              return (
+                <div className="msg assistant" data-kind="message" key={`s${i}`}>
+                  {strip}
+                </div>
+              )
+            }
             return (
               <div className="msg assistant" data-kind="message" key={`s${i}`}>
                 <div className="who">Agent</div>
                 <div className="bubble md">
                   <ReactMarkdown>{item.text}</ReactMarkdown>
                 </div>
+                {strip}
               </div>
             )
           }

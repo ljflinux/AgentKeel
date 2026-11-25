@@ -5,7 +5,7 @@ import { createAgentStore } from '../stores/agentStore'
 import type { AgentState } from '../stores/agentStore'
 import { createSessionStore } from '../stores/sessionStore'
 import { TitleBar } from './TitleBar'
-import { ConversationView } from './ConversationView'
+import { ConversationView, stripContent } from './ConversationView'
 import { ToolCard } from './ToolCard'
 import { PlanCard } from './PlanCard'
 import { ApprovalModal } from './ApprovalModal'
@@ -191,5 +191,55 @@ describe('ConversationView', () => {
     expect(feed.scrollTop).toBe(1000)
     fireEvent.scroll(feed) // dist = 1000 - 1000 - 400 ≤ 120 → 浮标消失
     expect(screen.queryByText('↓ 最新')).toBeNull()
+  })
+
+  // 思考条文案是纯函数 → 直接单测三档优先级，不必架组件
+  describe('stripContent 思考条三档优先级（spec §5.1）', () => {
+    const tool = (n: number, name: string, args: Record<string, unknown>) => ({
+      call_index: n, name, arguments: args, status: 'running' as const
+    })
+    it('① 最新工具卡摘要：🔧 name + 参数 JSON 截断 48', () => {
+      const s = stripContent(
+        { 2: tool(2, 'write_file', { path: 'a'.repeat(60) }) },
+        [{ id: 's1', task: '写文件', status: 'running' }]
+      )
+      expect(s).toContain('🔧 write_file')
+      expect(s.endsWith('…')).toBe(true)
+    })
+    it('② 无工具 → plan ▶ running 步骤', () => {
+      expect(stripContent({}, [
+        { id: 's1', task: '调研', status: 'done' },
+        { id: 's2', task: '实现', status: 'running' }
+      ])).toBe('▶ 实现')
+    })
+    it('③ 都无 → 思考中…', () => {
+      expect(stripContent({}, null)).toBe('思考中…')
+    })
+    it('④ arguments 缺失时不抛(stringify undefined 兜底空对象)', () => {
+      const bad = { call_index: 2, name: 'write_file', status: 'running' as const }
+      // 类型上 arguments 必填，元组不可按 string 索引（TS2537）→
+      // 改为整张 map 走 unknown 双段 cast 构造缺字段形状
+      expect(stripContent(
+        { 2: bad } as unknown as Parameters<typeof stripContent>[0],
+        null
+      )).toBe('🔧 write_file {}')
+    })
+  })
+
+  it('思考条：空文本流式槽只渲染条；有文本时条附在气泡下方（spec §5.1）', () => {
+    const st = storeWith({
+      timeline: [
+        { kind: 'message', streaming: true, text: '' },
+        { kind: 'tool', callIndex: 0 },
+        { kind: 'message', streaming: true, text: '来了' }
+      ],
+      tools: { 0: { call_index: 0, name: 'list_dir', arguments: {},
+                    status: 'running' } }
+    })
+    const { container } = render(<ConversationView store={st} />)
+    const strips = container.querySelectorAll('.activity-strip')
+    expect(strips).toHaveLength(2)
+    expect(strips[0].textContent).toContain('list_dir') // ① 工具卡优先
+    expect(container.querySelectorAll('.thinking-hint')).toHaveLength(0)
   })
 })
