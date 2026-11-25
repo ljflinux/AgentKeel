@@ -1,7 +1,7 @@
 # AgentKeel Desktop M3 精装批设计
 
 日期:2026-11-25
-状态:设计获批(brainstorming 六节逐节过审),spec 评审第 2 轮
+状态:设计获批(brainstorming 六节逐节过审),spec 评审第 3 轮
 入口:M2 计划附录台账(`docs/superpowers/plans/2026-11-24-desktop-m2-ui-skeleton.md`)+ live 验收三项(①版本 ③排序 ⑦html 预览)+ 用户反馈「整体界面简陋」+ WorkBuddy-UI/ 六张截图对表
 
 ## 0. 背景与范围
@@ -48,7 +48,7 @@
 |---|---|---|---|
 | `.titlebar` border-bottom(:11)、`.composer` border-top(:64) | `var(--bg-raised)` | `var(--border)` | 两处真分隔线原本借用 raised 色做线色;raised 换血变深后与 page 仅差一档、分隔线视觉消失(评审 BLOCKING ②),必须改绑独立 border token |
 | `body` font(:5) | `font:14px/1.6 …` | `font:var(--font-size-md)/1.6 …` | 字号基准 14→13 才真正生效(否则 --font-size-md 是死 token) |
-| 主按钮基调(:87-93) | `background:var(--accent); color:#08131f` / danger `color:#fff` / ok `color:#08131f` | primary:`background:var(--btn-primary-bg); color:var(--btn-primary-fg)`;danger/ok 文字色同绑 `var(--btn-primary-fg)`/`var(--btn-primary-bg)` | 近白主按钮基调(基准第 8 条);色值来源见 §1.3 |
+| 主按钮基调(:87-93) | `background:var(--accent); color:#08131f` / danger `color:#fff` / ok `color:#08131f` | primary:`background:var(--btn-primary-bg); color:var(--btn-primary-fg)`;danger/ok 文字色同绑 `var(--btn-primary-fg)`/`var(--btn-primary-bg)` | 近白主按钮基调(基准第 8 条);色值来源见 §1.3。注:danger/ok 文字色复用主按钮 token 是「深字/近白字」语义复用而非色相绑定,styles.css 留一行注释防误读 |
 
 ### 1.3 styles.css 字面量清理(红线配套)
 
@@ -103,7 +103,7 @@
 
 ### 3.2 版本号注入(live ①)
 
-- electron-vite renderer 配置 `define` 注入 `VITE_APP_VERSION` ← desktop/package.json version;关于卡消费。零 sidecar/主进程改动。
+- electron-vite renderer 配置 `define` 注入 `VITE_APP_VERSION` ← desktop/package.json version;关于卡消费。版本注入本身零 sidecar/主进程改动(本批主进程唯一净增面是 §4.2 preview handler,勿混淆)。
 - 版本单一落点 = 关于卡;标题栏不加 badge(YAGNI,用户已认)。
 
 ### 3.3 技能与连接器页(截图 5,A 案)
@@ -125,11 +125,15 @@
 
 **机制:主进程自定义协议**(评审 BLOCKING ①:srcdoc 文档继承父页 CSP——prod `script-src 'self'` 会静默禁掉预览页内联脚本,dev 因宽松 dev-CSP 却正常,是 dev-works/prod-broken 陷阱;srcdoc 方案作废)。
 
-- **渲染端**:RightPanel 预览态 union 增 `'html'`;openFile 判定扩展名 `.html`/`.htm`(**大小写不敏感**)→ `<iframe sandbox="allow-scripts" src="akeel-preview://p/<url-encoded-path>">`。token 不进 URL、不进 renderer。
+- **父页 CSP 放行**(评审 round-2 BLOCKING:iframe 能否加载由**父文档** `frame-src`(回退 child-src → default-src)决定,子文档自身 CSP 管不着;prod meta 与 dev 头均为 `default-src 'self'`,'self' 永不匹配异 scheme → 不改则预览 iframe 双向拒载、白屏)。两处编辑:
+  1. `desktop/src/renderer/index.html` prod meta CSP 增 `frame-src akeel-preview:;`;
+  2. `installDevCsp`(`desktop/src/main/index.ts:93`)dev 响应头字符串同步增同指令。
+- **渲染端**:RightPanel 预览态 union 增 `'html'`;openFile 判定扩展名 `.html`/`.htm`(**大小写不敏感**)→ `<iframe sandbox="allow-scripts" src="akeel-preview://p/<url-encoded-path>">`。token 不进 iframe URL;预览链路鉴权在主进程完成(renderer 既有 `auth:token:get` IPC 取 token 面**不变**)。
 - **主进程**(净增一个 `protocol.handle('akeel-preview', …)`):
   1. 校验路径(沿用 url-gate 防穿越精神,仅允许当前 workspace 内文件);
-  2. 以主进程持有的 sidecar token 经 `net.fetch` 调 `/api/workspace/file`(Bearer 注入,鉴权在主进程完成);
+  2. 以主进程持有的 sidecar token 经 `net.fetch` 调 `/api/workspace/file`(Bearer 注入),端点返回 `FilePreviewResponse` JSON `{path, content, truncated}`——handler 取 `content` 字段;
   3. 成功 → 响应 `Content-Type: text/html` + **显式 CSP**:`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:`——预览页可跑内联脚本,但外联网络全禁(不能回连、不能外传);失败/非 html → 404 文本。
+  4. `truncated` 语义:html 态沿用现文本预览的截断行为——iframe 内是截断后内容,截断提示沿用现有 `.warn-badge` 渲染在预览头部(iframe 外)。
 - **沙箱语义不变**:iframe 无 `allow-same-origin` → opaque origin,无同源存储/cookie、无 Electron/Node 访问面;协议响应自身的 CSP 取代继承,dev/prod 行为一致(协议 handler 在主进程,两态同路径)。
 - 局限(明示):opaque origin + `default-src 'none'` → 引用同目录 css/img 的相对路径资源不加载,**单文件 html 保真**。
 - 非 html 文件维持现文本预览;返回按钮、reqSeq staleness 守卫沿用;聊天内链接外抛系统浏览器的既有安全门(setWindowOpenHandler/will-navigate/url-gate)**一律不动**。
@@ -163,7 +167,7 @@
 | 改动 | 测试 | 估量 |
 |---|---|---|
 | styles.css token 化 | 静态守卫:读 styles.css 断言零 hex 字面量 + 零 `font-size: NNpx` 字面量(M-2 复发防护) | +1 |
-| 主进程 preview 协议 | 主进程 vitest:200 时响应 text/html + 显式 CSP 头;非 html 路径拒;路径穿越拒 | +3~4 |
+| 主进程 preview 协议 | 主进程 vitest:200 时响应 text/html + 显式 CSP 头;非 html 路径拒;路径穿越拒。注意:现无主进程用例且唯一 vitest config 为 jsdom 全局——计划须预算 electron 桩(protocol.handle/net.fetch stub)或 per-file node environment override | +3~4 |
 | hero / 弹层 / ↑↓ 历史 | vitest:Popover 开合与外部点击/Esc 关闭、busy 禁改、历史回溯/越界回草稿/编辑脱离、hero 条件渲染与切换 | +12~18 |
 | 菜单 / 关于卡 / skills 页 | 菜单开合、版本注入值、viewMode 切换与 Esc 返回、busy 置灰 | +8~12 |
 | 思考条 / quiet / md | strip 内容优先级三档、PlanCard 收起、流式槽走 md 渲染(断言不再直出源码)、hasHint 清理后 applyEvent 不回归 | +4~6 |
@@ -174,7 +178,7 @@
 ### 6.2 验收红线
 
 - pytest ≥ 428 + 新增全绿;vitest ≥ 121 + 新增全绿(含主进程用例);e2e 3 条;typecheck 零错。
-- **webapp 与 CLI 零改动**;Python 侧仅 webserver.py 排序一处;Electron 主进程**净增** preview 协议 handler,既有安全门零改动。
+- **webapp 与 CLI 零改动**;Python 侧仅 webserver.py 排序一处;Electron 侧 = 主进程**净增** preview 协议 handler + dev CSP 头增 `frame-src`(安全相邻代码的编辑)+ renderer index.html prod meta CSP 增 `frame-src`;既有安全门(setWindowOpenHandler/will-navigate/url-gate)零改动。
 
 ### 6.3 批末统一 live 验证清单(用户执行)
 
@@ -190,6 +194,7 @@
 | 导航 A 案中栏替换 | 用户:「A」 |
 | md 实时渲染 A 案 | 用户:「A」 |
 | html 预览走主进程自定义协议 + 显式 CSP | 评审 BLOCKING ①:srcdoc 继承父 CSP 的 dev/prod 陷阱 |
+| 父页 CSP 增 `frame-src akeel-preview:`(prod meta + dev 头) | 评审 round-2 BLOCKING:'self' 不匹配异 scheme,父文档不放行则 iframe 拒载 |
 | 分隔线改绑 --border | 评审 BLOCKING ②:bg-raised 换血致分隔线消失 |
 | 排序 (created_at, sid) / 版本单落点关于卡 | 确定性 tie-breaker + 用户认 YAGNI |
 | ↑↓ 历史、思考条单行 shimmer | 用户 2026-11-25 新增需求原文 |
