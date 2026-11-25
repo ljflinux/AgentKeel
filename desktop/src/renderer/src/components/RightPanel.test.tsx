@@ -11,7 +11,8 @@ const TREE = {
     ] },
     // 树文件取名 tree-a.md（不与活动时间线的 a.md 同文案）：getByText/
     // findByText 多命中直接抛错，fixture 两个来源必须文案可区分
-    { name: 'tree-a.md', path: 'tree-a.md', type: 'file' }
+    { name: 'tree-a.md', path: 'tree-a.md', type: 'file' },
+    { name: 'page.html', path: 'page.html', type: 'file' }
   ],
   truncated: false
 }
@@ -19,13 +20,18 @@ const TREE = {
 // 计划注合并版：按 URL 分流（workspace/file → 预览载荷，其余 → 树），
 // 同时返回 mock 引用供调用计数断言（用例 2 的「免 fetch」钉死）
 function stubFetch(opts?: { content?: string; truncated?: boolean }) {
-  const m = vi.fn(async (url: RequestInfo | URL) =>
-    new Response(JSON.stringify(
-      String(url).includes('workspace/file')
-        ? { path: 'tree-a.md', content: opts?.content ?? '# 标题',
-            truncated: opts?.truncated ?? false }
-        : TREE),
-      { status: 200 }))
+  const m = vi.fn(async (url: RequestInfo | URL) => {
+    const u = String(url)
+    const body = u.includes('workspace/file')
+      // baseUrl 为空串时 fetch 收到相对串（/api/workspace/file?path=…）——
+      // new URL 必须带 base，否则 TypeError（绝对 URL 时 base 被忽略）
+      ? { path: new URL(u, 'http://localhost').searchParams.get('path')
+            ?? 'tree-a.md',
+          content: opts?.content ?? '# 标题',
+          truncated: opts?.truncated ?? false }
+      : TREE
+    return new Response(JSON.stringify(body), { status: 200 })
+  })
   vi.stubGlobal('fetch', m)
   return m
 }
@@ -71,5 +77,15 @@ describe('RightPanel', () => {
     expect(screen.getByText(/已截断/)).toBeTruthy()
     fireEvent.click(screen.getByText('← 返回'))
     expect(screen.getByText(/文件活动/)).toBeTruthy() // 回列表视图
+  })
+
+  it('M3 html 文件 → iframe 预览（akeel-preview URL、sandbox 无 same-origin）', async () => {
+    stubFetch({ content: '<p>hi</p>' })
+    mount()
+    fireEvent.click(await screen.findByText('page.html'))
+    const frame = (await screen.findByTitle('page.html')) as HTMLIFrameElement
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts') // 无 allow-same-origin（spec §4.2）
+    expect(frame.src.startsWith('akeel-preview://local/?p=')).toBe(true)
+    expect(frame.src).not.toContain('Bearer') // token 不进 iframe URL（spec §4.2）
   })
 })

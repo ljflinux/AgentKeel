@@ -5,12 +5,14 @@ import type {
   FileActivityEntry, FilePreviewResponse, TreeNode, TreeResponse
 } from '../../../shared/types'
 import { getWorkspaceFile, getWorkspaceTree } from '../api/client'
+import { isHtmlPath, previewUrl } from '../../../shared/preview'
 import type { SessionState } from '../stores/sessionStore'
 
 /** 预览两态：活动条目直接带 diff_preview（免 fetch）；树文件走全文 fetch */
 type Preview =
   | { kind: 'activity'; entry: FileActivityEntry }
   | { kind: 'file'; path: string; content: string; truncated: boolean }
+  | { kind: 'html'; path: string; url: string; truncated: boolean }
   | { kind: 'loading'; path: string }
 
 function TreeView({ nodes, onOpen }: {
@@ -62,8 +64,15 @@ export function RightPanel({ sessionStore }: {
     getWorkspaceFile(path)
       .then((r: FilePreviewResponse) => {
         if (seq !== reqSeq.current) return
-        setPreview({ kind: 'file', path: r.path, content: r.content,
-                     truncated: r.truncated })
+        // html 走协议 iframe（spec §4.2）：仅换渲染形态，同一回包顺带
+        // 验证了文件存在与 truncated——iframe 内容由主进程另行回源
+        if (isHtmlPath(r.path)) {
+          setPreview({ kind: 'html', path: r.path,
+                       url: previewUrl(r.path), truncated: r.truncated })
+        } else {
+          setPreview({ kind: 'file', path: r.path, content: r.content,
+                       truncated: r.truncated })
+        }
       })
       .catch(() => { if (seq === reqSeq.current) setPreview(null) })
   }
@@ -85,6 +94,16 @@ export function RightPanel({ sessionStore }: {
               <h4>{preview.path}</h4>
               {preview.truncated && <span className="warn-badge">已截断</span>}
               <pre>{preview.content}</pre>
+            </>
+          )}
+          {preview.kind === 'html' && (
+            <>
+              <h4>{preview.path}</h4>
+              {preview.truncated && <span className="warn-badge">已截断</span>}
+              {/* sandbox 只放脚本：无 same-origin → 预览页碰不到父页
+                  store/token；CSP frame-src 已把可嵌来源钉死为协议（spec §4.2） */}
+              <iframe className="html-frame" sandbox="allow-scripts"
+                      src={preview.url} title={preview.path} />
             </>
           )}
           {preview.kind === 'loading' && <p>加载中…</p>}
