@@ -304,3 +304,23 @@ button:disabled { opacity:.5; cursor:default; }
   padding: 0 0 var(--space-2);
 }
 .from-session { color: var(--fg-secondary); font-size: var(--font-size-sm); }
+
+/* ── 弹层（spec §2.2）与 composer 形态钮 ── */
+.popover { position: fixed; z-index: 1000; min-width: 140px;
+           background: var(--bg-raised); border: 1px solid var(--border);
+           border-radius: var(--radius-card);
+           box-shadow: var(--shadow-overlay); padding: var(--space-1); }
+.popover button {
+  display: block; width: 100%; text-align: left;
+  padding: var(--space-2) var(--space-3);
+  border: none; background: transparent; color: var(--fg-primary);
+  cursor: pointer; font-size: var(--font-size-md);
+}
+.popover button:hover { background: var(--bg-card); }
+.popover button[aria-checked='true'] { color: var(--accent); }
+.popover button:disabled { opacity: 0.5; cursor: default; }
+.composer .ctl { background: var(--bg-card); color: var(--fg-primary);
+                 border: 1px solid var(--border);
+                 border-radius: var(--radius-control); padding: 10px 8px;
+                 font: inherit; cursor: pointer; white-space: nowrap; }
+.composer .ctl:disabled { opacity: 0.5; cursor: default; }
