@@ -1,23 +1,30 @@
 /* 设计基准 tokens（spec §10：M2 首任务提炼；M3 精装一律消费本文件，
-   不得散写魔法值。基准来源 WorkBuddy-UI/ 截图，记录见
-   docs/superpowers/specs/2026-11-24-desktop-design-baseline.md） */
+   不得散写魔法值。基准来源 WorkBuddy-UI/ 截图；M3 定档见
+   docs/superpowers/specs/2026-11-25-desktop-m3-polish-design.md §1） */
 :root {
-  /* 色板：背景三层 */
-  --bg-page: #101418;
-  --bg-card: #1a2129;
-  --bg-raised: #232b33;
+  /* 色板：背景四层 */
+  --bg-page: #0d0e10;
+  --bg-raised: #15171a;
+  --bg-card: #1b1e22;
+  --bg-code: #0b0b0d;
   /* 前景两级 */
-  --fg-primary: #d7dde3;
-  --fg-secondary: #7a828a;
+  --fg-primary: #e4e4e8;
+  --fg-secondary: #8a8f98;
   /* 强调与语义 */
-  --accent: #4da3ff;
+  --accent: #35c5d4;
   --ok: #57b26a;
   --warn: #e2b93b;
   --bad: #e26d5a;
-  --border: #2b3540;
+  --border: #2a2e33;
+  /* 主按钮基调（近白底深字，WorkBuddy 基准第 8 条） */
+  --btn-primary-bg: #f2f3f5;
+  --btn-primary-fg: #0b0b0d;
+  /* 悬浮层统一 */
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --overlay-mask: rgba(0, 0, 0, 0.6);
   /* 字体层级 */
   --font-size-lg: 16px;
-  --font-size-md: 14px;
+  --font-size-md: 13px;
   --font-size-sm: 12px;
   /* 间距基数（4 的倍数） */
   --space-1: 4px;
@@ -25,9 +32,10 @@
   --space-3: 12px;
   --space-4: 16px;
   --space-6: 24px;
-  /* 圆角两档 */
+  /* 圆角三档 */
   --radius-bubble: 12px;
-  --radius-card: 8px;
+  --radius-card: 12px;
+  --radius-control: 8px;
   /* 布局基准（spec §5.1 已定） */
   --width-session-list: 240px;
   --width-right-panel: 300px;
