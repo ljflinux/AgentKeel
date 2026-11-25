@@ -31,4 +31,8 @@ describe('styles.css 静态守卫（spec §1.3）', () => {
     expect(css).toMatch(/\.titlebar[^}]*border-bottom:\s*1px solid var\(--border\)/)
     expect(css).toMatch(/\.composer[^}]*border-top:\s*1px solid var\(--border\)/)
   })
+
+  it('.feed 渐隐 mask 声明存在（spec §2.4 防误删；真实视觉归批末 live）', () => {
+    expect(css).toMatch(/\.feed[^}]*mask-image:\s*linear-gradient/)
+  })
 })

@@ -23,8 +23,13 @@ body { margin:0; background:var(--bg-page); color:var(--fg-primary);
 /* ── 对话流 ── */
 .conv-wrap { flex:1; position:relative; display:flex;
              flex-direction:column; min-height:0; }
-.feed { flex:1; overflow-y:auto; padding:var(--space-4) var(--space-6); }
-@media (max-width:900px){ .feed { padding:var(--space-4); } }
+/* 底部渐隐（spec §2.4）：内容滚近 composer 顶缘渐暗隐去；起止色用
+   black/transparent 关键字（本文件 hex 红线）。padding-bottom 同步
+   48px——渐隐带吃 padding 空隙，不吃 follow 态正在阅读的最新正文 */
+.feed { flex:1; overflow-y:auto; padding:var(--space-4) var(--space-6) 48px;
+        mask-image:linear-gradient(to bottom, black calc(100% - 48px),
+                   transparent 100%); }
+@media (max-width:900px){ .feed { padding:var(--space-4) var(--space-4) 48px; } }
 .msg .who { color:var(--fg-secondary); font-size:var(--font-size-sm);
                 margin-bottom:2px; }
 .bubble { background:var(--bg-card); border-radius:var(--radius-bubble);
