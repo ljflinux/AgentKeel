@@ -2601,6 +2601,7 @@ describe('preview 纯函数（spec §4.2）', () => {
 
   it('PREVIEW_CSP 锁 default-src none 且无 frame-src', () => {
     expect(PREVIEW_CSP).toContain("default-src 'none'")
+    expect(PREVIEW_CSP).toContain("script-src 'unsafe-inline'")
     expect(PREVIEW_CSP).not.toContain('frame-src')
   })
 })
@@ -2620,7 +2621,7 @@ const deps = (fetchImpl: unknown, port: number | null = 49152):
   PreviewHandlerDeps => ({
   getPort: () => port,
   getAuthHeader: () => ({ Authorization: `Bearer ${token}` }),
-  fetchImpl: fetchImpl as typeof fetch
+  fetchImpl: fetchImpl as PreviewHandlerDeps['fetchImpl']
 })
 const ok = (): typeof fetch =>
   vi.fn(async () => new Response('', { status: 200 })) as unknown as typeof fetch
@@ -2691,9 +2692,12 @@ Expected: FAIL——两文件 import 的模块尚不存在（无法解析）。
 export const PREVIEW_SCHEME = 'akeel-preview'
 
 /** iframe 响应显式 CSP：default-src 'none' 锁死一切外联；脚本/样式仅内联
- *  （静态导出页形态）；图片放 data:。刻意无 frame-src——预览页自身不嵌框 */
+ *  （静态导出页形态）；图片放 data:；form-action 'none' 防表单外提。
+ *  刻意无 frame-src——预览页自身不嵌框。自导航（location.href /
+ *  meta refresh / base+链接）不在响应 CSP 射程内，由消费端 iframe
+ *  sandbox（无 allow-same-origin）+ 主进程远程内容外抛姿态缓解 */
 export const PREVIEW_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'"
 
 /** 大小写不敏感 .html/.htm 判定（spec §4.2） */
 export function isHtmlPath(p: string): boolean {
@@ -2724,7 +2728,9 @@ import { PREVIEW_CSP, isHtmlPath, parsePreviewPath } from '../shared/preview'
 export interface PreviewHandlerDeps {
   getPort(): number | null
   getAuthHeader(): Record<string, string>
-  fetchImpl: typeof fetch
+  /** 收窄为 string 入参：装配侧（net.fetch）与测试 mock 都只按两参结构
+   *  匹配——typeof fetch 的宽并集会掩盖装配处丢 init 的静默 bug */
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>
 }
 
 export async function fetchPreviewPage(
@@ -2784,8 +2790,9 @@ import { fetchPreviewPage } from './previewHandler'
 
 **② 模块级（`const sessionToken = generateToken()` 之后）**：
 ```ts
-/** html 预览协议（spec §4.2）：必须在 app ready 前注册特权——standard
- *  才能让 `scheme://host/?p=` 按 URL 语法解析出 searchParams */
+/** html 预览协议（spec §4.2）：standard 的真实收益在 renderer 侧 iframe
+ *  文档语义（规整 origin、location.search 可用）；协议注册必须在 app
+ *  ready 前 */
 protocol.registerSchemesAsPrivileged([
   {
     scheme: PREVIEW_SCHEME,
@@ -2807,7 +2814,7 @@ let sidecarPort: number | null = null
     fetchPreviewPage(req.url, {
       getPort: () => sidecarPort,
       getAuthHeader: () => ({ Authorization: `Bearer ${sessionToken}` }),
-      fetchImpl: (u) => net.fetch(u as string) // cast：typeof fetch 入参并集含 URL，net.fetch 只收 string | Request
+      fetchImpl: (u, init) => net.fetch(u, init)
     }))
 ```
 
@@ -2821,6 +2828,8 @@ let sidecarPort: number | null = null
 新:   try {
     sidecarPort = await manager.start()
   } catch {
+    // 失败即作废旧端口：防 Bearer 发往抢占端口的陌生进程，预览回 503 未就绪
+    sidecarPort = null
     /* start 内部已推 error 状态，renderer 错误屏接管（含重试按钮） */
   }
 ```
@@ -2838,6 +2847,8 @@ let sidecarPort: number | null = null
     try {
       sidecarPort = await manager.restart() // 失败时 onStatus 已推 error
     } catch {
+      // 失败即作废旧端口：防 Bearer 发往抢占端口的陌生进程，预览回 503 未就绪
+      sidecarPort = null
       /* 已推送，此处只兜住 reject 不炸主进程 */
     }
   })
@@ -3118,6 +3129,38 @@ git commit -m "test(desktop): e2e coverage for app menu and skills page round-tr
 | R1 | 2026-11-25 | 计划评审 C4 | 关于卡菜单条目用 menuitem 无障碍语义，与其非标准菜单行为不完全匹配 | 下批无障碍专项复核 |
 | R2 | 2026-11-25 | 计划评审 C4 | 左下角菜单 fixed 定位 + transform，若祖先链出现 transform 可能被裁剪 | 执行期观察；M3 live 验收（附录 A）看实际渲染 |
 | R3 | 2026-11-25 | 计划评审 C4 | 关于卡版本注入有 VITE_APP_VERSION 缺失兜底，兜底分支无直接断言 | 批末 live 验收顺带人工确认版本显示 |
+| Q1 | 2026-11-25 | T1 质量评审 | 圆角字面量一半走 token 一半散写（4px/8px 属全局约定豁免「≤8px 微圆角允许字面量」；modal .card 12px 等值于 --radius-card 未换绑）；守卫不盯圆角 | 批末决策：等值换绑 or 维持豁免现状 |
+| Q2 | 2026-11-25 | T1 质量评审 | styles-guard 射程不含 rgba()/具名色字面量；--shadow-overlay 已定义暂无消费方，后续任务散写 box-shadow 字面量守卫拦不住 | 批末决策：是否补 rgba 红线用例（T1 复审附注：rgba 用例最迟随 T2 落地——T2 是 --shadow-overlay 首个消费点与字面量 shadow 首个现实回归窗口）。**T12 期核实：未随 T2 落地**（styles-guard.test.ts 仍 4 用例，无 rgba/具名色红线）；T6 起 --shadow-overlay 已有消费方，转 T15 候选交接项 + 批末决策 |
+| Q3 | 2026-11-25 | T1 质量评审 | styles.css 头注释仍写「M2 Task 1」（陈旧）；~~--font-size-lg 全仓库无消费（死 token）~~（**T9 更正：.hero h1 已消费，死 token 项消除**）；T1 引入 7 处续行缩进偏离仓库对齐惯例 | 批末统一格式化 + 注释同步（死 token 项已完成） |
+| Q4 | 2026-11-25 | T2 质量评审 | mask-clip 默认 border-box → Chromium 经典滚动条最底 48px 段随渐隐发虚（thumb 尾端变淡）；装饰级、不损功能，属已知预期效果 | 批末 live 验收（附录 A）注明此为预期效果，勿当缺陷误报 |
+| Q5 | 2026-11-25 | T3 质量评审 | T3↔T5 中间提交态存在「turn_started → 首 delta 前空气泡」回归窗口（原「思考中」断言已删）；T5 思考条落地时在 ConversationView 空槽分支旁补「Task 5 思考条接管」注释 | ✅ 已落实（T5 交接项在位，spec 评审复核确认） |
+| Q6 | 2026-11-25 | T5 质量评审 | stripContent 每条 message_delta 重算 Object.keys + Math.max 展开 + 最新工具 arguments 全量 stringify；Math.max(...indices) 展开无长度上限（tools 仅 resync 清空，长会话跨轮累积） | 性能债；当前规模不阻塞，长会话卡顿再优化（reduce 替代展开 + 按 arguments 引用 WeakMap 缓存） |
+| Q7 | 2026-11-25 | T5 质量评审 | 空文本槽→有文本切换时三子元素无 key，React 按子索引把 strip 节点复用成 .who，shimmer 动画重启一次（首个 token 到达瞬间的相位跳变） | 子元素加 key 可消除；视觉影响微小未改，随下批 polish 顺手处理 |
+| Q8 | 2026-11-25 | T5 质量评审 | stripContent 档① 测试仅单工具形状，「取 call_index 最大」核心语义与 48 截断左边界（恰好 48 不截）未覆盖 | 测试补强项，进下批或批末统一 |
+| Q9 | 2026-11-25 | T6 质量评审 | Popover 可访问性短板：Esc 关闭不回焦锚点、anchor 侧无 aria-haspopup/aria-expanded 契约、role="menu" 硬编码（非菜单弹层无覆盖口）；T7 补充：Composer 三触发钮同样缺 aria-haspopup/aria-expanded；T11 追加：about 卡被迫套 menu 语义、关闭键标 menuitem——理想解是 Popover 支持容器 role 覆盖 | 与 R1 同桶，下批无障碍专项复核（T11 菜单消费时一并看） |
+| Q10 | 2026-11-25 | T6 质量评审 | .popover z-index:1000、min-width:140px、.composer .ctl padding:10px 8px 散写魔法值，与 tokens.css 头注「M3 精装一律消费本文件」冲突；10px 不在 space 刻度上 | 批末与 Q1 同款决策：补 token（--z-index-overlay 等）or 豁免；可归 T15 红线核对顺手清 |
+| Q11 | 2026-11-25 | T7 质量评审 | **计划缺陷漏网**：Task 7 终态模式/模型 Popover 未传 placement，默认 bottom-start 在视口底部锚点（input-row 底缘 ≈ innerHeight−10）向下展开 → 真实客户端菜单一像素不可见；jsdom 矩形为 0 测不出（137 全绿假阴性）；计划评审 C3 未抓到 | ✅ 已修复（两处 placement="top-start" + 互斥用例 style.bottom 非空断言防复发）；T15 e2e 复核弹层可见性 |
+| Q12 | 2026-11-25 | T7 质量评审 | styles.css `.composer select` / `.composer select:disabled` 因 select 全部移除成死 CSS（全 renderer 无 `<select`） | ✅ 已完成（T15 顺手删，spec+质量双评审确认零残留零孤儿） |
+| Q13 | 2026-11-25 | T7 质量评审 | 「跟随全局」（'' 哨兵）点击路径与 `v === ''` 标签分支未测（选中后回退全局的 payload 收缩） | 测试补强项，下批或批末统一 |
+| Q14 | 2026-11-25 | T8 质量评审 | ↑ 进历史态时原草稿 stash 只活在 hist.stash（recall 已覆写 drafts[sid]），切会话触发 reset effect 即丢弃——切走切回后原草稿永久丢失 | 行为系 spec 钉死（合规已过）；后续批次可加 stash 回写原会话（reset effect 内 ref 存前值） |
+| Q15 | 2026-11-25 | T8 质量评审 | 「↑ 召回 → Enter 发送 → send 后复位」整链无集成用例（spec §2.3 关键闭环，现有用例止步编辑脱离） | 测试补强项，下批或批末统一 |
+| Q16 | 2026-11-25 | T9 质量评审 | resync 清 timeline 瞬间非空会话闪一帧问候语（原防「闪空白」现为「闪问候语」，单 RTT 瞬态、频度极低） | 可接受；若要消除需连接代际守卫，后续批次酌情 |
+| Q17 | 2026-11-25 | T9 质量评审 | dock→hero 反向切换（切空会话/新建）与 hero 形态发送链路（输入+Enter → 乐观插入 → dock 切换）零测试覆盖 | ✅ 已完成（T15 补 2 用例：正向发送链含焦点续接 + 反向切换，spec/质量双评审过；170 基线含此） |
+| Q18 | 2026-11-25 | T10 质量评审 | SkillsPage 三条测试加固：非 Esc 键不触发 onBack 的反向断言、skill-tag/skill-desc 渲染覆盖、连接器→技能 tab 切回覆盖 | 测试补强项，下批统一；不扩本批 diff |
+| Q19 | 2026-11-25 | T10 质量评审 | `.skills-head .back` 与 `.preview .back` 四条声明重复（仅 padding 异）；`.tab.active` 用 outline 表达选中态为全文件唯一手法（焦点圈观感贴 Q9 边缘） | outline 部分并入 Q9 无障碍专项；选择器合并留批末 CSS 收敛决策 |
+| Q20 | 2026-11-25 | T11 质量评审（I-1 疑似） | skills 态下 dock Composer 未随 viewMode 门控（计划 5.2 逐字 `{!timelineEmpty && <Composer/>}`）：非空会话进技能页时输入框仍挂载可用，发送写进隐形会话流零可见反馈；且空/非空会话技能页呈现不一致。连带衍生面：SkillsPage window 级 Esc 监听无 isComposing 守卫（T8 IME 纪律被组合打破）——若门控落地则技能页无输入框、冲突自然消失。**T15 e2e 期实证：非空会话技能页 dock composer 真实可见（真机 Electron 视口临时断言 toBeVisible() 通过，ChatApp.tsx:283 确无 viewMode 门控）** | 口径裁决项：批末与附录 A live 验收一并看真实形态（门控一行 vs SkillsPage 加 IME 守卫）；实证已齐，批末裁决可直接做 |
+| Q21 | 2026-11-25 | T11 质量评审 | 版本兜底断言弱：`getByText(/版本/)` 对「版本 undefined」同样绿，未钉死 vitest 兜底 'dev'（计划逐字如此） | 下批改 `getByText('版本 dev')` 精确匹配 |
+| Q22 | 2026-11-25 | T12 质量评审 | `desktop/src/renderer/src/api/client.ts:133` 注释仍写「updated_at desc」——T12 后 wire 契约已是 (created_at, session_id) 倒序，消费端注释事实性错误（系计划「Python 唯一改动点」范围切割所致） | 批末或下批一行修正（不扩 T12 diff） |
+| Q23 | 2026-11-25 | T12 质量评审 | `from_disk`（session_store.py:76-77）对「存在但异构」的 created_at/updated_at（手编档/外部写手）原样入库，异构值在新元组排序下会静默错序（如 "abc" 排最前）——无崩溃、str-str 比较；now_iso 恒定等宽格式主路径安全，latest() 在本批前就依赖同一字典序假设，暴露面未扩大 | 既有暴露面记录；from_disk 加 timestamp 格式校验属下批容错语义增强 |
+| Q24 | 2026-11-25 | T13 质量评审 | 特权集 `{standard, secure, supportFetchAPI, stream}` 中 stream/supportFetchAPI 当前无消费方（预览经主进程 handler 回源，不经 renderer fetch）——纯预留特权面 | 下批评估移除或注释标明预留用途；最小特权收敛候选 |
+| Q25 | 2026-11-25 | T13 质量评审 | previewHandler 零日志（回源失败/JSON 解析失败静默转 502/503，排障需读 sidecar 日志反推）；502 文案「sidecar unreachable」偏窄（r.json() 抛错同路径） | 下批加 console.warn（协议/路径/status）+ 文案细分；行为增强不扩本批 diff |
+| Q26 | 2026-11-25 | T13 质量评审 | 主进程回源 net.fetch 无超时——sidecar 挂死时预览请求无限挂起（对照 sidecar.ts waitReady 已用 AbortSignal.timeout(2000)） | 下批一致化 AbortSignal.timeout（5-10s 值需定档）；行为增强不扩本批 diff |
+| Q27 | 2026-11-25 | T14 质量评审 | RightPanel.test 用例 4 判别力两处漏钉：html 分支 truncated 徽标无用例（徽标被删测试全绿）；src 断言只查前缀未钉 query 完整值（`?p=` 空串仍绿）。另记疑似：重复点击同文件 src 不变 → iframe 不重载（重开≠拉最新；spec 无此要求，非缺陷） | 下批测试加固：用例 4 传 truncated:true + findByText('已截断')；src 断言改 toBe('akeel-preview://local/?p=page.html') |
+| Q28 | 2026-11-25 | T14 质量评审 | client.test.ts（:131-150）未断言 getWorkspaceFile 请求 URL 含 path 参数——非 html 请求丢参将两层静默绿（stubFetch `?? 'tree-a.md'` 兜底 + client 层只查 calls[0]）；html 侧已由 T14 用例 4 兜住 | 既有缺口非本批引入；client.test.ts 补一行 URL toContain('path=') 断言闭环，下批处理 |
+| Q29 | 2026-11-25 | T15 spec 评审 | 红线第 4 项「主进程/preload 无其他改动」文字列举缺两项批内实改：electron.vite.config.ts 的 VITE_APP_VERSION define（f98883f，spec §3.2 计划内构建期注入）与 main/index.ts 的 sidecarPort 接线（消费 sidecar.ts 批前既有 start/restart 返回值 + 失败作废）——两者经独立复核均判授权范围内（无运行时安全面扩张），但未来审计按字面列举会误报 | 台账补列：红线第 4 项允许口径 = preview 协议 + 两处 CSP frame-src + VITE_APP_VERSION define + sidecarPort 接线 |
+| Q30 | 2026-11-25 | T15 e2e 执行 | ~~e2e 与 pytest 并发跑时偶发失败 1 次（串行复跑即绿）~~ **T15 质量评审实测修正：纯串行连跑 6 轮 2 红（复发率 2/6）**——失败点 `smoke.e2e.spec.ts:122`（M2 批产物 749ba6c 的「消息B」15s 可见断言超时；turn 收尾补刷链消费/sessions 回包时序，连跑时上轮 Electron/sidecar 资源回收窗口挤压断言）；因果链排除非本批引入（失败轮中本批第三条照常 passed，6/6 全绿）；完整日志 `.tmp/e2e_review_rerun.log` | 下批修：放宽 ：122 窗口 / 补刷链诊断 / sidecar 日志采集（现 stdio:'ignore' 丢弃）+ 连跑间隔；批末知悉口径：**「e2e 3 passed」基线仅冷启动首跑可靠** |
+| Q31 | 2026-11-25 | T15 质量评审 | `SessionList.tsx:51` app-menu-btn 无 data-testid，三层测试（SessionList.test ×3 + ChatApp.test ×2 + e2e）共用文案锚 `⚓ AgentKeel ▾`——文案改动即全线碎 | 下批给按钮补 testid（同 app-menu/skills-page 既有模式），一次性消除文案耦合 |
+| Q32 | 2026-11-25 | T15 质量评审 | `Composer.tsx:23` 注释「旧 select disabled 语义平移」指向 Q12 已删除的 select 形态——历史溯源注释仍可读但已过时 | 批末注释同步与 Q3 头注释陈旧同批处理（一行重写） |
 | （执行期追加） | | | | |
 
 ## 执行方式
