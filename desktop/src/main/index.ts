@@ -1,9 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, session,
+         shell } from 'electron'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { SidecarManager } from './sidecar'
 import { generateToken } from './token'
 import { externalOpenable, isLocalUrl, isSelfPageUrl } from './url-gate'
+import { PREVIEW_SCHEME } from '../shared/preview'
+import { fetchPreviewPage } from './previewHandler'
 import type { SidecarStatus } from '../shared/types'
 
 const isDev = !!process.env.ELECTRON_RENDERER_URL // electron-vite 约定
@@ -11,6 +14,20 @@ const DEV_URL = process.env.ELECTRON_RENDERER_URL
 
 // 会话 token（spec §6.1）：主进程生成一次，spawn env 注入与 IPC 下发共用
 const sessionToken = generateToken()
+
+/** html 预览协议（spec §4.2）：standard 的真实收益在 renderer 侧 iframe
+ *  文档语义（规整 origin、location.search 可用）；协议注册必须在 app
+ *  ready 前 */
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: PREVIEW_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
+  }
+])
+
+/** sidecar 端口（handler 闭包读变量拿最新值，restart 换端口不需重注册；
+ *  null = sidecar 未就绪，预览一律 503） */
+let sidecarPort: number | null = null
 
 let win: BrowserWindow | null = null
 let manager: SidecarManager | null = null
@@ -98,7 +115,7 @@ function installDevCsp(): void {
         responseHeaders: {
           ...details.responseHeaders,
           'Content-Security-Policy': [
-            "default-src 'self'; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:* http://localhost:5173 ws://localhost:5173; img-src 'self' data:"
+            "default-src 'self'; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:* http://localhost:5173 ws://localhost:5173; img-src 'self' data:; frame-src akeel-preview:"
           ]
         }
       })
@@ -114,6 +131,15 @@ function pushStatus(s: SidecarStatus): void {
 }
 
 app.whenReady().then(async () => {
+  // html 预览 handler（spec §4.2）：逻辑本体在 previewHandler.ts（注入式
+  // 纯函数、vitest 直测）；此处只装配 electron 件与 token——token 永不进
+  // iframe URL，renderer 拿到的只是 akeel-preview:// 地址
+  protocol.handle(PREVIEW_SCHEME, (req) =>
+    fetchPreviewPage(req.url, {
+      getPort: () => sidecarPort,
+      getAuthHeader: () => ({ Authorization: `Bearer ${sessionToken}` }),
+      fetchImpl: (u, init) => net.fetch(u, init)
+    }))
   if (isDev) installDevCsp()
   createWindow()
 
@@ -136,8 +162,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('sidecar:retry', async () => {
     if (!manager) return
     try {
-      await manager.restart() // 失败时 onStatus 已推 error
+      sidecarPort = await manager.restart() // 失败时 onStatus 已推 error
     } catch {
+      // 失败即作废旧端口：防 Bearer 发往抢占端口的陌生进程，预览回 503 未就绪
+      sidecarPort = null
       /* 已推送，此处只兜住 reject 不炸主进程 */
     }
   })
@@ -162,8 +190,10 @@ app.whenReady().then(async () => {
   })
 
   try {
-    await manager.start()
+    sidecarPort = await manager.start()
   } catch {
+    // 失败即作废旧端口：防 Bearer 发往抢占端口的陌生进程，预览回 503 未就绪
+    sidecarPort = null
     /* start 内部已推 error 状态，renderer 错误屏接管（含重试按钮） */
   }
 })
