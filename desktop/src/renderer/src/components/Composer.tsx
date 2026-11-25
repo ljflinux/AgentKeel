@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
 import type { AgentState, DoneMsgItem } from '../stores/agentStore'
@@ -8,12 +9,15 @@ import { useSessionStore } from '../stores/sessionStore'
 import type { SessionState } from '../stores/sessionStore'
 import { postTurn, cancelTurn } from '../api/client'
 import type { TurnRequestPayload } from '../api/client'
+import { Popover } from './Popover'
 
-/** Composer 三件套（spec §5.2）：＋添加文件（路径注入，spec §2 决策）、
- *  模式/模型 per-turn 下拉（'' = 跟随全局不传字段）、发送/停止双态键。
- *  busy 禁发不禁输（chunk 4 决策）：textarea 恒可输入，仅键受控。
- *  草稿 per-session（spec §5.3）：注入点同 ChatApp（测试隔离），附件/
- *  routeMode/profile/sendError 仍全局 uiStore（§5.2 YAGNI）。 */
+type MenuKind = 'plus' | 'mode' | 'model' | null
+
+/** Composer 三件套弹层化（spec §2.2）：＋（文件弹层）、模式/模型 per-turn
+ *  弹层（'' = 跟随全局不传字段）、发送/停止双态键。busy 禁发不禁输；
+ *  两形态触发钮 busy 禁用（旧 select disabled 语义平移），＋不禁（纯本地）。
+ *  草稿 per-session（spec §5.3）；附件/routeMode/profile/sendError 全局
+ *  uiStore。弹层互斥由 menu 单态实现（menu===kind 才 open）。 */
 export function Composer({
   store,
   sessionStore = useSessionStore
@@ -27,6 +31,15 @@ export function Composer({
   // ?? '' 兜底是字符串字面量——空串恒等稳定，无重渲染循环
   const draft = useStore(sessionStore, (s) => s.drafts[s.activeId] ?? '')
   const { attachments, routeMode, profile, sendError } = useUiStore()
+  const [menu, setMenu] = useState<MenuKind>(null)
+  const plusRef = useRef<HTMLButtonElement>(null)
+  const modeRef = useRef<HTMLButtonElement>(null)
+  const modelRef = useRef<HTMLButtonElement>(null)
+  // busy 置真时收掉已开弹层——「busy 禁开」语义对已开弹层同样收口
+  useEffect(() => {
+    if (busy) setMenu(null)
+  }, [busy])
+  const close = (): void => setMenu(null)
 
   const send = async (): Promise<void> => {
     const text = draft.trim()
@@ -47,14 +60,10 @@ export function Composer({
       store.setState({ turnOverride: ov })
     }
     if (r.ok) {
-      // 用户气泡提前：202 即入 timeline，不等 turn_started（chunk 3 决策
-      // #3；applyEvent 的 turn_started 只开空文本流式槽、不插用户气泡，与此
-      // 约定配套——历史重放场景由 refreshState 重建补回）。
-      // 竞态背景（live 验收缺陷 ④）：turn_started SSE 帧可能先于 202 回
-      // 包落位（回环网络谁先到不定）——届时末尾已有流式槽，无条件追加会
-      // 把用户气泡排到回答之后，turn_done 重建再「跳」回正确位置（可见
-      // 跳变）。故插到最后一个流式槽之前保序；busy 门控保证发送时至多一
-      // 个在飞槽（上轮必已终局定稿），插入点语义唯一
+      // 用户气泡提前：202 即入 timeline，不等 turn_started。竞态背景（live
+      // 验收缺陷 ④）：turn_started SSE 帧可能先于 202 回包落位——届时末尾
+      // 已有流式槽，无条件追加会把用户气泡排到回答之后。故插到最后一个流
+      // 式槽之前保序；busy 门控保证发送时至多一个在飞槽，插入点语义唯一
       const s = store.getState()
       const user: DoneMsgItem = {
         kind: 'message',
@@ -85,6 +94,33 @@ export function Composer({
     }
   }
 
+  const pickFiles = (): void => {
+    close()
+    void window.api.pickFiles().then((paths) => {
+      if (paths.length) useUiStore.getState().addAttachments(paths)
+    })
+  }
+
+  /** 弹层选项列：跟随全局（''）置顶，menuitemradio + aria-checked */
+  const optionList = (
+    value: string,
+    options: string[],
+    onPick: (v: string) => void
+  ) => (
+    <>
+      {['', ...options].map((v) => (
+        <button
+          key={v || '_global'}
+          role="menuitemradio"
+          aria-checked={v === value}
+          onClick={() => { onPick(v); close() }}
+        >
+          {v === '' ? '跟随全局' : v}
+        </button>
+      ))}
+    </>
+  )
+
   return (
     <div className="composer">
       <div className="att-row">
@@ -93,6 +129,7 @@ export function Composer({
             {a.name}
             <button
               className="chip-x"
+              aria-label={`移除 ${a.name}`}
               onClick={() => useUiStore.getState().removeAttachment(a.path)}
             >
               ×
@@ -100,13 +137,16 @@ export function Composer({
           </span>
         ))}
         <button
+          ref={plusRef}
           className="add"
-          onClick={() => void window.api.pickFiles().then((paths) => {
-            if (paths.length) useUiStore.getState().addAttachments(paths)
-          })}
+          onClick={() => setMenu(menu === 'plus' ? null : 'plus')}
         >
-          ＋ 添加文件
+          ＋
         </button>
+        <Popover anchor={plusRef} open={menu === 'plus'} onClose={close}
+                 testId="plus-menu">
+          <button role="menuitem" onClick={pickFiles}>添加文件…</button>
+        </Popover>
       </div>
       <div className="input-row">
         <textarea
@@ -116,28 +156,32 @@ export function Composer({
           onKeyDown={onKeyDown}
           placeholder="输入任务，Enter 发送，Shift+Enter 换行"
         />
-        <select
-          aria-label="模式"
-          value={routeMode}
+        <button
+          ref={modeRef}
+          className="ctl"
           disabled={busy}
-          onChange={(e) => useUiStore.getState().setRouteMode(e.target.value)}
+          onClick={() => setMenu(menu === 'mode' ? null : 'mode')}
         >
-          <option value="">跟随全局</option>
-          {selectorLists.routeModes.map((m) => (
-            <option key={m} value={m}>{m}</option>
-          ))}
-        </select>
-        <select
-          aria-label="模型"
-          value={profile}
+          模式：{routeMode === '' ? '跟随全局' : routeMode}
+        </button>
+        <Popover anchor={modeRef} open={menu === 'mode'} onClose={close}
+                 testId="mode-menu" placement="top-start">
+          {optionList(routeMode, selectorLists.routeModes,
+            (v) => useUiStore.getState().setRouteMode(v))}
+        </Popover>
+        <button
+          ref={modelRef}
+          className="ctl"
           disabled={busy}
-          onChange={(e) => useUiStore.getState().setProfile(e.target.value)}
+          onClick={() => setMenu(menu === 'model' ? null : 'model')}
         >
-          <option value="">跟随全局</option>
-          {selectorLists.availableProfiles.map((p) => (
-            <option key={p} value={p}>{p}</option>
-          ))}
-        </select>
+          模型：{profile === '' ? '跟随全局' : profile}
+        </button>
+        <Popover anchor={modelRef} open={menu === 'model'} onClose={close}
+                 testId="model-menu" placement="top-start">
+          {optionList(profile, selectorLists.availableProfiles,
+            (v) => useUiStore.getState().setProfile(v))}
+        </Popover>
         {busy ? (
           <button
             className="danger"
