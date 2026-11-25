@@ -18,6 +18,7 @@ import { ConversationView } from './ConversationView'
 import { ApprovalModal } from './ApprovalModal'
 import { Composer } from './Composer'
 import { SessionList } from './SessionList'
+import { SkillsPage } from './SkillsPage'
 import { RightPanel } from './RightPanel'
 
 /** 装配层（M2 三栏，spec §5.1）：SSE 帧 → applyEvent（跨会话过滤）→
@@ -41,6 +42,8 @@ export function ChatApp({
   const pending = useStore(sessionStore, (s) => s.pending)
   const needsRefresh = useStore(store, (s) => s.needsRefresh)
   const timelineEmpty = useStore(store, (s) => s.timeline.length === 0)
+  const busy = useStore(store, (s) => s.busy)
+  const viewMode = useUiStore((s) => s.viewMode)
 
   // 首发送焦点续接（spec §2.1）：hero 态输入回车发送 → timelineEmpty 翻假 →
   // hero 卸载、dock 挂载，dock textarea 无 autoFocus，焦点会落 body——键盘
@@ -240,11 +243,16 @@ export function ChatApp({
 
   return (
     <div className="app shell3">
-      <SessionList store={sessionStore} onSwitch={(sid) => void switchTo(sid)}
-                   onNew={() => void handleNew()} />
+      <SessionList store={sessionStore} busy={busy}
+                   onSwitch={(sid) => void switchTo(sid)}
+                   onNew={() => void handleNew()}
+                   onOpenSkills={() =>
+                     useUiStore.getState().setViewMode('skills')} />
       <div className="chat-col">
         <TitleBar store={store} sessionStore={sessionStore} />
-        {timelineEmpty ? (
+        {viewMode === 'skills' ? (
+          <SkillsPage onBack={() => useUiStore.getState().setViewMode('chat')} />
+        ) : timelineEmpty ? (
           <div className="hero">
             <h1>你好，今天要做点什么？</h1>
             <Composer store={store} hero />

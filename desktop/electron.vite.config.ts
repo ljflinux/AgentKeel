@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
@@ -15,8 +17,16 @@ const stripCspMetaInDev = (): Plugin => ({
   }
 })
 
+const pkg = JSON.parse(
+  readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)),
+               'utf8')) as { version: string }
+
 export default defineConfig({
   main: { plugins: [externalizeDepsPlugin()] },
   preload: { plugins: [externalizeDepsPlugin()] },
-  renderer: { plugins: [react(), stripCspMetaInDev()] }
+  renderer: {
+    plugins: [react(), stripCspMetaInDev()],
+    // 关于卡版本号构建期注入（spec §3.2）；vitest 侧由 version.ts 兜底
+    define: { VITE_APP_VERSION: JSON.stringify(pkg.version) }
+  }
 })

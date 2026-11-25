@@ -368,3 +368,16 @@ button:disabled { opacity:.5; cursor:default; }
              font-size: var(--font-size-sm); }
 .skill-desc { color: var(--fg-secondary); font-size: var(--font-size-md);
               margin-top: var(--space-1); }
+
+/* ── 左下角应用菜单与关于卡（spec §3.1/§3.2）── */
+.app-menu { margin-top: auto; position: relative; }
+.app-menu-btn {
+  width: 100%; padding: var(--space-2);
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius-control); color: var(--fg-primary);
+  cursor: pointer; font-size: var(--font-size-md);
+}
+.about-card { padding: var(--space-2); display: flex;
+              flex-direction: column; gap: var(--space-1); }
+.about-name { color: var(--fg-primary); font-weight: 600; }
+.about-version { color: var(--fg-secondary); font-size: var(--font-size-sm); }

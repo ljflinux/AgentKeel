@@ -80,6 +80,7 @@ afterEach(() => {
 
 describe('ChatApp 装配', () => {
   beforeEach(() => {
+    useUiStore.setState({ viewMode: 'chat', sendError: '' }) // M3 中栏视图复位
     window.api = {
       pickFiles: vi.fn(async () => []),
       getStatus: vi.fn(async () => null),
@@ -573,5 +574,33 @@ describe('ChatApp 装配', () => {
     expect(screen.queryByText('你好，今天要做点什么？')).toBeNull()
     // 首发送焦点续接（M3 评审补强）：hero 卸载后焦点交回 dock 输入框
     expect(document.activeElement?.tagName).toBe('TEXTAREA')
+  })
+
+  it('M3 技能页：菜单进入 → 中栏替换、左右栏保留；Esc 回对话（spec §3.3）', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', mockFetch())
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
+    await within(screen.getByRole('navigation')).findByText('会话 1')
+    await screen.findByText('早前问题')
+    fireEvent.click(screen.getByText('⚓ AgentKeel ▾'))
+    fireEvent.click(screen.getByRole('menuitem', { name: /技能与连接器/ }))
+    expect(await screen.findByTestId('skills-page')).toBeTruthy()
+    expect(screen.queryByText('早前问题')).toBeNull() // 中栏已替换
+    expect(screen.getByRole('navigation')).toBeTruthy() // 左栏保留
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(await screen.findByText('早前问题')).toBeTruthy() // 回对话流
+  })
+
+  it('M3 busy 时技能与连接器入口置灰（agentStore busy 直通菜单）', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', mockFetch({ ...SNAP1, busy: true }))
+    render(<ChatApp store={createAgentStore()} sessionStore={createSessionStore()}
+                    port={49152} />)
+    await within(screen.getByRole('navigation')).findByText('会话 1')
+    await screen.findByText('早前问题') // busy 随 refreshState 到位后再点菜单
+    fireEvent.click(screen.getByText('⚓ AgentKeel ▾'))
+    expect((screen.getByRole('menuitem', { name: /技能与连接器/ }) as HTMLButtonElement)
+      .disabled).toBe(true)
   })
 })
