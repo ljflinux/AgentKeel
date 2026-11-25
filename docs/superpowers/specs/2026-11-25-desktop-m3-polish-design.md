@@ -1,7 +1,7 @@
 # AgentKeel Desktop M3 精装批设计
 
 日期:2026-11-25
-状态:设计获批(brainstorming 六节逐节过审),spec 评审第 4 轮(第 3 轮 Approved;第 4 轮仅覆盖其后新增的 §2.4)
+状态:设计获批(brainstorming 六节逐节过审),spec 评审**通过**(第 3 轮 Approved 全文、第 4 轮 Approved §2.4;两轮 wording 项与 advisories 均已落实,评审明示无需再评)
 入口:M2 计划附录台账(`docs/superpowers/plans/2026-11-24-desktop-m2-ui-skeleton.md`)+ live 验收三项(①版本 ③排序 ⑦html 预览)+ 用户反馈「整体界面简陋」+ WorkBuddy-UI/ 六张截图对表
 
 ## 0. 背景与范围
@@ -94,8 +94,9 @@
 ### 2.4 对话流滚动渐隐(用户 2026-11-25 补充)
 
 - WorkBuddy 主对话页形态:composer 固定于中栏底部、不随内容滚动——**现状已成立**(`.chat-col` flex 列 + `.feed` overflow-y:auto,M2 live ② 修复后 composer 恒可见),本批不新增结构。
-- **底部渐隐遮罩**:`.feed` 增 `mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent 100%)`——内容滚近 composer 顶缘时逐渐变暗隐去(过渡带约 48px ≈ 两行气泡高),视觉上内容「沉入」输入框。
-- mask 为纯视觉层:滚动跟随/「↓ 最新」浮标(既有 §5.6 逻辑)不受影响;hero 态 timeline 为空遮罩无可见效果,无需条件化;现代 Chromium 支持无前缀 `mask-image`,不加 -webkit 兜底。
+- **底部渐隐遮罩**:`.feed` 增 `mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent 100%)`——内容滚近 composer 顶缘时逐渐变暗隐去(过渡带约 48px ≈ 两行气泡高),视觉上内容「沉入」输入框。注意渐变色起点用关键字 `black` 而非 `#000`(本文件 §1.3 hex 红线对 styles.css 全量生效,示例不得自相矛盾)。
+- **渐隐带与正文关系**:`.feed` 底部 padding 同步提至 48px——滚到底时渐隐带覆盖的是 padding 空隙而非最新消息正文(否则 follow 态下正在阅读的最新消息恒被半透明);滚动中途路过底部的内容照常渐隐。
+- mask 为纯视觉层:滚动跟随/「↓ 最新」浮标(M2 spec §5.6 的 ConversationView 滚动跟随逻辑)不受影响;hero 态 timeline 为空遮罩无可见效果,无需条件化;现代 Chromium 支持无前缀 `mask-image`,不加 -webkit 兜底。
 - 自动化口径:jsdom 不做布局,仅断言 `.feed` 的 `mask-image` 声明存在(防误删);真实视觉归批末 live 清单。
 
 ## 3. 新功能面:左下角菜单 + 技能与连接器页
@@ -180,6 +181,7 @@
 | 思考条 / quiet / md | strip 内容优先级三档、PlanCard 收起、流式槽走 md 渲染(断言不再直出源码)、hasHint 清理后 applyEvent 不回归 | +4~6 |
 | html 预览路由 | `.html`/`.HTML` 路由到 html 态、iframe `sandbox`/`src` 协议断言、非 html 不回归 | +3~4 |
 | 稳定排序 | pytest:排序键改造 + 「turn 收尾后顺序不变」回归 | +2~3 |
+| 滚动渐隐 | 断言 `.feed` 的 `mask-image` 声明存在(§2.4 自动化口径:仅防误删) | +1 |
 | e2e | 既有 2 条保绿 + 「欢迎态出现→发送后消失」 | +1 |
 
 ### 6.2 验收红线
