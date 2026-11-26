@@ -1,5 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, session,
-         shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol,
+         session, shell } from 'electron'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { SidecarManager } from './sidecar'
@@ -7,6 +7,7 @@ import { generateToken } from './token'
 import { externalOpenable, isLocalUrl, isSelfPageUrl } from './url-gate'
 import { PREVIEW_SCHEME } from '../shared/preview'
 import { fetchPreviewPage } from './previewHandler'
+import { buildWindowOptions } from './windowOptions'
 import type { SidecarStatus } from '../shared/types'
 
 const isDev = !!process.env.ELECTRON_RENDERER_URL // electron-vite 约定
@@ -14,6 +15,10 @@ const DEV_URL = process.env.ELECTRON_RENDERER_URL
 
 // 会话 token（spec §6.1）：主进程生成一次，spawn env 注入与 IPC 下发共用
 const sessionToken = generateToken()
+
+// 去英文默认菜单（M4 spec §6.2）：应用菜单整体移除；devtools 快捷键在
+// createWindow 内 !app.isPackaged 分支补注册（打包版不注册）
+Menu.setApplicationMenu(null)
 
 /** html 预览协议（spec §4.2）：standard 的真实收益在 renderer 侧 iframe
  *  文档语义（规整 origin、location.search 可用）；协议注册必须在 app
@@ -44,21 +49,21 @@ function openExternally(url: string): void {
 function createWindow(): void {
   // 闭包持有局部 w（评审 M2）：closed 时若模块级 win 仍指向本实例才置
   // null——不再捕获可能已陈旧的模块引用
-  const w = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 900,
-    minHeight: 600,
-    title: 'AgentKeel',
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      // 三开关显式写——默认值虽同，显式是安全基线的自文档（spec §3.3）
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  })
+  const w = new BrowserWindow(buildWindowOptions(process.platform))
   win = w
+
+  // 默认菜单已移除，devtools 快捷键补注册（仅 dev；spec §6.2）
+  if (!app.isPackaged) {
+    w.webContents.on('before-input-event', (e, input) => {
+      if (input.type !== 'keyDown') return
+      const isDevtools = input.key === 'F12' ||
+        (input.control && input.shift && input.key.toLowerCase() === 'i')
+      if (isDevtools) {
+        w.webContents.toggleDevTools()
+        e.preventDefault()
+      }
+    })
+  }
 
   // 外链导航门（spec §3.3 + 评审 C1）：LLM 回答带 URL 是常态，链接点击
   // 不得让窗口导航到远程内容。判本地用 url-gate 的 URL 解析（hostname
