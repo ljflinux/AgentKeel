@@ -204,6 +204,7 @@ describe('ConversationView', () => {
         [{ id: 's1', task: '写文件', status: 'running' }]
       )
       expect(s).toContain('write_file')
+      expect(s.startsWith('write_file ')).toBe(true)
       expect(s.endsWith('…')).toBe(true)
     })
     it('② 无工具 → plan ▶ running 步骤', () => {

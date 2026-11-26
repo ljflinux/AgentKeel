@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -26,7 +26,7 @@ describe('emoji 黑名单守卫（spec §5.3）', () => {
   it('renderer 源码零黑名单 emoji（下限集，盘点后只增不减）', () => {
     const hits: string[] = []
     for (const f of walk(ROOT)) {
-      if (f.endsWith('applyEvent.ts')) continue
+      if (basename(f) === 'applyEvent.ts') continue
       const text = readFileSync(f, 'utf8')
       for (const e of BLACKLIST) if (text.includes(e)) hits.push(`${f}: ${e}`)
     }

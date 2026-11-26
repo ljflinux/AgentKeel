@@ -23,7 +23,7 @@ export function ApprovalModal({
   return (
     <div className="modal">
       <div className="card">
-        <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 8px' }}>
+        <h3>
           <Lock size={18} strokeWidth={1.75} />
           请求执行：{payload.name}
         </h3>
