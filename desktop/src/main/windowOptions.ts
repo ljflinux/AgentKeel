@@ -27,7 +27,7 @@ export function buildWindowOptions(
     return {
       ...base,
       titleBarStyle: 'hidden',
-      // #1e1e1e=--bg-chrome / #d8d8d8≈--fg-primary 调亮一档（WCO 图标）
+      // #1e1e1e=--bg-chrome / #d8d8d8≈--fg-primary 调暗一档（WCO 图标）
       titleBarOverlay: { color: '#1e1e1e', symbolColor: '#d8d8d8', height: 40 }
     }
   }

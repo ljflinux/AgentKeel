@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildWindowOptions } from './windowOptions'
 
@@ -30,6 +31,15 @@ describe('buildWindowOptions 三平台分支（M4 spec §6.1）', () => {
       expect(o.webPreferences).toMatchObject({
         sandbox: true, contextIsolation: true, nodeIntegration: false
       })
+      // preload 路径静默回归即断渲染桥（评审 N-1）：与 index.ts 原解析
+      // 逐字等值锚定
+      expect(o.webPreferences?.preload).toBe(join(__dirname, '../preload/index.js'))
     }
+  })
+
+  it('未知平台兜底默认 frame（return base 全量性）', () => {
+    const o = buildWindowOptions('freebsd')
+    expect(o.titleBarStyle).toBeUndefined()
+    expect(o.titleBarOverlay).toBeUndefined()
   })
 })
