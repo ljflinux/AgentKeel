@@ -19,7 +19,7 @@
 | D3 | 窗口 chrome：`titleBarStyle: 'hidden' + titleBarOverlay`（OS 绘制窗口控制，保留 Win11 snap/Aero），不采用 frame:false 全自绘 | 用户拍板 |
 | D4 | 动效带基础档：150~200ms transition token + hover 材质阶梯反馈；精细动效（时长/缓动校准）留待录屏素材批 | 用户拍板 |
 | D5 | CSS 按域拆分：tokens.css（已有）+ base.css + layout.css + components.css，main.tsx 按序导入；components 若再膨胀二次拆，M4 不碎拆 | 用户拍板 |
-| D6 | **推翻 M2 spec §3.3「系统边框，不自绘窗口控制」决策**（TitleBar.tsx:5 注释在案）。理由：①frameless 集成 chrome 是 Electron 产品级标准做法；②WCO 路线窗口控制由 OS 绘制与处理，**零新增 IPC 面**（比 WB 全自绘更小的安全面）；③Electron 安全门四件（url-gate.ts/setWindowOpenHandler/will-navigate/preload）零触碰。本节为显式 supersede 记录。 | 本 spec 提出，用户批设计时确认 |
+| D6 | **推翻 M2 spec §3.3「系统边框，不自绘窗口控制」决策**（TitleBar.tsx:6-7 注释在案）。理由：①frameless 集成 chrome 是 Electron 产品级标准做法；②WCO 路线窗口控制由 OS 绘制与处理，**零新增 IPC 面**（比 WB 全自绘更小的安全面）；③Electron 安全门四件（url-gate.ts/setWindowOpenHandler/will-navigate/preload）零触碰。本节为显式 supersede 记录。 | 本 spec 提出，用户批设计时确认 |
 | D7 | 素材基准：`WorkBuddy-UI/pre-diagnosis.md`（双侧实测）。WB 值在 1535x918 窗口测得；我们默认窗 1200x800，栏宽按比例收敛（见 §1.6），其余规格直采 WB 值 | 本 spec |
 
 素材链（诊断已完成，本批不重测）：WB 6 张截图像素实测（`scratch/measure_wb2.py`/`crop_wb.py`）+ 我们 app Playwright 抓图对测（`scratch/capture_ours.mjs`/`compare_sides.py`，拼图 `scratch/compare_out/`）。
@@ -36,7 +36,7 @@
 | `--bg-chrome` | （无） | `#1e1e1e` | **新增**。chrome 面：侧栏/右栏/顶条/卡片面 |
 | `--bg-raised` | `#15171a` | `#242424` | 浮起面：弹层/用户气泡/附件 chip/hover 面 |
 | `--bg-active` | （无） | `#2c2c2c` | **新增**。激活面：选中条/弹层选中行 |
-| `--bg-strong` | （无） | `#383838` | **新增**，预留位（本批不强求消费点） |
+| `--bg-strong` | （无） | `#383838` | **新增**，预留位（本批不强求消费点）；token 守卫只断言定义存在，**不断言消费点** |
 | `--bg-code` | `#0b0b0d` | `#1a1a1a` | 代码块底（配 1px `--border` 描边，全场唯一线之一） |
 | `--bg-card` | `#1b1e22` | **退役** | 消费点逐个改绑（§1.3 映射表），不保留别名 |
 
@@ -52,6 +52,7 @@
 | `--ok/--bad/--warn` | 不变 | |
 | `--btn-primary-bg/-fg` | `#f2f2f2` / `#141414` | 白底黑字主按钮（WB 分享钮规格） |
 | `--shadow-overlay` | `0 8px 24px rgba(0,0,0,0.4)` | 加深加柔（WB 弹层实测） |
+| `--scrollbar-thumb` | `#343434` | **新增**。滚动条胶囊色（§2.5 消费；hex 禁令要求颜色走 token，见 §1.5） |
 | `--radius-chip` | `4px` | **新增**。行内代码胶囊 |
 | `--radius-control` | `10px` | 原 8 |
 | `--radius-card` | `14px` | 原 12（bubble/card 同值合并为本档） |
@@ -69,15 +70,18 @@
 
 | 消费点（现 styles.css） | 新绑定 | 理由 |
 |---|---|---|
-| `.bubble`（AI 气泡底） | `transparent` | WB：AI 回复无气泡底、与页面融合（§3.3） |
+| `.bubble`（AI 气泡底） | `transparent`，r-card | WB：AI 回复无气泡底、与页面融合（§3.3）；`--radius-bubble` 退役后统一 r-card |
 | `.msg.user .bubble` | `--bg-raised` | 用户消息亮一档 |
 | `.badge` / `.chip` | `--bg-raised`，去 border | |
 | `.modal .card` | `--bg-raised` + `--shadow-overlay` | 模态=浮层族 |
 | `.composer textarea` | `transparent` | textarea 落在 composer 卡内（§3.1） |
 | `.composer .ctl` | `transparent`，hover `--bg-raised` | WB 模型选择=文字+chevron 无 chip 底 |
-| `.skill-card` | `--bg-chrome` | 卡片=chrome 档（WB 实测 #1E1E1E） |
+| `.skill-card` | `--bg-chrome`，r-card | 卡片=chrome 档（WB 实测 #1E1E1E） |
 | `.skills-tabs .tab` | `transparent`，active `--bg-raised` | 胶囊选中态 |
-| `select`（如有） | `--bg-chrome` | |
+| `.preview pre` | `--bg-code` | 预览源码块=代码族；其描边并入 §2.4 白名单第 1 类（styles.css:285-293） |
+| `.html-frame` | `--bg-page`，去描边 | iframe 容器兜底底色（iframe 内容自带底色；styles.css:381-384） |
+
+映射表经 grep 核实为全量消费点（原 9 处 + 本轮补 `.preview pre`/`.html-frame` 2 处）；关联落点交叉引用：`.composer.hero-composer`→§3.1、`.popover`→§4.3、`.app-menu-btn`→§4.2。实现轮若发现表外消费点，**先补表再改码**。
 
 ### 1.4 动效基础档（D4）
 
@@ -88,6 +92,11 @@
 ### 1.5 静态守卫测试迁移
 
 M3 建立的 token 静态守卫测试：值断言全部更新为 §1.1/§1.2 新档值；文件路径断言更新为拆分后的新 css 文件集（§2.1）。新增守卫见 §2.5/§5.3。
+
+**两条显式 supersede（与 §0 D6 同性质，属规则迁移而非删守卫绕过）：**
+
+- 现 `styles-guard.test.ts:30-33` 断言 `.titlebar` border-bottom 与 `.composer` border-top **必须存在**（「分隔线消费 --border，防复发」）——本批去线化（§2.3/§3.1）**废止这两条断言**，分隔线守卫由 §2.4 border 白名单守卫整体替代。
+- hex 禁令守卫（`styles-guard.test.ts:16-23`：css 中 tokens.css 外零 hex）**随迁移保留**——因此 §2.5 滚动条颜色走新增 token `--scrollbar-thumb`，不落字面量。
 
 ---
 
@@ -109,7 +118,8 @@ src/renderer/src/
 - `.chat-col`：删除 `border-left`/`border-right`；`background: var(--bg-page)`。
 - `.session-list`：`background: var(--bg-chrome)`。
 - `.right-panel`：`background: var(--bg-chrome)`。
-- `.app` 顶层改两行 grid：`grid-template-rows: 40px minmax(0, 1fr)`——第 1 行 WindowChrome 顶条（§6.3），第 2 行 shell3（`height: 100vh` 相应改 `calc(100vh - 40px)` 或 grid 行约束承接）。
+- **标记拆分**：现 ChatApp.tsx:245 为单复合 div `<div className="app shell3">`——两套 grid 不能共存一元素，拆两层：外层 `<div className="app">` 两行 grid（`grid-template-rows: 40px minmax(0, 1fr)`），第 1 行 WindowChrome 顶条（§6.3）、第 2 行 `<div className="shell3">`（原三栏 grid 原样保留）。
+- **挂载点与 SidecarGate**：WindowChrome 由 **App.tsx 在 gate 外层**挂载（App.tsx 现为 gate→ChatApp 包裹，`.gate` 高 100vh——若挂 ChatApp 内则 sidecar 引导期无顶条无拖拽区；挂 App.tsx gate 外则引导期也保有顶条）。`.gate` 高度相应改 `calc(100vh - 40px)`。
 
 ### 2.3 标题与分隔的去线化
 
@@ -121,7 +131,7 @@ src/renderer/src/
 
 全 renderer CSS 中 `border*` 声明只允许：
 
-1. 代码块：`.modal pre`、markdown `.md pre`/`.md code` 块级容器 —— `1px solid var(--border)`；
+1. 代码块：`.modal pre`、markdown `.md pre`/`.md code`、`.preview pre` —— `1px solid var(--border)`；
 2. 弹层语义分隔 `.sep` —— `1px solid var(--border)`（工具类，本批可不消费但类要存在）。
 
 其余一律删（chips/tabs/skill-card/plan-card/tool/add/textarea/select 等现有描边全部清除）。**静态守卫测试**：解析四个 css 文件，断言含 `border` 的声明行全部命中白名单选择器集。
@@ -130,7 +140,7 @@ src/renderer/src/
 
 ```css
 ::-webkit-scrollbar { width: 4px; height: 4px; }
-::-webkit-scrollbar-thumb { background: #343434; border-radius: 9999px; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 9999px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ```
 
@@ -154,7 +164,7 @@ src/renderer/src/
   - ＋ 附件钮（lucide `Plus`，ghost 图标钮：transparent、hover `--bg-raised`、r-control）；
   - 「模式：…」选择钮：ghost 文字钮 + `ChevronDown`（14）；
   - 「模型：…」选择钮：同上；
-  - flex 尾部推右：**发送钮** = 36px 圆形，`background: var(--btn-primary-bg)`、图标 `ArrowUp` 18 深字、disabled 半透明。busy 态仍用现 danger 停止钮（规格随新皮：圆形 36、`--bad` 底）。
+  - flex 尾部推右：**发送钮** = 36px 圆形，`background: var(--btn-primary-bg)`、图标 `ArrowUp` 18 深字、disabled 半透明、aria-label「发送」。busy 态停止钮：36px 圆形、`--bad` 底、lucide `Square` 18、aria-label「停止」。
 - `.att-row`（附件 chips）：chip 套 `--bg-raised` 无边框 r-chip。
 
 ### 3.3 气泡弱化
@@ -226,12 +236,33 @@ src/renderer/src/
 | Composer 发送 | 现文本/箭头钮 | `ArrowUp` 圆钮（§3.2） |
 | Composer 模式/模型 | 纯文字 | 文字 + `ChevronDown` |
 | 消息操作栏 | （新组件） | `Copy` / `Check`（§3.4） |
+| ApprovalModal 锁定标识 | `🔒` | `Lock` |
+| ToolCard / ConversationView 工具名前缀 | `🔧` | `Wrench`（components.test.tsx:206 `'🔧 write_file'` 断言随替换更新） |
 
 实现期任务须先 `grep` 全量盘点 emoji 字面量（含 ApprovalModal/ToolCard/ConversationView/ChatApp），以盘点结果为准补表。
 
 ### 5.3 禁 emoji 守卫（静态测试）
 
-断言 renderer 源码（tsx/ts）不包含退役 emoji 黑名单字面量：`['⚓','⚙','🧩','ℹ','＋','✅','❌','🚀','💡']`（实现期按 5.2 盘点结果定稿黑名单，≥ 上列集合）。
+断言 renderer 源码（tsx/ts）不包含退役 emoji 黑名单字面量。黑名单下限（实现期按 5.2 grep 全量盘点后**只增不减**）：`['⚓','⚙','🧩','ℹ','＋','🔒','🔧','❌','✅','🚀','💡']`。
+
+**口径界定**：黑名单 = 表情图形类 emoji（Unicode Emoji 区段）当 UI chrome/图标用；排版符号（`● × ↑ ↓ ← ▶ ☑ ◻` 等符号区段文本字形，PlanCard/脏标/跳转浮标在用）**不在本批范围**（守卫不扫、UI 不换）。live 验收第 8 条按此口径 = 「无黑名单 emoji」。
+
+**范围排除**：`applyEvent.ts:144,147` 将 `❌ ${reason}` 写入**时间线消息正文**——属内容层非 UI chrome，本批不动（§0「无业务逻辑改动」架构线保持），applyEvent.test.ts:97 fixture 不变；守卫扫描排除该文件。
+
+### 5.4 图标钮无障碍锚点（新增义务）
+
+图标化后可访问名不能再依赖 emoji/文本字面量。全站 icon-only 按钮一律带 aria-label：
+
+| 钮 | aria-label |
+|---|---|
+| SessionList 新会话 | `新会话` |
+| SessionList 左下触发钮 | `AgentKeel 菜单` |
+| Composer 发送 | `发送` |
+| Composer 停止（busy） | `停止` |
+| 消息复制 | `复制` |
+| 技能卡加号 | `添加` |
+
+现有 e2e/单测中以 emoji 文本定位的断言随本节锚点更新（testid 不动，清单见 §7.1）。
 
 ---
 
@@ -252,14 +283,14 @@ src/renderer/src/
 
 ### 6.3 WindowChrome 顶条组件（renderer 新组件）
 
-- 新组件 `WindowChrome.tsx`：高 40px、`background: var(--bg-chrome)`、`-webkit-app-region: drag`；内容左对齐：`Anchor` 16（accent）+ 「AgentKeel」（font sm、`--fg-secondary`）；右侧留白给 WCO 控制钮（内容不进入右上 40x~150px 区域）。
+- 新组件 `WindowChrome.tsx`：高 40px、`background: var(--bg-chrome)`、`-webkit-app-region: drag`；内容左对齐：`Anchor` 16（accent）+ 「AgentKeel」（font sm、`--fg-secondary`）+ 版本号（`APP_VERSION`，font xs、`--fg-tertiary`，与 about-card 同源）；右侧留白给 WCO 控制钮（内容不进入右上 40x~150px 区域）。**品牌唯一落位在顶条**。
 - layout（§2.2）：`.app` 两行 grid，WindowChrome 占第 1 行；shell3 占第 2 行。
 - 顶条无任何交互控件（拖拽区语义纯粹）；no-drag 仅加在将来可能的交互位（本批无）。
 
 ### 6.4 既有头部件拆解
 
 - `.titlebar`（中栏）：删 brand 与 border-bottom；保留 session-title + 三枚 badge + 连接 dot，降为内容级 header（font sm、bg 透明、`padding: var(--space-2) var(--space-4)`）。
-- SessionList 顶部新增品牌区：`Anchor`(accent) + 「AgentKeel」（lg semibold）+ 版本号（xs、`--fg-tertiary`，复用 `version.ts` APP_VERSION 链路，与 about-card 同源）。
+- SessionList 顶部**不设品牌区**（避免与顶条双品牌同屏），顶部直接为新会话钮；版本号由顶条承载（§6.3）。
 - about-card 保留（弹层形态套 §4.3）。
 
 ### 6.5 安全声明（红线级）
@@ -275,8 +306,8 @@ src/renderer/src/
 ### 7.1 增量预算
 
 - vitest **+10~15**：守卫迁移与新增（emoji 黑名单、border 白名单、滚动条规则、token 档值）、`buildWindowOptions` 三平台断言、消息复制行为、app-menu 右辅助信息断言。
-- pytest **0**；e2e **0~1**（现有 3 条 testid 全不动，预期零影响；不加新 e2e）。
-- 组件测试更新点：SessionList（emoji→图标渲染断言、品牌区）、Composer（工具栏结构/圆形发送钮 class）、Popover（无边框+双密度 class）、SkillsPage（卡片 class/图标砖）、RightPanel（h4 去线后的标题结构）、components.test 汇总件。
+- pytest **0**；e2e **不加新**；现有 e2e **testid 全不动**，但以 emoji 文本/name 定位的断言按 §5.4 锚点更新（smoke.e2e ~115 `getByRole('button', { name: '＋ 新会话' })`、:140 `getByText('⚓ AgentKeel ▾')`、两处 `{ name: '发送' }`）。
+- 组件测试更新点：SessionList（emoji→图标渲染断言）、Composer（工具栏结构/圆形发送钮/「发送」name 维持）、Popover（无边框+双密度 class）、SkillsPage（卡片 class/图标砖）、RightPanel（h4 去线后的标题结构）、ChatApp.test.tsx:665/681（`⚓ AgentKeel ▾` 文本断言）、components.test.tsx:206（`🔧 write_file` 前缀断言）、styles-guard（§1.5 两条 supersede 迁移）。
 
 ### 7.2 守卫清单（静态测试，全部落 vitest）
 
@@ -297,7 +328,12 @@ src/renderer/src/
 7. 滚动条：4px 胶囊；
 8. 图标：全站无 emoji；
 9. 字号层级：五档跳变肉眼成立（对照 WB 侧栏/标题）;
-10. dev 模式 Ctrl+Shift+I 可开 devtools。
+10. dev 模式 Ctrl+Shift+I 可开 devtools；
+11. 顶条品牌区：Anchor + AgentKeel + 版本号，同屏无第二处品牌字标；
+12. 消息下方「复制」钮：点击入剪贴板、短暂切 ✓ 还原；
+13. 右栏分区标题：无下划线、小号暗色；
+14. badge/chip：无描边、亮一档底色；
+15. about 卡：新皮（raised 底、r-card、无描边）。
 
 ---
 
