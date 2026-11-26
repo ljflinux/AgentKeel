@@ -662,7 +662,7 @@ describe('ChatApp 装配', () => {
                     port={49152} />)
     await within(screen.getByRole('navigation')).findByText('会话 1')
     await screen.findByText('早前问题')
-    fireEvent.click(screen.getByText('⚓ AgentKeel ▾'))
+    fireEvent.click(screen.getByRole('button', { name: 'AgentKeel 菜单' }))
     fireEvent.click(screen.getByRole('menuitem', { name: /技能与连接器/ }))
     expect(await screen.findByTestId('skills-page')).toBeTruthy()
     expect(screen.queryByText('早前问题')).toBeNull() // 中栏已替换
@@ -678,7 +678,7 @@ describe('ChatApp 装配', () => {
                     port={49152} />)
     await within(screen.getByRole('navigation')).findByText('会话 1')
     await screen.findByText('早前问题') // busy 随 refreshState 到位后再点菜单
-    fireEvent.click(screen.getByText('⚓ AgentKeel ▾'))
+    fireEvent.click(screen.getByRole('button', { name: 'AgentKeel 菜单' }))
     expect((screen.getByRole('menuitem', { name: /技能与连接器/ }) as HTMLButtonElement)
       .disabled).toBe(true)
   })

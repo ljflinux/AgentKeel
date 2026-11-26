@@ -69,7 +69,7 @@ describe('SessionList', () => {
   it('新建按钮回调 onNew', () => {
     const onNew = vi.fn()
     mount(vi.fn(), onNew)
-    fireEvent.click(screen.getByText('＋ 新会话'))
+    fireEvent.click(screen.getByRole('button', { name: '新会话' }))
     expect(onNew).toHaveBeenCalledTimes(1)
   })
 })
@@ -79,14 +79,14 @@ describe('SessionList 应用菜单（spec §3.1）', () => {
     st.getState().setSessions({ sessions: [], active_id: '' })
     const onOpenSkills = vi.fn()
     mount(vi.fn(), vi.fn(), false, onOpenSkills)
-    fireEvent.click(screen.getByText('⚓ AgentKeel ▾'))
+    fireEvent.click(screen.getByRole('button', { name: 'AgentKeel 菜单' }))
     expect(screen.getByTestId('app-menu')).toBeTruthy()
     expect((screen.getByRole('menuitem', { name: /设置/ }) as HTMLButtonElement)
       .disabled).toBe(true)
     fireEvent.click(screen.getByRole('menuitem', { name: /技能与连接器/ }))
     expect(onOpenSkills).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId('app-menu')).toBeNull() // 点完即关
-    fireEvent.click(screen.getByText('⚓ AgentKeel ▾'))
+    fireEvent.click(screen.getByRole('button', { name: 'AgentKeel 菜单' }))
     fireEvent.click(screen.getByRole('menuitem', { name: /关于/ }))
     expect(screen.getByTestId('about-card')).toBeTruthy()
     expect(screen.getByText(/版本/)).toBeTruthy() // vitest 兜底 'dev'
@@ -96,7 +96,7 @@ describe('SessionList 应用菜单（spec §3.1）', () => {
     st.getState().setSessions({ sessions: [], active_id: '' })
     const onOpenSkills = vi.fn()
     mount(vi.fn(), vi.fn(), true, onOpenSkills)
-    fireEvent.click(screen.getByText('⚓ AgentKeel ▾'))
+    fireEvent.click(screen.getByRole('button', { name: 'AgentKeel 菜单' }))
     const item = screen.getByRole('menuitem',
       { name: /技能与连接器/ }) as HTMLButtonElement
     expect(item.disabled).toBe(true)
