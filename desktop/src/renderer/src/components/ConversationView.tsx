@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { StoreApi } from 'zustand'
 import ReactMarkdown from 'react-markdown'
+import { Check, Copy } from 'lucide-react'
 import type { AgentState, DoneMsgItem, ToolMap } from '../stores/agentStore'
 // PlanStep 从 shared/types 来（agentStore 不再导出它，误从那里 import 会 TS2305）
 import type { PlanStep } from '../../../shared/types'
@@ -32,6 +33,29 @@ export function stripContent(
   return '思考中…'
 }
 
+const COPY_RESET_MS = 200 // = --dur-base（spec §3.4 还原口径）
+
+/** 消息操作栏（M4 spec §3.4）：AI 定稿消息下方唯一真实可用钮。
+ *  只做复制（赞/踩/重生成无行为支撑，YAGNI）；成功后短暂切 Check 还原 */
+export function MsgActions({ content }: { content: string }) {
+  const [copied, setCopied] = useState(false)
+  const onCopy = (): void => {
+    void navigator.clipboard.writeText(content).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), COPY_RESET_MS)
+    })
+  }
+  return (
+    <div className="msg-actions">
+      <button className="icon-btn" aria-label="复制" title="复制" onClick={onCopy}>
+        {copied
+          ? <Check size={16} strokeWidth={1.75} />
+          : <Copy size={16} strokeWidth={1.75} />}
+      </button>
+    </div>
+  )
+}
+
 /** 定稿消息：user 气泡纯文本（历史重放），assistant 走 react-markdown。
  *  memo：每 delta 重渲染时跳过已定稿项的全量 markdown 重解析——定稿项
  *  引用在 applyEvent 不可变更新下稳定，浅比较即命中，成本只剩流式槽 */
@@ -50,6 +74,7 @@ const DoneMessage = memo(function DoneMessage({ item }: { item: DoneMsgItem }) {
       <div className="bubble md">
         <ReactMarkdown>{item.content}</ReactMarkdown>
       </div>
+      <MsgActions content={item.content} />
     </div>
   )
 })

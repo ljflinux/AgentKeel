@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createAgentStore } from '../stores/agentStore'
 import type { AgentState } from '../stores/agentStore'
 import { createSessionStore } from '../stores/sessionStore'
 import { TitleBar } from './TitleBar'
-import { ConversationView, stripContent } from './ConversationView'
+import { ConversationView, MsgActions, stripContent } from './ConversationView'
 import { ToolCard } from './ToolCard'
 import { PlanCard } from './PlanCard'
 import { ApprovalModal } from './ApprovalModal'
@@ -241,5 +241,33 @@ describe('ConversationView', () => {
     expect(strips).toHaveLength(2)
     expect(strips[0].textContent).toContain('list_dir') // ① 工具卡优先
     expect(container.querySelectorAll('.thinking-hint')).toHaveLength(0)
+  })
+})
+
+describe('MsgActions 消息复制栏（M4 spec §3.4）', () => {
+  it('点击复制写入剪贴板并短暂切换 Check 图标后还原', async () => {
+    vi.useFakeTimers()
+    try {
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      // jsdom 31 的 navigator.clipboard 是原型上 getter-only 属性，
+      // Object.assign 赋值会抛 TypeError → 改用 defineProperty 在
+      // 实例上覆写（shadow 原型 getter，configurable 便于重定义）
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true
+      })
+      // 本文件无 afterEach(cleanup) 且 vitest 无 globals/setupFiles，
+      // RTL 自动清理不激活、上方用例的「复制」钮残留在 body——
+      // render 解构出的 getByRole 也绑 body（baseElement 兜底），必须
+      // 用 within(container) 圈定本组件，防撞残留钮
+      const { container } = render(<MsgActions content="hello world" />)
+      await fireEvent.click(within(container).getByRole('button', { name: '复制' }))
+      expect(writeText).toHaveBeenCalledWith('hello world')
+      expect(within(container).getByRole('button', { name: '复制' })).toBeTruthy() // aria 不变
+      act(() => { vi.advanceTimersByTime(200) }) // --dur-base 后还原（spec §3.4）
+      expect(container.querySelector('svg.lucide-copy')).toBeTruthy() // 已切回 Copy
+    } finally {
+      vi.useRealTimers() // 本文件其余用例走 userEvent，假定时器泄漏会误伤
+    }
   })
 })
