@@ -112,7 +112,14 @@ test('M2 多会话：A/B 互不串线（切换后各见各的对话）', async (
   await expect(nav.getByText('你好')).toBeVisible({ timeout: 15_000 })
 
   // 新建会话 B 并对话一轮
-  await page.getByRole('button', { name: '＋ 新会话' }).click()
+  await page.getByRole('button', { name: '新会话' }).click()
+  // 等新建会话落位再发消息：列表出现 B 行（标题暂为「新会话」）意味着
+  // createSession 回包 → setActive(B) → 列表补刷已全部完成；否则紧随的
+  // fill+Enter 会在 activeId 仍指向 A 时发出——Composer 按发送时的
+  // activeId 落会话（无切换中守卫），消息串进 A、B 恒为空态（实测踩中）
+  await expect(
+    nav.locator('.s-item', { hasText: '新会话' })
+  ).toBeVisible({ timeout: 15_000 })
   await page.getByRole('textbox').fill('消息B')
   await page.getByRole('textbox').press('Enter')
   await expect(
@@ -135,9 +142,9 @@ test('M2 多会话：A/B 互不串线（切换后各见各的对话）', async (
   await expect(feed.getByText('你好')).toHaveCount(0)
 })
 
-test('M3 菜单与技能页：⚓ 开菜单 → 技能与连接器替换中栏 → Esc 回对话', async () => {
+test('M3 菜单与技能页：开菜单 → 技能与连接器替换中栏 → Esc 回对话', async () => {
   if (!page) throw new Error('page 未初始化')
-  await page.getByText('⚓ AgentKeel ▾').click()
+  await page.getByRole('button', { name: 'AgentKeel 菜单' }).click()
   await expect(page.getByTestId('app-menu')).toBeVisible()
   // busy 已回落（上一条以「发送」键可见收尾），入口不置灰
   await page.getByRole('menuitem', { name: /技能与连接器/ }).click()
