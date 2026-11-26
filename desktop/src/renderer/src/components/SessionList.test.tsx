@@ -75,7 +75,7 @@ describe('SessionList', () => {
 })
 
 describe('SessionList 应用菜单（spec §3.1）', () => {
-  it('⚓ 开菜单：设置置灰；技能与连接器回调；关于开卡显版本', () => {
+  it('开菜单：设置置灰；技能与连接器回调；关于开卡显版本', () => {
     st.getState().setSessions({ sessions: [], active_id: '' })
     const onOpenSkills = vi.fn()
     mount(vi.fn(), vi.fn(), false, onOpenSkills)

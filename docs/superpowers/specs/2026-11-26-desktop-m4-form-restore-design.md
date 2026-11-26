@@ -260,6 +260,7 @@ src/renderer/src/
 | SessionList 左下触发钮 | `AgentKeel 菜单` |
 | Composer 发送 | `发送` |
 | Composer 停止（busy） | `停止` |
+| Composer 添加附件 | `添加附件` |
 | 消息复制 | `复制` |
 | 技能卡加号 | `添加` |
 
@@ -363,3 +364,20 @@ src/renderer/src/
 - Chunk 5（§6 + §7 收口）：窗口 chrome（buildWindowOptions + Menu + WindowChrome + 头部拆解）+ 测试收口 + 台账。
 
 依赖关系：Chunk 1 是全部后续的地基（token/文件结构）；Chunk 4 依赖 2/3 的组件落点；Chunk 5 独立性最强可最后收口。
+
+---
+
+## §10 批末台账（M4 执行收口，2026-11-26）
+
+**执行结果**：13 任务全关账（T1-T12 SDD 双评审 + T13 收口），vitest 24 文件/182 测试、typecheck、e2e 3/3（串行）、三守卫 9/9 全绿；`styles.css` 与退役 token（`--bg-card`/`--radius-bubble`）残留 grep 双零命中。§5.4 表随批补「Composer 添加附件」行（实现 aria 实名锚定）。
+
+**有意分歧两条**（实现保持现状、spec 暂不改文，后续批裁决）：
+
+1. 会话脏标记色保留 `--warn`（本节 §4.1 写 `--fg-tertiary`）——实现侧判定 warn 语义更准确，落色一致保留。
+2. `.skill-card` padding 用 `--space-4`（§4.4 写 `--space-5`，token 集无该档）——以 token 集实际档位为准。
+
+**工程备忘（批后候选，本批零改动）**：
+
+- **应用层**：send-during-createSession 竞态守卫（Composer 发送时若会话切换在途，消息按 sidecar 缺省 active_id 落错会话——e2e 已加等待规避，产品侧补守卫待批）；darwin 双缺口（devtools 加速键 Cmd+Opt+I 未注册、`Menu.setApplicationMenu(null)` 移除 Edit 角色致 Cmd+C/V 失效）；MsgActions `setTimeout` 卸载清理。
+- **测试层**：idle 态「停止」缺席断言；T4 border 守卫 tokenizer 加固 4 项（选择器续行误判/border-box 值级豁免/自定义属性豁免/sel 跨文件复位）；e2e 选择器加固候选（badge 文案锚 `.session-list` testid）；emoji 守卫 floor-only 局限（黑名单下限集为 spec 认可口径，未来可扩 emoji-range 正则+排版符号 allowlist）。
+- **文档层**：计划文档 clipboard mock 惯用法（jsdom 31 `navigator.clipboard` 需 `Object.defineProperty`，`Object.assign` 必抛）；`layout.css:5` 对 overlay 字面量位置的引用已随 T11 迁移过时（index.ts → windowOptions.ts）。

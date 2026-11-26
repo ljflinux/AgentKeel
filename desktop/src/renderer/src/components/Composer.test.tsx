@@ -63,7 +63,7 @@ describe('Composer', () => {
     expect(send.disabled).toBe(false)
   })
 
-  it('＋按钮 → pickFiles → chip 显示 basename；× 删除', async () => {
+  it('添加附件按钮 → pickFiles → chip 显示 basename；× 删除', async () => {
     vi.mocked(window.api.pickFiles).mockResolvedValue([
       'D:\\a\\b.py',
       '/tmp/note.md'
@@ -195,7 +195,7 @@ describe('Composer', () => {
     expect(screen.getByTestId('model-menu')).toBeTruthy()
   })
 
-  it('busy 时模式/模型触发钮禁用（弹层禁开），＋仍可用', async () => {
+  it('busy 时模式/模型触发钮禁用（弹层禁开），添加附件仍可用', async () => {
     const store = createAgentStore()
     store.setState({ busy: true })
     const user = userEvent.setup()
