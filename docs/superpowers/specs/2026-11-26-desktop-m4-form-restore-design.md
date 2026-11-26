@@ -81,7 +81,7 @@
 | `.preview pre` | `--bg-code` | 预览源码块=代码族；其描边并入 §2.4 白名单第 1 类（styles.css:285-293） |
 | `.html-frame` | `--bg-page`，去描边 | iframe 容器兜底底色（iframe 内容自带底色；styles.css:381-384） |
 
-映射表经 grep 核实为全量消费点（原 9 处 + 本轮补 `.preview pre`/`.html-frame` 2 处）；关联落点交叉引用：`.composer.hero-composer`→§3.1、`.popover`→§4.3、`.app-menu-btn`→§4.2。实现轮若发现表外消费点，**先补表再改码**。
+映射表经 grep 核实为全量消费点（原 9 行去 select + 补 `.preview pre`/`.html-frame` = 10 行）；关联落点交叉引用：`.composer.hero-composer`→§3.1、`.popover`→§4.3、`.app-menu-btn`→§4.2。实现轮若发现表外消费点，**先补表再改码**。
 
 ### 1.4 动效基础档（D4）
 
@@ -190,7 +190,7 @@ src/renderer/src/
 
 - `.app-menu` 弹层内 menuitem：行高 44（`padding: var(--space-3)`、flex、图标 18 + 文字 + `margin-left:auto` 右辅助信息）。
 - 右辅助信息：「关于」行右侧显示版本号（`APP_VERSION`，`--fg-tertiary`、font xs）；「设置」disabled 维持；「技能与连接器」busy 置灰逻辑维持。
-- 「⚓ AgentKeel ▾」触发钮：Anchor 图标（accent）+ 文字 + ChevronDown，ghost 样式。
+- 「⚓ AgentKeel ▾」触发钮：Anchor 图标（accent）+ 文字 + ChevronDown，ghost 样式；aria-anchor 见 §5.4（`AgentKeel 菜单`）。
 
 ### 4.3 弹层（双密度）
 
@@ -306,7 +306,7 @@ src/renderer/src/
 
 ### 7.1 增量预算
 
-- vitest **+10~15**：守卫迁移与新增（emoji 黑名单、border 白名单、滚动条规则、token 档值）、`buildWindowOptions` 三平台断言、消息复制行为、app-menu 右辅助信息断言。
+- vitest **+10~15**：守卫迁移与新增（emoji 黑名单、border 白名单、滚动条规则、token 档值）、`buildWindowOptions` 三平台断言、WindowChrome 挂载断言、消息复制行为、app-menu 右辅助信息断言。
 - pytest **0**；e2e **不加新**；现有 e2e **testid 全不动**，但以 emoji 文本/name 定位的断言按 §5.4 锚点更新（smoke.e2e ~115 `getByRole('button', { name: '＋ 新会话' })`→`{ name: '新会话' }`、:140 `getByText('⚓ AgentKeel ▾')`→`getByRole('button', { name: 'AgentKeel 菜单' })`——勿用裸 `getByText('AgentKeel')`，会与顶条品牌字标双匹配 strict-mode 失败、两处 `{ name: '发送' }` 维持）。
 - 组件测试更新点：SessionList（emoji→图标渲染断言）、Composer（工具栏结构/圆形发送钮/「发送」name 维持）、Popover（无边框+双密度 class）、SkillsPage（卡片 class/图标砖）、RightPanel（h4 去线后的标题结构）、ChatApp.test.tsx:665/681（`⚓ AgentKeel ▾` 文本断言）、components.test.tsx:206（`🔧 write_file` 前缀断言）、styles-guard（§1.5 两条 supersede 迁移）、**新增 WindowChrome 挂载断言**（品牌三件套渲染 + 版本号，最小 mount 测试）。
 
@@ -336,7 +336,7 @@ src/renderer/src/
 14. badge/chip：无描边、亮一档底色；
 15. about 卡：新皮（raised 底、r-card、无描边）。
 
-（ApprovalModal 新皮需触发审批流才能目视，不入固定清单——实现后 dev 手测抽查一次即可。）
+（ApprovalModal 新皮需触发审批流才能目视，busy 停止圆钮需发消息才可见——两件不入固定清单，实现后 dev 手测各抽查一次即可。）
 
 ---
 
