@@ -60,7 +60,7 @@ desktop/tests/
 - [ ] **Step 1: 安装依赖**
 
 Run: `cd desktop && pnpm add lucide-react`
-Expected: package.json dependencies 出现 `"lucide-react": "^0.x"`，安装无 peer 冲突告警（React 19 兼容）。
+Expected: package.json dependencies 出现 `"lucide-react": "^1.x"`（当前实装解析到 ^1.79.0；1.x 仍默认产出 `lucide lucide-<name>` 类名，后续 svg 类名断言不受影响），安装无 peer 冲突告警（React 19 兼容）。
 
 - [ ] **Step 2: 冒烟验证现有测试不受影响**
 
@@ -94,10 +94,11 @@ import { describe, expect, it } from 'vitest'
 
 // css 静态守卫（M4 spec §1.5 由 M3 styles-guard 迁移）：消费文件集
 // （base/layout/components）零 hex + 零 font-size px 字面量。tokens.css
-// 是字面量合法居所，不扫。守卫是文本层红线：注释命中同算违规。
+// 是字面量合法居所，不扫（但读它做档值锚点断言，spec §7.2 项 1）。
+// 守卫是文本层红线：注释命中同算违规。
 // supersede 记录（spec §1.5）：M3 的「.titlebar border-bottom / .composer
 // border-top 必须存在」分隔线守卫随 M4 去线化废止，由 border 白名单守卫
-// 替代（Task 4 落地）。
+// 替代（Task 4 落地）；M3 的 feed 渐隐 mask 断言迁到消费文件集保留。
 const REN = '../src/renderer/src'
 const CONSUMERS = ['base.css', 'layout.css', 'components.css']
 const read = (f: string): string =>
@@ -117,6 +118,29 @@ describe('css 消费文件静态守卫（M4 spec §1.5/§7.2）', () => {
     const css = CONSUMERS.map(read).join('\n')
     const hits = css.match(FS_PX) ?? []
     expect(hits, `发现字号字面量：${hits.join(', ')}`).toEqual([])
+  })
+
+  it('token 档值锚点（spec §1.1/§1.2/§1.4/§7.2 项 1：五档灰面/字号/圆角/动效/宽度）', () => {
+    const t = read('tokens.css')
+    expect(t).toContain('--bg-page: #141414')
+    expect(t).toContain('--bg-chrome: #1e1e1e')
+    expect(t).toContain('--bg-raised: #242424')
+    expect(t).toContain('--bg-active: #2c2c2c')
+    expect(t).toContain('--bg-strong: #383838')
+    expect(t).toContain('--bg-code: #1a1a1a')
+    expect(t).toContain('--font-size-md: 14px')
+    expect(t).toContain('--radius-card: 14px')
+    expect(t).toContain('--radius-hero: 24px')
+    expect(t).toContain('--dur-fast: 150ms')
+    expect(t).toContain('--dur-base: 200ms')
+    expect(t).toContain('--ease-standard: cubic-bezier(0.2, 0, 0, 1)')
+    expect(t).toContain('--width-session-list: 260px')
+    expect(t).toContain('--width-right-panel: 320px')
+  })
+
+  it('feed 底部渐隐 mask 保留（M3 §2.4 沿革，防误删）', () => {
+    const css = CONSUMERS.map(read).join('\n')
+    expect(css).toMatch(/\.feed\s*\{[^}]*mask-image:\s*linear-gradient/)
   })
 })
 ```
@@ -198,7 +222,7 @@ Expected: 仍 FAIL（消费文件未建——本任务只建 tokens，守卫红�
 
 ```bash
 git add desktop/src/renderer/src/tokens.css desktop/tests/styles-guard.test.ts
-git commit -m "feat(desktop): rewrite tokens.css to neutral-gray five-step palette" -m "M4 spec section 1: retire --bg-card/--radius-bubble (consumers rebind in task 3), add --bg-chrome/--bg-active/--bg-strong, fg-tertiary, scrollbar-thumb, dur/ease motion tokens, radius four-step, font five-step, space-7. Guard migrated to scan consumer css file set (supersedes M3 divider assertion, replacement lands in task 4).
+git commit -m "feat(desktop): rewrite tokens.css to neutral-gray five-step palette" -m "M4 spec section 1: retire --bg-card/--radius-bubble (consumers rebind in task 3), add --bg-chrome/--bg-active/--bg-strong, fg-tertiary, scrollbar-thumb, dur/ease motion tokens, radius four-step, font five-step, space-7. Guard migrated to scan consumer css file set (supersedes M3 divider assertion, replacement lands in task 4). Note for bisecting: styles-guard is intentionally red at this commit until task 3 creates the consumer css files - do not treat as a breakage.
 
 Co-Authored-By: Claude <noreply@anthropic.com>"
 ```
@@ -289,8 +313,7 @@ body { margin: 0; background: var(--bg-page); color: var(--fg-primary);
 }
 
 /* ── WindowChrome 顶条（spec §6.3）：drag 区 + 品牌锚点 + 版本号；
-   右上留白给 WCO 控制钮（内容禁入右上 ~150px）；零交互控件零 IPC；
-   Task 4 先落空壳占位，Task 12 换真组件 ── */
+   右上留白给 WCO 控制钮（内容禁入右上 ~150px）；零交互控件零 IPC ── */
 .window-chrome {
   height: 40px;
   background: var(--bg-chrome);
@@ -361,6 +384,9 @@ body { margin: 0; background: var(--bg-page); color: var(--fg-primary);
 /* ── 中栏 header（原 .titlebar 降级：去线去 brand，spec §2.3/§6.4）── */
 .titlebar { padding: var(--space-2) var(--space-4);
             display: flex; gap: 12px; align-items: center; }
+.session-title { color: var(--fg-secondary); font-size: var(--font-size-sm);
+                 min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                 white-space: nowrap; }
 .dot { width: 10px; height: 10px; border-radius: 50%;
        margin-left: auto; display: inline-block; }
 .dot.ok { background: var(--ok); }
@@ -760,6 +786,8 @@ Expected: 全 PASS（守卫转绿：文件集齐 + 消费文件零 hex/零字号
 Run: `cd desktop && pnpm test && pnpm run typecheck`
 Expected: 全绿。组件测试（jsdom）不依赖真 CSS，不受拆分影响；若 RightPanel/ChatApp 测试有断言 styles.css 内容的（不应有），就地改为行为断言。
 
+> 中间态说明（勿当 bug 追）：Task 3 落地后、Task 4 落地前，旧根 div 仍是 `app shell3` 复合类，与新 `.app` 两行 grid 短暂叠加，页面视觉破损但测试不受影响——Task 3/4 背靠背落地；Task 4 后、Task 5 前，旧 `.input-row` 无规则且 textarea 失去 `flex:1`，composer 按钮换行降级但功能完好——Task 5 落地即恢复；Task 4 后、Task 12 前，顶条处于无品牌字标空窗（brand 已去、WindowChrome 品牌区未挂），属预期瞬态——Task 12 落地即恢复。
+
 - [ ] **Step 7: Commit**
 
 ```bash
@@ -785,24 +813,28 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 ```ts
 /** border 白名单（spec §2.4，M3 分隔线守卫的替代规则）：全消费 css
  *  仅这四个选择器可持描边。谓词：声明含 border、非 border-radius、
- *  值非 none/0（复位与圆角不算描边——naive /border/ 行匹配会把全站
- *  圆角误判为违例） */
+ *  非 box-sizing（border-box 是盒模型关键字，不是描边）、值非 none/0
+ *  （复位与圆角不算描边——naive /border/ 行匹配会把全站圆角误判）。
+ *  块注释先剥离：components.css 的守卫说明注释本身含「border」字样 */
 const WHITELIST = new Set(['.modal pre', '.bubble.md pre', '.preview pre', '.sep'])
 
 function judge(sel: string, chunk: string, bad: string[]): void {
   for (const part of chunk.split(';')) {
     const d = part.trim()
     if (!d || !d.includes('border') || d.includes('border-radius')) continue
+    if (d.includes('box-sizing')) continue
     if (/:\s*(none|0)$/.test(d)) continue
     if (!WHITELIST.has(sel)) bad.push(`${sel} :: ${d}`)
   }
 }
 
-/** 逐行 tokenizer：处理同行「选择器{声明」、单行规则、@media 头 */
+/** 逐行 tokenizer：先剥块注释再处理同行「选择器{声明」、单行规则、
+ *  @media 头 */
 function borderViolations(text: string): string[] {
   const bad: string[] = []
   let sel = ''
-  for (const raw of text.split('\n')) {
+  const src = text.replace(/\/\*[\s\S]*?\*\//g, ' ')
+  for (const raw of src.split('\n')) {
     let line = raw.trim()
     if (line.startsWith('@media')) line = line.replace(/^[^{]+\{/, '').trim()
     while (line) {
@@ -889,7 +921,7 @@ export default function App() {
 - [ ] **Step 5: 全量测试**
 
 Run: `cd desktop && pnpm test && pnpm run typecheck`
-Expected: 全绿。ChatApp.test 若断言根元素类名 `app shell3` 则改断言 `shell3`；SidecarGate.test 不受影响（gate 结构未动）。
+Expected: 全绿。ChatApp.test 若断言根元素类名 `app shell3` 则改断言 `shell3`；SidecarGate.test 不受影响（gate 结构未动）。非 Windows dev 机上顶条是 40px 空条、无 OS 控件，属预期（spec §0 D3：darwin hiddenInset / linux 默认 frame 兜底），live 验收在 win32 上做。
 
 - [ ] **Step 6: Commit**
 
@@ -1002,7 +1034,7 @@ import { ArrowUp, ChevronDown, Plus, Square } from 'lucide-react'
               })
             }
           >
-            <Square size={16} strokeWidth={1.75} />
+            <Square size={18} strokeWidth={1.75} />
           </button>
         ) : (
           <button
@@ -1020,7 +1052,7 @@ import { ArrowUp, ChevronDown, Plus, Square } from 'lucide-react'
   )
 ```
 
-要点：①上行 textarea（透明无边框已由 CSS 承接）；②att-row 仅在有附件时渲染（无附件零占位）；③＋ 钮移入工具栏（plus-menu testid 不动）；④模式/模型钮加 ChevronDown；⑤发送/停止变圆形 aria 钮——**可访问名「发送」「停止」维持**（Composer.test 与 e2e 的 `{ name: '发送' }` 定位不受影响）。
+要点：①上行 textarea（透明无边框已由 CSS 承接）；②att-row 仅在有附件时渲染（无附件零占位）；③＋ 钮移入工具栏（plus-menu testid 不动）；④模式/模型钮加 ChevronDown；⑤发送/停止变圆形 aria 钮——**可访问名「发送」「停止」维持**（Composer.test 与 e2e 的 `{ name: '发送' }` 定位不受影响）。「添加附件」是 §5.4 原则（icon-only 必带 aria-label）派生的计划级锚点——批末台账把该行补进 spec §5.4 表保持权威一致。
 
 - [ ] **Step 2: 适配 Composer.test**
 
@@ -1030,7 +1062,7 @@ Expected: 可能红在 ①以文本「＋」定位 add 钮的断言（改 `getBy
 - [ ] **Step 3: 全量测试**
 
 Run: `cd desktop && pnpm test`
-Expected: 除 Composer 外如有 ChatApp.test 红在「＋」定位，同法修。
+Expected: 全绿（实测 ChatApp.test 无「＋」定位；其 ⚓ 触发钮文本断言由 Task 7 负责适配）。
 
 - [ ] **Step 4: Commit**
 
@@ -1057,21 +1089,27 @@ import { MsgActions } from './ConversationView'
 describe('MsgActions 消息复制栏（M4 spec §3.4）', () => {
   it('点击复制写入剪贴板并短暂切换 Check 图标后还原', async () => {
     vi.useFakeTimers()
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.assign(navigator, { clipboard: { writeText } })
-    const { container } = render(<MsgActions content="hello world" />)
-    const btn = getByRole(container, 'button', { name: '复制' })
-    await fireEvent.click(btn)
-    expect(writeText).toHaveBeenCalledWith('hello world')
-    expect(getByRole(container, 'button', { name: '复制' })).toBeTruthy() // aria 不变
-    act(() => { vi.advanceTimersByTime(250) })
-    expect(container.querySelector('svg')).toBeTruthy() // 图标切回 Copy
-    vi.useRealTimers()
+    try {
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      Object.assign(navigator, { clipboard: { writeText } })
+      // 本文件无 afterEach(cleanup) 且 vitest 无 globals/setupFiles，
+      // RTL 自动清理不激活、上方用例的「复制」钮残留在 body——
+      // render 解构出的 getByRole 也绑 body（baseElement 兜底），必须
+      // 用 within(container) 圈定本组件，防撞残留钮
+      const { container } = render(<MsgActions content="hello world" />)
+      await fireEvent.click(within(container).getByRole('button', { name: '复制' }))
+      expect(writeText).toHaveBeenCalledWith('hello world')
+      expect(within(container).getByRole('button', { name: '复制' })).toBeTruthy() // aria 不变
+      act(() => { vi.advanceTimersByTime(200) }) // --dur-base 后还原（spec §3.4）
+      expect(container.querySelector('svg.lucide-copy')).toBeTruthy() // 已切回 Copy
+    } finally {
+      vi.useRealTimers() // 本文件其余用例走 userEvent，假定时器泄漏会误伤
+    }
   })
 })
 ```
 
-（该文件现有 import 风格可能是 `@testing-library/react` 的解构——按文件现有惯用法取 `render/fireEvent/act`；断言核心是 writeText 调用与还原定时器。）
+（import 与该文件既有 `./ConversationView` 导入行合并或并列均可；`fireEvent/render/screen` 已在，`within` 与 `act` 需新增，统一从 `@testing-library/react` 导入——与 Composer.test.tsx/ChatApp.test.tsx 同惯用法；jsdom 无 `navigator.clipboard`，`Object.assign` mock 全文件独占无冲突。`.then` 里的 `setCopied` 在 act 外触发属无害告警，勿据此改断言读 copied 态 DOM。`svg.lucide-copy` 依赖 lucide-react 默认类名 `lucide lucide-copy`（Check 为 `lucide-check`）——裸 `svg` 断言无法区分图标，此断言才真正校验「还原」行为。）
 
 Run: `cd desktop && pnpm vitest run src/renderer/src/components/components.test.tsx`
 Expected: FAIL（MsgActions 未导出）。
@@ -1081,7 +1119,7 @@ Expected: FAIL（MsgActions 未导出）。
 `ConversationView.tsx`：import 区追加 `import { Check, Copy } from 'lucide-react'`；在 DoneMessage 定义前新增：
 
 ```tsx
-const COPY_RESET_MS = 250
+const COPY_RESET_MS = 200 // = --dur-base（spec §3.4 还原口径）
 
 /** 消息操作栏（M4 spec §3.4）：AI 定稿消息下方唯一真实可用钮。
  *  只做复制（赞/踩/重生成无行为支撑，YAGNI）；成功后短暂切 Check 还原 */
@@ -1130,7 +1168,7 @@ Expected: 全绿。
 
 ```bash
 git add desktop/src/renderer/src/components/ConversationView.tsx desktop/src/renderer/src/components/components.test.tsx
-git commit -m "feat(desktop): message actions with real copy button" -m "M4 spec section 3.4: assistant finalized messages get a single copy action (clipboard write, brief Check swap then revert at 250ms). Streaming slots and user bubbles carry no actions; thumbs/regenerate omitted per YAGNI (no backing behavior).
+git commit -m "feat(desktop): message actions with real copy button" -m "M4 spec section 3.4: assistant finalized messages get a single copy action (clipboard write, brief Check swap then revert after --dur-base (200ms)). Streaming slots and user bubbles carry no actions; thumbs/regenerate omitted per YAGNI (no backing behavior).
 
 Co-Authored-By: Claude <noreply@anthropic.com>"
 ```
@@ -1144,6 +1182,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 **Files:**
 - Modify: `desktop/src/renderer/src/components/SessionList.tsx`
 - Modify: `desktop/src/renderer/src/components/SessionList.test.tsx`（受影响断言）
+- Modify: `desktop/src/renderer/src/components/ChatApp.test.tsx`（:665/:681 触发钮文本定位，spec §7.1 点名）
 
 - [ ] **Step 1: 重构 SessionList**
 
@@ -1210,19 +1249,22 @@ about-card（76-80 行）：
 </div>
 ```
 
-要点：aria 锚点 = spec §5.4 表（`新会话`/`AgentKeel 菜单`）；菜单项文本（设置/技能与连接器/关于）不变——e2e `has-text("技能与连接器")` 定位不破；APP_VERSION 已在 import（6 行）。
+要点：aria 锚点 = spec §5.4 表（`新会话`/`AgentKeel 菜单`）；菜单项文本（设置/技能与连接器/关于）不变——e2e `has-text("技能与连接器")` 定位不破；APP_VERSION 已在 import（6 行）。关于行加 menu-extra 版本辅助后可访问名变为「关于 {APP_VERSION}」——现有正则定位 `/关于/` 不受影响，未来勿对该行用精确名定位。
 
 - [ ] **Step 2: 适配 SessionList.test**
 
 Run: `cd desktop && pnpm vitest run src/renderer/src/components/SessionList.test.tsx`
 Expected: 红點在以 `＋ 新会话`/`⚓ AgentKeel ▾` 文本定位的断言 → 改 `getByRole('button', { name: '新会话' })` / `getByRole('button', { name: 'AgentKeel 菜单' })`；菜单项文本断言应仍绿。
 
+另 `ChatApp.test.tsx:665` 与 `:681` 以 `getByText('⚓ AgentKeel ▾')` 点击触发钮——两处同改为 `getByRole('button', { name: 'AgentKeel 菜单' })`（spec §7.1 点名的组件测试更新点，归本任务）。
+
 - [ ] **Step 3: 全量 + Commit**
 
 Run: `cd desktop && pnpm test`
+Expected: 全绿（SessionList.test 与 ChatApp.test 均已在 Step 2 适配）。
 
 ```bash
-git add desktop/src/renderer/src/components/SessionList.tsx desktop/src/renderer/src/components/SessionList.test.tsx
+git add desktop/src/renderer/src/components/SessionList.tsx desktop/src/renderer/src/components/SessionList.test.tsx desktop/src/renderer/src/components/ChatApp.test.tsx
 git commit -m "feat(desktop): session list reskin with lucide icons and 44-density app menu" -m "M4 spec sections 4.1/4.2/5.4: ghost new-session button with Plus, anchor trigger with chevron (aria-label AgentKeel 菜单), menu items with icons and version info on the About row, about-card with anchor glyph. Text labels unchanged so has-text locators keep working.
 
 Co-Authored-By: Claude <noreply@anthropic.com>"
@@ -1264,7 +1306,7 @@ skills tab 卡片渲染（44-54 行区间）：
       </div>
       <div className="skill-desc">{s.desc}</div>
     </div>
-    <button className="skill-add" aria-label={`添加 ${s.name}`}>
+    <button className="skill-add" aria-label="添加">
       <Plus size={18} strokeWidth={1.75} />
     </button>
   </div>
@@ -1285,12 +1327,12 @@ connectors 空态卡（56-60 行区间）——连接器分区 warn 砖、无加
 </div>
 ```
 
-要点：`tone` 值（ok/warn/accent）= CSS `.skill-icon.ok/.warn/.accent` 类名，分区固定映射（spec §4.4，复用语义色不新增 token）；testid 冻结不动。
+要点：`tone` 值（ok/warn/accent）= CSS `.skill-icon.ok/.warn/.accent` 类名，分区固定映射（spec §4.4，复用语义色不新增 token）；加号钮 aria 锚点按 §5.4 钉为「添加」（三卡同名，当前无定位消费方——未来出现消费方时必须 `getAllByRole` 或按卡片 scope 定位，精确名 `getByRole` 会 strict-mode 撞多元素）；testid 冻结不动。
 
 - [ ] **Step 2: 适配 SkillsPage.test + 全量**
 
 Run: `cd desktop && pnpm vitest run src/renderer/src/components/SkillsPage.test.tsx && pnpm test`
-Expected: 文本断言（卡名/tag/描述/testid）应仍绿；如断言卡片 DOM 结构则适配新层级。
+Expected: 文本断言（卡名/tag/描述/testid）应仍绿；如断言卡片 DOM 结构则适配新层级（SkillsPage.test.tsx 大概率零改动——Files 标 Modify 以防万一）。
 
 - [ ] **Step 3: Commit**
 
@@ -1310,8 +1352,9 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
 **Files:**
 - Modify: `desktop/src/renderer/src/components/ApprovalModal.tsx`（🔒→Lock）
 - Modify: `desktop/src/renderer/src/components/ToolCard.tsx`（🔧→Wrench）
-- Modify: `desktop/src/renderer/src/components/ConversationView.tsx`（stripContent 去 🔧 前缀）
-- Modify: `desktop/src/renderer/src/events/applyEvent.test.ts`、`src/renderer/src/components/components.test.tsx`、相关单测断言（跟随实现）
+- Modify: `desktop/src/renderer/src/components/ConversationView.tsx`（stripContent 去 🔧 前缀 + 注释清理；落地时 🔧 注释在 :15 附近——Task 6 加 lucide import 后原 :14 顺移一行）
+- Modify: `desktop/src/renderer/src/components/Composer.tsx`（JSDoc ＋ 残留清理；落地时在 :22/:24 附近——Task 5 加 lucide import 后原 :21/:23 各顺移一行）
+- Modify: `desktop/src/renderer/src/components/components.test.tsx`（stripContent 断言去 🔧）
 - Create: `desktop/tests/emoji-guard.test.ts`
 
 - [ ] **Step 1: 先落守卫（TDD 红）**
@@ -1357,7 +1400,7 @@ describe('emoji 黑名单守卫（spec §5.3）', () => {
 ```
 
 Run: `cd desktop && pnpm vitest run tests/emoji-guard.test.ts`
-Expected: FAIL，命中清单应覆盖：ApprovalModal.tsx（🔒）、ToolCard.tsx（🔧×2）、ConversationView.tsx（🔧）、SessionList.tsx（＋/⚓/⚙/🧩/ℹ——Task 7 已清）/Composer.tsx（＋——Task 5 已清）。残留即 Task 9 处理对象。
+Expected: FAIL，命中清单应覆盖：ApprovalModal.tsx（🔒）、ToolCard.tsx（🔧，源码 2 处）、ConversationView.tsx（注释 🔧 + 源码 🔧 各 1 处，:15/:29 附近——Task 6 加 import 后顺移）、Composer.tsx（注释 ＋×2，:22/:24 附近——Task 5 只换了 JSX，JSDoc 残留归本任务）。（前置假设：Task 5/7 已清 Composer JSX 与 SessionList 层的 emoji——若单独跑本守卫于全批之前，命中清单会多出那几处，属正常。）残留即本任务处理对象。
 
 - [ ] **Step 2: ApprovalModal 🔒→Lock**
 
@@ -1394,9 +1437,11 @@ summary 改图标+文本结构（CSS `.tool summary` 已是 flex）：
       </summary>
 ```
 
-components.test.tsx:206 的 `'🔧 write_file'` 断言改为 `getByText('write_file')`（文本节点仍在 summary 内）。
+（snippet 只示意 summary 行的改法——`data-kind="tool"`、`open={!running && tool.ok === false}`、`.body`/`.args`/`.res` 渲染等其余部分原样保留，不做整块替换。）
 
-- [ ] **Step 4: stripContent 去 🔧 前缀**
+components.test.tsx 的 stripContent 纯函数断言（该 describe 无渲染，`s` 是字符串）同步去前缀：:206 `expect(s).toContain('🔧 write_file')` → `toContain('write_file')`；:225 `expect(s).toBe('🔧 write_file {}')` → `toBe('write_file {}')`；:201 用例标题里的 🔧 一并去掉。DOM 层用例（:229-243）只断言 `list_dir`，无需改。
+
+- [ ] **Step 4: stripContent 去 🔧 前缀 + 注释残留清理**
 
 `ConversationView.tsx` 的 stripContent（思考条是纯文本槽，图标进不去——去前缀是最小改）：
 
@@ -1406,6 +1451,8 @@ components.test.tsx:206 的 `'🔧 write_file'` 断言改为 `getByText('write_f
 
 （`▶ 步骤名` 的 ▶ 是排版符号不在黑名单，保留。）stripContent 相关单测断言同步去 🔧。
 
+守卫是裸文本扫描、注释同算违规——注释里的黑名单字样一并清：`ConversationView.tsx`（Task 6 后 :15 附近）JSDoc 的「🔧 name 参数摘要」改为「工具卡 name 参数摘要」；`Composer.tsx`（Task 5 后 :22/:24 附近）JSDoc 的两处「＋」改为「加号钮」。applyEvent.test.ts 的 ❌ fixture 不动（spec §5.3 范围排除）。
+
 - [ ] **Step 5: 守卫转绿 + 全量**
 
 Run: `cd desktop && pnpm vitest run tests/emoji-guard.test.ts && pnpm test`
@@ -1414,7 +1461,7 @@ Expected: 守卫 PASS；全量绿（若 ChatApp.test/components.test 残留 emoj
 - [ ] **Step 6: Commit**
 
 ```bash
-git add desktop/src/renderer/src/components/ApprovalModal.tsx desktop/src/renderer/src/components/ToolCard.tsx desktop/src/renderer/src/components/ConversationView.tsx desktop/tests/emoji-guard.test.ts
+git add desktop/src/renderer/src/components/ApprovalModal.tsx desktop/src/renderer/src/components/ToolCard.tsx desktop/src/renderer/src/components/ConversationView.tsx desktop/src/renderer/src/components/Composer.tsx desktop/src/renderer/src/components/components.test.tsx desktop/tests/emoji-guard.test.ts
 git commit -m "feat(desktop): purge blacklist emojis, add emoji guard test" -m "M4 spec sections 5.2/5.3: approval modal lock icon, tool cards wrench icon, thinking strip drops the wrench text prefix (pure-text slot). Guard scans renderer sources excluding *.test.* and applyEvent.ts (timeline content layer out of scope); blacklist floor per spec, typographic symbols explicitly out of scope.
 
 Co-Authored-By: Claude <noreply@anthropic.com>"
@@ -1598,6 +1645,7 @@ Menu.setApplicationMenu(null)
 - [ ] **Step 4: 全量 + Commit**
 
 Run: `cd desktop && pnpm test && pnpm run typecheck`
+Expected: 全绿（窗口选项来源变化不影响主进程/渲染进程任何现有测试）。
 
 ```bash
 git add desktop/src/main/windowOptions.ts desktop/src/main/windowOptions.test.ts desktop/src/main/index.ts
@@ -1664,11 +1712,12 @@ Expected: PASS。
 
 - [ ] **Step 3: App.tsx 挂载**
 
-App.tsx：追加 `import { WindowChrome } from './components/WindowChrome'`；`<div className="window-chrome" />` 占位行替换为 `<WindowChrome />`（注释「Task 12 换真组件」随之删除）。
+App.tsx：追加 `import { WindowChrome } from './components/WindowChrome'`；`<div className="window-chrome" />` 占位行替换为 `<WindowChrome />`（exact-match 编辑以该占位行为 old_string 锚点）；同时把 App.tsx grid 注释里的「Task 12 前 / 空壳占位」字样更新为「WindowChrome，spec §6.3」。
 
 - [ ] **Step 4: 全量 + Commit**
 
 Run: `cd desktop && pnpm test && pnpm run typecheck`
+Expected: 全绿（WindowChrome mount 测试通过；组件测试不受顶条挂载影响）。
 
 ```bash
 git add desktop/src/renderer/src/components/WindowChrome.tsx desktop/src/renderer/src/components/WindowChrome.test.tsx desktop/src/renderer/src/App.tsx
@@ -1691,22 +1740,25 @@ Expected: 全绿。e2e 必须串行（红线 6）；任何红先修实现/断言
 - [ ] **Step 2: 守卫验收门确认**
 
 Run: `cd desktop && pnpm vitest run tests/styles-guard.test.ts tests/css-files.test.ts tests/emoji-guard.test.ts`
-Expected: 三守卫文件全绿（token 值/hex/字号/border 白名单/滚动条/文件集/导入序/emoji 黑名单八类断言齐活）。
+Expected: 三守卫文件全绿（token 档值/hex/字号/border 白名单/滚动条/feed mask/文件集/导入序/emoji 黑名单九类断言齐活）。
 
 - [ ] **Step 3: 残留 grep 查漏**
 
-Run: `cd desktop && grep -rn "styles.css" src/ tests/ --include="*.ts" --include="*.tsx" | grep -v node_modules; grep -rn "bg-card\|radius-bubble" src/renderer/src/`
-Expected: 零命中（styles.css 引用清零、退役 token 零残留）。
+Run: `cd desktop && grep -rn "styles.css" src/; grep -rn "var(--bg-card)\|var(--radius-bubble)" src/renderer/src/`
+Expected: 双零命中。styles.css 只允许残留在 tests/css-files.test.ts 的退役断言与注释里（故只扫 src/）；`var(--bg-card)`/`var(--radius-bubble)` 消费点为零——tokens.css 注释里的「已退役」字样不算消费，勿为凑零去改守卫或注释。
 
 - [ ] **Step 4: live 验收清单交接（用户执行，批末交）**
 
-向用户交付 spec §7.3 的 15 项 live 清单（顶条一体/无英文菜单/snap 悬浮、composer 悬浮卡片、三栏无竖线两档材质、弹层双密度、会话通栏亮条、技能卡图标砖、4px 滚动条、无黑名单 emoji、五档字号、devtools 快捷键、顶条品牌区、复制钮、右栏分区标题、badge/chip/about 卡新皮）+ 两件 dev 抽查项（ApprovalModal 新皮需触发审批流、busy 停止圆钮需发消息）。
+向用户交付 spec §7.3 的 15 项 live 清单（顶条一体含拖拽与右上三钮/无英文菜单/snap 悬浮、composer 悬浮卡片、三栏无竖线两档材质、弹层双密度、会话通栏亮条、技能卡图标砖、4px 滚动条、无黑名单 emoji、五档字号、devtools 快捷键、顶条品牌区、复制钮、右栏分区标题、badge/chip 无描边亮一档、about 卡新皮）+ 两件 dev 抽查项（ApprovalModal 新皮需触发审批流、busy 停止圆钮需发消息）。判定口径注：「同屏无第二处品牌字标」以窗口顶条为唯一品牌落位；左下角触发钮的 AgentKeel 字标是 spec §4.2 保留的控件文案，不算第二品牌区。
 
-- [ ] **Step 5: 台账 commit（如有收尾修整）**
+- [ ] **Step 5: 台账 commit（如有收尾修整；无则跳过本步）**
+
+如前序任务产生了计划级锚点补充（如 Task 5 的「添加附件」），把对应行补进 spec §5.4 锚点表并随台账入库。台账另记两条有意分歧（实现保持现状、spec 暂不改文，后续批裁决）：①会话脏标记色保留 `--warn`（spec §4.1 写 `--fg-tertiary`）；②`.skill-card` padding 用 `--space-4`（spec §4.4 写 `--space-5`，token 集无该档）。
 
 ```bash
-git add <显式文件清单>
-git commit -m "chore(desktop): M4 batch closing touches" -m "Final sweep per plan task 13: full vitest/typecheck/e2e green, all eight guard assertions verified, zero residual references to styles.css or retired tokens. Live acceptance checklist handed to user per spec section 7.3.
+# 逐一点名其余收尾文件追加到 git add（禁 git add -A）
+git add docs/superpowers/specs/2026-11-26-desktop-m4-form-restore-design.md
+git commit -m "chore(desktop): M4 batch closing touches" -m "Final sweep per plan task 13: full vitest/typecheck/e2e green, all nine guard assertion categories verified, zero residual references to styles.css or retired tokens. Spec section 5.4 gains the plan-supplied anchor rows; live acceptance checklist handed to user per spec section 7.3.
 
 Co-Authored-By: Claude <noreply@anthropic.com>"
 ```
