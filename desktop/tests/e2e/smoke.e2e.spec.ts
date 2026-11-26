@@ -115,8 +115,9 @@ test('M2 多会话：A/B 互不串线（切换后各见各的对话）', async (
   await page.getByRole('button', { name: '新会话' }).click()
   // 等新建会话落位再发消息：列表出现 B 行（标题暂为「新会话」）意味着
   // createSession 回包 → setActive(B) → 列表补刷已全部完成；否则紧随的
-  // fill+Enter 会在 activeId 仍指向 A 时发出——Composer 按发送时的
-  // activeId 落会话（无切换中守卫），消息串进 A、B 恒为空态（实测踩中）
+  // fill+Enter 会在活跃仍是 A 时发出——POST /api/turn 只带 message，
+  // sidecar 缺省按自身 active_id 落库（webserver.py:465，渲染层无切换中
+  // 守卫），createSession 回包前活跃仍是 A，消息串进 A、B 恒为空态（实测踩中）
   await expect(
     nav.locator('.s-item', { hasText: '新会话' })
   ).toBeVisible({ timeout: 15_000 })
