@@ -1,0 +1,17 @@
+import { Anchor } from 'lucide-react'
+import { APP_VERSION } from '../version'
+
+/** 窗口 chrome 顶条（M4 spec §6.3）：drag 区 + 品牌锚点 + 版本号。
+ *  品牌唯一落位在此（SessionList 不再设品牌区，防双品牌同屏）；
+ *  右上留白给 WCO 控制钮（内容禁入右上 ~150px）；零交互控件零 IPC——
+ *  窗口控制全归 OS overlay（spec §6.5）。图标色走 CSS currentColor
+ *  （lucide 默认 stroke=currentColor，var() 不能进 SVG 属性） */
+export function WindowChrome() {
+  return (
+    <header className="window-chrome">
+      <Anchor size={16} strokeWidth={1.75} aria-hidden />
+      <span className="brand-name">AgentKeel</span>
+      <span className="brand-version">{APP_VERSION}</span>
+    </header>
+  )
+}
