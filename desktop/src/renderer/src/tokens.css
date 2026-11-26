@@ -1,42 +1,58 @@
-/* 设计基准 tokens（spec §10：M2 首任务提炼；M3 精装一律消费本文件，
-   不得散写魔法值。基准来源 WorkBuddy-UI/ 截图；M3 定档见
-   docs/superpowers/specs/2026-11-25-desktop-m3-polish-design.md §1） */
+/* 设计基准 tokens（M4 形态还原 spec §1：中性灰五档；基准来源
+   WorkBuddy-UI/pre-diagnosis.md 双侧像素实测）。消费规则不变：拆分后的
+   base/layout/components 一律消费本文件，不得散写魔法值；字面量合法
+   居所=本文件（styles-guard hex/字号守卫只扫消费文件） */
 :root {
-  /* 色板：背景四层 */
-  --bg-page: #0d0e10;
-  --bg-raised: #15171a;
-  --bg-card: #1b1e22;
-  --bg-code: #0b0b0d;
-  /* 前景两级 */
-  --fg-primary: #e4e4e8;
-  --fg-secondary: #8a8f98;
-  /* 强调与语义 */
+  /* 表面五档（纯中性灰 R=G=B，spec §1.1；--bg-card 已退役，消费点改绑） */
+  --bg-page: #141414;
+  --bg-chrome: #1e1e1e;
+  --bg-raised: #242424;
+  --bg-active: #2c2c2c;
+  /* 预留档：本批无消费点，token 守卫不断言消费（spec §1.1） */
+  --bg-strong: #383838;
+  --bg-code: #1a1a1a;
+  /* 前景三级 */
+  --fg-primary: #e4e4e4;
+  --fg-secondary: #8a8a8a;
+  --fg-tertiary: #707070;
+  /* 强调与语义（彩色语义 M3 全保留） */
   --accent: #35c5d4;
   --ok: #57b26a;
   --warn: #e2b93b;
   --bad: #e26d5a;
-  --border: #2a2e33;
-  /* 主按钮基调（近白底深字，WorkBuddy 基准第 8 条） */
-  --btn-primary-bg: #f2f3f5;
-  --btn-primary-fg: #0b0b0d;
-  /* 悬浮层统一 */
-  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.5);
+  /* 描边唯一合法色（仅 border 白名单可用，spec §2.4） */
+  --border: #2a2a2a;
+  /* 主按钮基调（近白底深字，WB 分享钮规格） */
+  --btn-primary-bg: #f2f2f2;
+  --btn-primary-fg: #141414;
+  /* 悬浮层与滚动条 */
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.4);
   --overlay-mask: rgba(0, 0, 0, 0.6);
-  /* 字体层级 */
-  --font-size-lg: 16px;
-  --font-size-md: 13px;
-  --font-size-sm: 12px;
-  /* 间距基数（4 的倍数） */
+  --scrollbar-thumb: #343434;
+  /* 字体五档（md 即 base；body 14/1.65，spec §1.2） */
+  --font-size-xs: 12px;
+  --font-size-sm: 13px;
+  --font-size-md: 14px;
+  --font-size-lg: 17px;
+  --font-size-xl: 21px;
+  /* 间距节奏（WB 8/12/16/24/48；编号沿用现有缺口：无 space-5） */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-6: 24px;
-  /* 圆角三档 */
-  --radius-bubble: 12px;
-  --radius-card: 12px;
-  --radius-control: 8px;
-  /* 布局基准（spec §5.1 已定） */
-  --width-session-list: 240px;
-  --width-right-panel: 300px;
+  --space-7: 48px;
+  /* 圆角四级（WB 4/8/14/24；--radius-bubble 退役并入 card，spec §1.2） */
+  --radius-chip: 4px;
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-hero: 24px;
+  /* 动效基础档（spec §1.4，决策 D4） */
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* 布局（spec §1.2：WB 280/360@1535 实测窗按 1200 默认窗比例收敛；
+     1100px 隐藏断点不动，防 e2e 破坏） */
+  --width-session-list: 260px;
+  --width-right-panel: 320px;
 }
