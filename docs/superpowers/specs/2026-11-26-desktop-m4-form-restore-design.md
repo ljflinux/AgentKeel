@@ -118,7 +118,7 @@ src/renderer/src/
 - `.chat-col`：删除 `border-left`/`border-right`；`background: var(--bg-page)`。
 - `.session-list`：`background: var(--bg-chrome)`。
 - `.right-panel`：`background: var(--bg-chrome)`。
-- **标记拆分**：现 ChatApp.tsx:245 为单复合 div `<div className="app shell3">`——两套 grid 不能共存一元素，拆两层：外层 `<div className="app">` 两行 grid（`grid-template-rows: 40px minmax(0, 1fr)`），第 1 行 WindowChrome 顶条（§6.3）、第 2 行 `<div className="shell3">`（原三栏 grid 原样保留）。
+- **标记拆分**：现 ChatApp.tsx:245 为单复合 div `<div className="app shell3">`——两套 grid 不能共存一元素，拆两层：外层 `<div className="app">` 两行 grid（`grid-template-rows: 40px minmax(0, 1fr)`），第 1 行 WindowChrome 顶条（§6.3）、第 2 行 `<div className="shell3">`（原三栏 grid 原样保留）。**`.shell3` 的 `height: 100vh`（styles.css:159）随之删除**——外层 `minmax(0, 1fr)` 行 + stretch 接管高度（不改则溢出轨道 40px → 文档滚动、composer 被裁，即 styles.css shell3 注释记载的 M2 live 缺陷类）。
 - **挂载点与 SidecarGate**：WindowChrome 由 **App.tsx 在 gate 外层**挂载（App.tsx 现为 gate→ChatApp 包裹，`.gate` 高 100vh——若挂 ChatApp 内则 sidecar 引导期无顶条无拖拽区；挂 App.tsx gate 外则引导期也保有顶条）。`.gate` 高度相应改 `calc(100vh - 40px)`。
 
 ### 2.3 标题与分隔的去线化
@@ -134,7 +134,7 @@ src/renderer/src/
 1. 代码块：`.modal pre`、markdown `.md pre`/`.md code`、`.preview pre` —— `1px solid var(--border)`；
 2. 弹层语义分隔 `.sep` —— `1px solid var(--border)`（工具类，本批可不消费但类要存在）。
 
-其余一律删（chips/tabs/skill-card/plan-card/tool/add/textarea/select 等现有描边全部清除）。**静态守卫测试**：解析四个 css 文件，断言含 `border` 的声明行全部命中白名单选择器集。
+其余一律删（chips/tabs/skill-card/plan-card/tool/add/textarea/select 等现有描边全部清除）。**静态守卫测试**：解析四个 css 文件，断言描边类声明行全部命中白名单选择器集。守卫谓词明确：`border-radius` 与 `border: none/0` 复位声明**不算描边**，不参与匹配（naive `/border/` 行匹配会把全站圆角误判为违例）。
 
 ### 2.5 滚动条（base.css）
 
@@ -236,7 +236,8 @@ src/renderer/src/
 | Composer 发送 | 现文本/箭头钮 | `ArrowUp` 圆钮（§3.2） |
 | Composer 模式/模型 | 纯文字 | 文字 + `ChevronDown` |
 | 消息操作栏 | （新组件） | `Copy` / `Check`（§3.4） |
-| ApprovalModal 锁定标识 | `🔒` | `Lock` |
+| ApprovalModal 锁定标识 | `🔒` | `Lock`（其 header 的 🔒 文本断言随替换更新） |
+| Composer 停止（busy） | 现文本「停止」 | `Square` 圆钮（§3.2） |
 | ToolCard / ConversationView 工具名前缀 | `🔧` | `Wrench`（components.test.tsx:206 `'🔧 write_file'` 断言随替换更新） |
 
 实现期任务须先 `grep` 全量盘点 emoji 字面量（含 ApprovalModal/ToolCard/ConversationView/ChatApp），以盘点结果为准补表。
@@ -247,7 +248,7 @@ src/renderer/src/
 
 **口径界定**：黑名单 = 表情图形类 emoji（Unicode Emoji 区段）当 UI chrome/图标用；排版符号（`● × ↑ ↓ ← ▶ ☑ ◻` 等符号区段文本字形，PlanCard/脏标/跳转浮标在用）**不在本批范围**（守卫不扫、UI 不换）。live 验收第 8 条按此口径 = 「无黑名单 emoji」。
 
-**范围排除**：`applyEvent.ts:144,147` 将 `❌ ${reason}` 写入**时间线消息正文**——属内容层非 UI chrome，本批不动（§0「无业务逻辑改动」架构线保持），applyEvent.test.ts:97 fixture 不变；守卫扫描排除该文件。
+**范围排除**：`applyEvent.ts:144,147` 将 `❌ ${reason}` 写入**时间线消息正文**——属内容层非 UI chrome，本批不动（§0「无业务逻辑改动」架构线保持），applyEvent.test.ts:97 fixture 不变；守卫扫描排除该文件及一切 `*.test.*`（fixture 文件不在扫描范围）。
 
 ### 5.4 图标钮无障碍锚点（新增义务）
 
@@ -306,8 +307,8 @@ src/renderer/src/
 ### 7.1 增量预算
 
 - vitest **+10~15**：守卫迁移与新增（emoji 黑名单、border 白名单、滚动条规则、token 档值）、`buildWindowOptions` 三平台断言、消息复制行为、app-menu 右辅助信息断言。
-- pytest **0**；e2e **不加新**；现有 e2e **testid 全不动**，但以 emoji 文本/name 定位的断言按 §5.4 锚点更新（smoke.e2e ~115 `getByRole('button', { name: '＋ 新会话' })`、:140 `getByText('⚓ AgentKeel ▾')`、两处 `{ name: '发送' }`）。
-- 组件测试更新点：SessionList（emoji→图标渲染断言）、Composer（工具栏结构/圆形发送钮/「发送」name 维持）、Popover（无边框+双密度 class）、SkillsPage（卡片 class/图标砖）、RightPanel（h4 去线后的标题结构）、ChatApp.test.tsx:665/681（`⚓ AgentKeel ▾` 文本断言）、components.test.tsx:206（`🔧 write_file` 前缀断言）、styles-guard（§1.5 两条 supersede 迁移）。
+- pytest **0**；e2e **不加新**；现有 e2e **testid 全不动**，但以 emoji 文本/name 定位的断言按 §5.4 锚点更新（smoke.e2e ~115 `getByRole('button', { name: '＋ 新会话' })`→`{ name: '新会话' }`、:140 `getByText('⚓ AgentKeel ▾')`→`getByRole('button', { name: 'AgentKeel 菜单' })`——勿用裸 `getByText('AgentKeel')`，会与顶条品牌字标双匹配 strict-mode 失败、两处 `{ name: '发送' }` 维持）。
+- 组件测试更新点：SessionList（emoji→图标渲染断言）、Composer（工具栏结构/圆形发送钮/「发送」name 维持）、Popover（无边框+双密度 class）、SkillsPage（卡片 class/图标砖）、RightPanel（h4 去线后的标题结构）、ChatApp.test.tsx:665/681（`⚓ AgentKeel ▾` 文本断言）、components.test.tsx:206（`🔧 write_file` 前缀断言）、styles-guard（§1.5 两条 supersede 迁移）、**新增 WindowChrome 挂载断言**（品牌三件套渲染 + 版本号，最小 mount 测试）。
 
 ### 7.2 守卫清单（静态测试，全部落 vitest）
 
@@ -326,7 +327,7 @@ src/renderer/src/
 5. 会话选中态：通栏亮条；
 6. 技能页：卡片无描边 + 图标砖；
 7. 滚动条：4px 胶囊；
-8. 图标：全站无 emoji；
+8. 图标：全站无黑名单 emoji（口径见 §5.3，排版符号在册不算）；
 9. 字号层级：五档跳变肉眼成立（对照 WB 侧栏/标题）;
 10. dev 模式 Ctrl+Shift+I 可开 devtools；
 11. 顶条品牌区：Anchor + AgentKeel + 版本号，同屏无第二处品牌字标；
@@ -334,6 +335,8 @@ src/renderer/src/
 13. 右栏分区标题：无下划线、小号暗色；
 14. badge/chip：无描边、亮一档底色；
 15. about 卡：新皮（raised 底、r-card、无描边）。
+
+（ApprovalModal 新皮需触发审批流才能目视，不入固定清单——实现后 dev 手测抽查一次即可。）
 
 ---
 
