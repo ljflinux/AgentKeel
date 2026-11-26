@@ -10,6 +10,7 @@ import type { SessionState } from '../stores/sessionStore'
 import { postTurn, cancelTurn } from '../api/client'
 import type { TurnRequestPayload } from '../api/client'
 import { Popover } from './Popover'
+import { ArrowUp, ChevronDown, Plus, Square } from 'lucide-react'
 import {
   INITIAL_HISTORY, historyDown, historyReset, historyUp,
   historyValue, userMessages
@@ -166,41 +167,46 @@ export function Composer({
 
   return (
     <div className={hero ? 'composer hero-composer' : 'composer'}>
-      <div className="att-row">
-        {attachments.map((a) => (
-          <span className="chip" key={a.path} title={`${a.path}（以文本读入）`}>
-            {a.name}
-            <button
-              className="chip-x"
-              aria-label={`移除 ${a.name}`}
-              onClick={() => useUiStore.getState().removeAttachment(a.path)}
-            >
-              ×
-            </button>
-          </span>
-        ))}
+      <textarea
+        value={draft}
+        onChange={(e) => {
+          if (hist.index !== -1) setHist(historyReset()) // 编辑脱离历史态
+          sessionStore.getState().setDraft(activeId, e.target.value)
+        }}
+        onKeyDown={onKeyDown}
+        placeholder="描述你的任务，/ 可调用技能，Shift+Enter 换行"
+      />
+      {attachments.length > 0 && (
+        <div className="att-row">
+          {attachments.map((a) => (
+            <span className="chip" key={a.path} title={`${a.path}（以文本读入）`}>
+              {a.name}
+              <button
+                className="chip-x"
+                aria-label={`移除 ${a.name}`}
+                onClick={() => useUiStore.getState().removeAttachment(a.path)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {/* 下行工具栏（spec §3.2）：＋/模式/模型 ghost + 尾部圆形发送。
+          弹层锚点随钮移动，fixed 定位不受容器变化影响 */}
+      <div className="composer-toolbar">
         <button
           ref={plusRef}
           className="add"
+          aria-label="添加附件"
           onClick={() => setMenu(menu === 'plus' ? null : 'plus')}
         >
-          ＋
+          <Plus size={18} strokeWidth={1.75} />
         </button>
         <Popover anchor={plusRef} open={menu === 'plus'} onClose={close}
                  testId="plus-menu">
           <button role="menuitem" onClick={pickFiles}>添加文件…</button>
         </Popover>
-      </div>
-      <div className="input-row">
-        <textarea
-          value={draft}
-          onChange={(e) => {
-            if (hist.index !== -1) setHist(historyReset()) // 编辑脱离历史态
-            sessionStore.getState().setDraft(activeId, e.target.value)
-          }}
-          onKeyDown={onKeyDown}
-          placeholder="输入任务，Enter 发送，Shift+Enter 换行"
-        />
         <button
           ref={modeRef}
           className="ctl"
@@ -208,6 +214,7 @@ export function Composer({
           onClick={() => setMenu(menu === 'mode' ? null : 'mode')}
         >
           模式：{routeMode === '' ? '跟随全局' : routeMode}
+          <ChevronDown size={14} strokeWidth={1.75} />
         </button>
         <Popover anchor={modeRef} open={menu === 'mode'} onClose={close}
                  testId="mode-menu" placement="top-start">
@@ -221,15 +228,18 @@ export function Composer({
           onClick={() => setMenu(menu === 'model' ? null : 'model')}
         >
           模型：{profile === '' ? '跟随全局' : profile}
+          <ChevronDown size={14} strokeWidth={1.75} />
         </button>
         <Popover anchor={modelRef} open={menu === 'model'} onClose={close}
                  testId="model-menu" placement="top-start">
           {optionList(profile, selectorLists.availableProfiles,
             (v) => useUiStore.getState().setProfile(v))}
         </Popover>
+        <span className="spacer" />
         {busy ? (
           <button
-            className="danger"
+            className="round-btn stop-btn"
+            aria-label="停止"
             onClick={() =>
               void cancelTurn().then((res) => {
                 if (!res.ok) {
@@ -238,15 +248,16 @@ export function Composer({
               })
             }
           >
-            停止
+            <Square size={18} strokeWidth={1.75} />
           </button>
         ) : (
           <button
-            className="primary"
+            className="round-btn send-btn"
+            aria-label="发送"
             disabled={!draft.trim()}
             onClick={() => void send()}
           >
-            发送
+            <ArrowUp size={18} strokeWidth={1.75} />
           </button>
         )}
       </div>
