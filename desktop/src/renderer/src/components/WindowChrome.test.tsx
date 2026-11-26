@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import { APP_VERSION } from '../version'
 import { WindowChrome } from './WindowChrome'
 
 afterEach(cleanup) // vitest 无 globals/setupFiles → RTL 自动清理不生效，按 house 惯例手动挂
@@ -12,6 +13,6 @@ describe('WindowChrome（M4 spec §6.3）', () => {
     expect(screen.getByText('AgentKeel')).toBeTruthy()
     expect(document.querySelector('.window-chrome svg')).not.toBeNull()
     expect(document.querySelector('.brand-version')?.textContent)
-      .toBeTruthy() // vitest 无 define → APP_VERSION 兜底 'dev'
+      .toBe(APP_VERSION) // vitest 无 define → APP_VERSION 兜底 'dev'，钉死同源契约
   })
 })
