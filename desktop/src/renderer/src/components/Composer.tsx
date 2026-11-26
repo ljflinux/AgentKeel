@@ -19,9 +19,9 @@ import type { HistoryState } from '../lib/inputHistory'
 
 type MenuKind = 'plus' | 'mode' | 'model' | null
 
-/** Composer 三件套弹层化 + ↑↓ 输入历史（spec §2.2/§2.3）：＋（文件弹层）、模式/模型 per-turn
+/** Composer 三件套弹层化 + ↑↓ 输入历史（spec §2.2/§2.3）：加号钮（文件弹层）、模式/模型 per-turn
  *  弹层（'' = 跟随全局不传字段）、发送/停止双态键。busy 禁发不禁输；
- *  两形态触发钮 busy 禁用（旧 select disabled 语义平移），＋不禁（纯本地）。
+ *  两形态触发钮 busy 禁用（旧 select disabled 语义平移），加号钮不禁（纯本地）。
  *  草稿 per-session（spec §5.3）；附件/routeMode/profile/sendError 全局
  *  uiStore。弹层互斥由 menu 单态实现（menu===kind 才 open）。 */
 export function Composer({
@@ -192,7 +192,7 @@ export function Composer({
           ))}
         </div>
       )}
-      {/* 下行工具栏（spec §3.2）：＋/模式/模型 ghost + 尾部圆形发送。
+      {/* 下行工具栏（spec §3.2）：加号钮/模式/模型 ghost + 尾部圆形发送。
           弹层锚点随钮移动，fixed 定位不受容器变化影响 */}
       <div className="composer-toolbar">
         <button

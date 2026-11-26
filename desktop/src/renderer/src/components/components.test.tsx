@@ -198,12 +198,12 @@ describe('ConversationView', () => {
     const tool = (n: number, name: string, args: Record<string, unknown>) => ({
       call_index: n, name, arguments: args, status: 'running' as const
     })
-    it('① 最新工具卡摘要：🔧 name + 参数 JSON 截断 48', () => {
+    it('① 最新工具卡摘要：name + 参数 JSON 截断 48', () => {
       const s = stripContent(
         { 2: tool(2, 'write_file', { path: 'a'.repeat(60) }) },
         [{ id: 's1', task: '写文件', status: 'running' }]
       )
-      expect(s).toContain('🔧 write_file')
+      expect(s).toContain('write_file')
       expect(s.endsWith('…')).toBe(true)
     })
     it('② 无工具 → plan ▶ running 步骤', () => {
@@ -222,7 +222,7 @@ describe('ConversationView', () => {
       expect(stripContent(
         { 2: bad } as unknown as Parameters<typeof stripContent>[0],
         null
-      )).toBe('🔧 write_file {}')
+      )).toBe('write_file {}')
     })
   })
 

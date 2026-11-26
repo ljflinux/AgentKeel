@@ -12,7 +12,7 @@ import { PlanCard } from './PlanCard'
 const FOLLOW_THRESHOLD_PX = 120
 
 /** 思考条文案（spec §5.1 三档优先级；纯函数便于测试）：
- *  1) call_index 最大的工具卡（任意状态）→「🔧 name 参数摘要」
+ *  1) call_index 最大的工具卡（任意状态）→「工具卡 name 参数摘要」
  *  2) 计划有 running 步骤 →「▶ 步骤名」
  *  3) 兜底 →「思考中…」 */
 export function stripContent(
@@ -26,7 +26,7 @@ export function stripContent(
     // .length 会抛 TypeError 崩整棵渲染树（评审 Minor）
     const args = JSON.stringify(t.arguments) ?? '{}'
     const brief = args.length > 48 ? `${args.slice(0, 48)}…` : args
-    return `🔧 ${t.name} ${brief}`
+    return `${t.name} ${brief}`
   }
   const running = plan?.find((s) => s.status === 'running')
   if (running) return `▶ ${running.task}`

@@ -1,3 +1,4 @@
+import { Lock } from 'lucide-react'
 import type { ApprovalPayload } from '../../../shared/types'
 import type { ApprovalDecision } from '../api/client'
 
@@ -22,7 +23,10 @@ export function ApprovalModal({
   return (
     <div className="modal">
       <div className="card">
-        <h3>🔒 请求执行：{payload.name}</h3>
+        <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 8px' }}>
+          <Lock size={18} strokeWidth={1.75} />
+          请求执行：{payload.name}
+        </h3>
         {fromTitle && <p className="from-session">来自会话：{fromTitle}</p>}
         <pre>{payload.diff_preview}</pre>
         <div className="row">
