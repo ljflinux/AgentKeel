@@ -3,8 +3,10 @@ import type { StoreApi } from 'zustand'
 import type { AgentState } from '../stores/agentStore'
 import type { SessionState } from '../stores/sessionStore'
 
-/** 顶栏徽章区（spec §5.1）。系统边框，不自绘窗口控制——TitleBar 只是
- *  会话标题 + 徽章 + 连接状态点（spec §3.3 安全基线的必然结果） */
+/** 中栏 header（M4 spec §2.3/§6.4）：去线去 brand 降级为内容级——
+ *  会话标题 + 徽章 + 连接状态点。品牌落位窗口 chrome 顶条（WindowChrome）；
+ *  旧「系统边框，不自绘窗口控制」决策已被 M4 spec §0 D6 显式推翻
+ *  （titleBarOverlay 路线，OS 绘制窗口控制，零新增 IPC 面） */
 export function TitleBar({ store, sessionStore }: {
   store: StoreApi<AgentState>
   sessionStore: StoreApi<SessionState>
@@ -18,7 +20,6 @@ export function TitleBar({ store, sessionStore }: {
   const mark = (isOverride: boolean) => (isOverride ? '（本轮）' : '')
   return (
     <header className="titlebar">
-      <b className="brand">AgentKeel</b>
       {title && <span className="session-title">{title}</span>}
       <span className="badge">
         范式 {route}

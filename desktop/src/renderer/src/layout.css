@@ -11,6 +11,8 @@
 /* ── WindowChrome 顶条（spec §6.3）：drag 区 + 品牌锚点 + 版本号；
    右上留白给 WCO 控制钮（内容禁入右上 ~150px）；零交互控件零 IPC ── */
 .window-chrome {
+  /* 40px 与 .app grid-template-rows 行1、.gate calc 同源锚定（spec §6.1）——
+     WCO 高度变更须三处同步 */
   height: 40px;
   background: var(--bg-chrome);
   -webkit-app-region: drag;
@@ -71,6 +73,7 @@
 }
 
 /* ── SidecarGate（spec §2.2：gate 让出顶条高度）── */
+/* gate 让出顶条：40px 与 .app 行1、.window-chrome 三处同源锚定（见 .window-chrome 注） */
 .gate { display: flex; flex-direction: column; gap: 12px;
         height: calc(100vh - 40px);
         align-items: center; justify-content: center;

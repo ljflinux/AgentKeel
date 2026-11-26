@@ -242,7 +242,7 @@ export function ChatApp({
   }, [needsRefresh])
 
   return (
-    <div className="app shell3">
+    <div className="shell3">
       <SessionList store={sessionStore} busy={busy}
                    onSwitch={(sid) => void switchTo(sid)}
                    onNew={() => void handleNew()}
