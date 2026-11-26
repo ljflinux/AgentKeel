@@ -1,0 +1,90 @@
+/* 布局层（M4 spec §2.1/§2.2 拆分）：窗口 chrome 顶条、.app 两行 grid、
+   三栏 shell、SidecarGate、中栏 header。零边框线——栏分界全靠色阶差 */
+.app {
+  display: grid;
+  /* 第 1 行 40px = titleBarOverlay height（spec §6.1；与 main/index.ts
+     overlay 字面量人工锚定）；第 2 行弹性吸收余高 */
+  grid-template-rows: 40px minmax(0, 1fr);
+  height: 100vh;
+}
+
+/* ── WindowChrome 顶条（spec §6.3）：drag 区 + 品牌锚点 + 版本号；
+   右上留白给 WCO 控制钮（内容禁入右上 ~150px）；零交互控件零 IPC ── */
+.window-chrome {
+  height: 40px;
+  background: var(--bg-chrome);
+  -webkit-app-region: drag;
+  -webkit-user-select: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+}
+.window-chrome svg { color: var(--accent); flex-shrink: 0; }
+.brand-name { font-size: var(--font-size-sm); color: var(--fg-secondary); }
+.brand-version { font-size: var(--font-size-xs); color: var(--fg-tertiary); }
+
+/* ── 三栏（M2 骨架延续）── */
+.shell3 {
+  display: grid;
+  grid-template-columns: var(--width-session-list) 1fr var(--width-right-panel);
+  /* 行高纪律（M2 live 缺陷 ② 沿革）：缺 minmax(0,·) 时隐式行按 auto 随
+     内容撑高，grid item 默认 min-height:auto 会把 .chat-col 撑破轨道 →
+     整页 body 滚动、composer 被推到折叠线以下 */
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  /* 原 height:100vh 已删（spec §2.2）：外层 .app 行 minmax(0,1fr)+
+     stretch 接管；保留会溢出轨道 40px，复现同款 live 缺陷 */
+}
+
+.session-list {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2);
+  overflow-y: auto;
+  min-height: 0; /* grid item 内容下限（同 .chat-col，见 .shell3 注） */
+  background: var(--bg-chrome); /* 材质分层：chrome 面（spec §2.2） */
+}
+
+.chat-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-page);
+  /* 去线化（spec §2.2）：原 border-left/right 已删，栏分界靠
+     chrome/page 色阶差 */
+}
+
+.right-panel {
+  overflow-y: auto;
+  min-height: 0;
+  padding: var(--space-3);
+  background: var(--bg-chrome);
+}
+
+/* 窄窗兜底（M2 §5.1 A 方案：<1100px 右栏自动隐藏；断点不动） */
+@media (max-width: 1100px) {
+  .shell3 { grid-template-columns: var(--width-session-list) 1fr; }
+  .right-panel { display: none; }
+}
+
+/* ── SidecarGate（spec §2.2：gate 让出顶条高度）── */
+.gate { display: flex; flex-direction: column; gap: 12px;
+        height: calc(100vh - 40px);
+        align-items: center; justify-content: center;
+        color: var(--fg-secondary); }
+.gate-error p { color: var(--bad); margin: 0 0 8px; }
+
+/* ── 中栏 header（原 .titlebar 降级：去线去 brand，spec §2.3/§6.4）── */
+.titlebar { padding: var(--space-2) var(--space-4);
+            display: flex; gap: 12px; align-items: center; }
+.session-title { color: var(--fg-secondary); font-size: var(--font-size-sm);
+                 min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                 white-space: nowrap; }
+.dot { width: 10px; height: 10px; border-radius: 50%;
+       margin-left: auto; display: inline-block; }
+.dot.ok { background: var(--ok); }
+.dot.bad { background: var(--bad); }
+.dot.busy { background: var(--ok); }

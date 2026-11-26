@@ -1,0 +1,16 @@
+/* 基础层（M4 spec §2.1 拆分）：reset、全局字色底色、滚动条、focus、选区。
+   零 hex 字面量（守卫）——颜色一律消费 tokens.css */
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--bg-page); color: var(--fg-primary);
+       font: var(--font-size-md)/1.65 "Segoe UI", system-ui, sans-serif; }
+
+/* 滚动条（spec §2.5）：4px 胶囊全局生效（含右栏/时间线/弹层）；
+   色走 token 遵 hex 禁令迁移（spec §1.5） */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb);
+                            border-radius: 9999px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+::selection { background: var(--bg-active); color: var(--fg-primary); }

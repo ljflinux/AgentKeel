@@ -1,0 +1,363 @@
+/* 组件层（M4 spec §2.1/§4 拆分）：全部组件形态新值终态。
+   零 hex；描边仅 border 白名单（spec §2.4）：.modal pre / .bubble.md pre /
+   .preview pre / .sep 四处 */
+
+/* ── 通用交互过渡（spec §1.4，D4 基础档）── */
+button, .chip {
+  transition: background-color var(--dur-fast) var(--ease-standard),
+              color var(--dur-fast) var(--ease-standard);
+}
+
+/* ── 徽章（spec §4.5：无描边、亮一档、r-chip）── */
+.badge { background: var(--bg-raised); border-radius: var(--radius-chip);
+         padding: 2px 10px; font-size: var(--font-size-sm);
+         color: var(--fg-secondary); }
+
+/* ── 对话流 ── */
+.conv-wrap { flex: 1; position: relative; display: flex;
+             flex-direction: column; min-height: 0; }
+/* 底部渐隐（M3 §2.4）：起止色用 black/transparent 关键字（hex 红线） */
+.feed { flex: 1; overflow-y: auto;
+        padding: var(--space-4) var(--space-6) 48px;
+        mask-image: linear-gradient(to bottom, black calc(100% - 48px),
+                   transparent 100%); }
+@media (max-width: 900px) {
+  .feed { padding: var(--space-4) var(--space-4) 48px; }
+}
+.msg .who { color: var(--fg-secondary); font-size: var(--font-size-sm);
+            margin-bottom: 2px; }
+/* 气泡弱化（spec §3.3）：AI 透明融页；用户亮一档 r-card */
+.bubble { background: transparent; border-radius: var(--radius-card);
+          padding: var(--space-2) var(--space-3); white-space: pre-wrap; }
+.bubble.md { white-space: normal; }
+.bubble.md code { background: var(--bg-code); padding: 1px 5px;
+                  border-radius: var(--radius-chip); }
+.bubble.md pre { background: var(--bg-code); padding: 10px;
+                 border-radius: var(--radius-control);
+                 border: 1px solid var(--border); /* 白名单① 代码块 */
+                 overflow-x: auto; }
+.jump { position: absolute; right: 24px; bottom: 16px;
+        background: var(--bg-raised); color: var(--fg-secondary);
+        border: none; border-radius: var(--radius-control);
+        padding: var(--space-1) var(--space-2); cursor: pointer; }
+.jump:hover { color: var(--fg-primary); background: var(--bg-active); }
+
+.msg { display: flex; flex-direction: column;
+       margin-bottom: var(--space-2); }
+.msg.user { align-items: flex-end; }
+.msg.assistant { align-items: flex-start; }
+.msg .bubble { max-width: 80%; }
+.msg.user .bubble { background: var(--bg-raised);
+                    padding: var(--space-3) var(--space-4); }
+/* 消息操作栏（spec §3.4）：AI 消息下方唯一真实可用钮（复制） */
+.msg-actions { display: flex; gap: var(--space-1); margin-top: 2px; }
+.icon-btn { display: inline-flex; align-items: center;
+            justify-content: center; background: transparent; border: none;
+            cursor: pointer; color: var(--fg-secondary);
+            border-radius: var(--radius-control); padding: var(--space-1); }
+.icon-btn:hover { background: var(--bg-raised); color: var(--fg-primary); }
+
+/* ── 思考条（M3 §5.1：单行省略 + 扫光；reduced-motion 降级；不动逻辑）── */
+.activity-strip {
+  align-self: stretch;
+  max-width: 80%;
+  height: 20px;
+  line-height: 20px;
+  font-size: var(--font-size-sm);
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: linear-gradient(90deg, var(--fg-secondary), var(--accent),
+              var(--fg-secondary));
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: strip-sweep 1.5s linear infinite;
+}
+@keyframes strip-sweep { 0% { background-position: 100% 0; }
+                         100% { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .activity-strip {
+    background: none;
+    animation: none;
+    -webkit-text-fill-color: currentColor;
+    color: var(--fg-secondary);
+  }
+}
+
+/* ── 工具卡 / 计划卡（去描边 → raised 面，spec §2.4；失败线索走 summary 色）── */
+details.tool { border: none; border-radius: var(--radius-control);
+               margin: 8px 0; background: var(--bg-raised); }
+details.tool summary { padding: 6px 12px; cursor: pointer;
+                       color: var(--fg-secondary);
+                       font-size: var(--font-size-md);
+                       display: flex; align-items: center; gap: 6px; }
+details.tool summary svg { flex-shrink: 0; }
+details.tool .body { padding: 8px 12px; font-size: var(--font-size-md); }
+details.tool .args { color: var(--warn); }
+details.tool .res { white-space: pre-wrap; max-height: 220px;
+                    overflow-y: auto; }
+details.tool.fail summary { color: var(--bad); }
+/* 计划卡 quiet 化（M3 §5.2）：details 默认收起 */
+details.plan-card { border: none; border-radius: var(--radius-control);
+                    margin: 8px 0; background: var(--bg-raised); }
+details.plan-card summary { padding: 6px 12px; cursor: pointer;
+                            color: var(--fg-secondary);
+                            font-size: var(--font-size-md); }
+.plan-steps { margin: 0 12px 8px; color: var(--fg-secondary);
+              font-size: var(--font-size-md); }
+.plan-steps .done { color: var(--ok); }
+
+/* ── 审批模态（spec §4.5：raised 面 + overlay 阴影 + 无描边）── */
+.modal { position: fixed; inset: 0; background: var(--overlay-mask);
+         display: flex; align-items: center; justify-content: center; }
+.modal .card { background: var(--bg-raised);
+               border-radius: var(--radius-card);
+               box-shadow: var(--shadow-overlay); padding: 18px;
+               width: min(680px, 92vw); max-height: 80vh; overflow-y: auto; }
+.modal pre { background: var(--bg-code); padding: 10px;
+             border-radius: var(--radius-control);
+             border: 1px solid var(--border); /* 白名单① 代码块 */
+             white-space: pre-wrap; max-height: 300px; overflow-y: auto; }
+.modal .row { display: flex; gap: 10px; margin-top: 14px; }
+.modal .row button { flex: 1; }
+
+/* ── Composer（spec §3.1 悬浮卡片：r24 无描边 chrome 面、两行结构）── */
+.composer { align-self: center;
+            width: min(760px, calc(100% - var(--space-7)));
+            margin-bottom: var(--space-4);
+            background: var(--bg-chrome);
+            border-radius: var(--radius-hero);
+            padding: var(--space-4) var(--space-4) var(--space-3);
+            display: flex; flex-direction: column; gap: var(--space-2); }
+.composer textarea { background: transparent; color: var(--fg-primary);
+                     border: none; padding: var(--space-1) var(--space-2);
+                     resize: none; font: inherit; min-height: 44px; }
+.composer textarea::placeholder { color: var(--fg-tertiary); }
+.att-row { display: flex; gap: var(--space-2); flex-wrap: wrap;
+           align-items: center; }
+.chip { background: var(--bg-raised); border-radius: var(--radius-chip);
+        padding: 2px 10px; font-size: var(--font-size-sm);
+        color: var(--fg-secondary); display: inline-flex; gap: 6px;
+        align-items: center; }
+.chip-x { background: none; border: 0; color: var(--fg-secondary);
+          cursor: pointer; padding: 0 2px;
+          font-size: var(--font-size-sm); }
+.composer-toolbar { display: flex; gap: var(--space-2); align-items: center; }
+.composer-toolbar .spacer { flex: 1; }
+.add { display: inline-flex; align-items: center; justify-content: center;
+       background: transparent; border: none; cursor: pointer;
+       color: var(--fg-secondary); border-radius: var(--radius-control);
+       padding: var(--space-1); }
+.add:hover { background: var(--bg-raised); color: var(--fg-primary); }
+.composer .ctl { display: inline-flex; align-items: center; gap: 4px;
+                 background: transparent; color: var(--fg-primary);
+                 border: none; border-radius: var(--radius-control);
+                 padding: var(--space-1) var(--space-2); font: inherit;
+                 font-size: var(--font-size-sm); cursor: pointer;
+                 white-space: nowrap; }
+.composer .ctl:hover { background: var(--bg-raised); }
+.composer .ctl:disabled { opacity: 0.5; cursor: default; }
+/* 圆形发送/停止（spec §3.2）：36 圆、白底深字 / bad 底深字 */
+.round-btn { width: 36px; height: 36px; border-radius: 50%;
+             display: inline-flex; align-items: center;
+             justify-content: center; border: none; cursor: pointer;
+             flex-shrink: 0; padding: 0; }
+.round-btn:disabled { opacity: 0.5; cursor: default; }
+.send-btn { background: var(--btn-primary-bg); color: var(--btn-primary-fg); }
+.stop-btn { background: var(--bad); color: var(--btn-primary-fg); }
+.send-error { color: var(--bad); font-size: var(--font-size-sm); }
+.composer.hero-composer { padding: var(--space-4);
+                          width: min(680px, 92%); margin-bottom: 0; }
+
+/* ── 按钮基形（M3 语义全保留）── */
+button.primary, button.danger, button.ok,
+.modal .row button { border: 0; border-radius: var(--radius-control);
+                     padding: 10px 18px; cursor: pointer; font-weight: 600; }
+/* 主按钮近白基调；modal 默认行按钮随主按钮基调 */
+button.primary, .modal .row button { background: var(--btn-primary-bg);
+                                     color: var(--btn-primary-fg); }
+/* danger/ok 文字色复用主按钮 token 是「深字/近白字」语义复用而非色相
+   绑定（M3 §1.2）：danger 深字、ok 近白字 */
+button.danger, .modal .row button.danger { background: var(--bad);
+                                           color: var(--btn-primary-fg); }
+button.ok, .modal .row button.ok { background: var(--ok);
+                                   color: var(--btn-primary-bg); }
+button:disabled { opacity: .5; cursor: default; }
+
+/* ── 弹层（spec §4.3 双密度）：raised 面、无描边、overlay 阴影；
+   出现动效 = §1.4 唯一豁免 keyframe（opacity+2px 位移；
+   prefers-reduced-motion 降级为直出）── */
+.popover { position: fixed; z-index: 1000; min-width: 140px;
+           background: var(--bg-raised);
+           border-radius: var(--radius-control);
+           box-shadow: var(--shadow-overlay); padding: var(--space-1);
+           animation: pop-in var(--dur-fast) var(--ease-standard); }
+@keyframes pop-in { from { opacity: 0; transform: translateY(2px); } }
+@media (prefers-reduced-motion: reduce) { .popover { animation: none; } }
+/* 选项密度（mode/model 弹层）：行高 30 */
+.popover button { display: block; width: 100%; text-align: left;
+                  padding: var(--space-1) var(--space-2);
+                  border: none; background: transparent;
+                  color: var(--fg-primary); cursor: pointer;
+                  font-size: var(--font-size-sm); }
+.popover button:hover { background: var(--bg-active); }
+.popover button[aria-checked='true'] { background: var(--bg-active);
+                                       font-weight: 600; }
+.popover button:disabled { opacity: 0.5; cursor: default; }
+/* 操作密度（app-menu）：行高 44（spec §4.2） */
+.app-menu .popover button { display: flex; align-items: center;
+                            gap: var(--space-2); padding: var(--space-3);
+                            font-size: var(--font-size-md); }
+.app-menu .popover button svg { flex-shrink: 0; color: var(--fg-secondary); }
+.menu-extra { margin-left: auto; color: var(--fg-tertiary);
+              font-size: var(--font-size-xs); }
+/* about 卡（spec §4.3） */
+.about-card { padding: var(--space-2); display: flex;
+              flex-direction: column; gap: var(--space-1); }
+.about-name { color: var(--fg-primary); font-weight: 600;
+              display: flex; align-items: center; gap: var(--space-2); }
+.about-name svg { color: var(--accent); }
+.about-version { color: var(--fg-secondary); font-size: var(--font-size-sm); }
+/* 弹层语义分隔线（白名单②：本批可不消费，类在册备用） */
+.sep { border: none; border-top: 1px solid var(--border);
+       margin: var(--space-1) 0; }
+
+/* ── 欢迎态 hero（M3 §2.1 延续，h1 升 xl 档）── */
+.hero { flex: 1; display: flex; flex-direction: column;
+        align-items: center; justify-content: center;
+        gap: var(--space-6); min-height: 0; }
+.hero h1 { font-size: var(--font-size-xl); font-weight: 600;
+           color: var(--fg-primary); margin: 0; }
+
+/* ── 会话列表（spec §4.1：行高 32、通栏亮条选中）── */
+.new-session { display: flex; align-items: center; gap: var(--space-2);
+               margin-bottom: var(--space-2);
+               padding: var(--space-1) var(--space-2);
+               border: none; border-radius: var(--radius-control);
+               background: transparent; color: var(--fg-secondary);
+               cursor: pointer; font-size: var(--font-size-sm); }
+.new-session:hover { background: var(--bg-active);
+                     color: var(--fg-primary); }
+.session-list ul { list-style: none; margin: 0; padding: 0; }
+.s-item { display: flex; align-items: center; gap: var(--space-2);
+          width: 100%; padding: var(--space-1) var(--space-2);
+          border: none; border-radius: var(--radius-control);
+          background: transparent; color: var(--fg-secondary);
+          cursor: pointer; text-align: left;
+          font-size: var(--font-size-sm); }
+.s-item:hover { background: var(--bg-raised); }
+.s-item.active { background: var(--bg-active); color: var(--fg-primary);
+                 font-weight: 500; }
+.s-title { flex: 1; overflow: hidden; text-overflow: ellipsis;
+           white-space: nowrap; }
+.dirty-mark { color: var(--warn); }
+
+/* ── 左下角应用菜单触发钮（spec §4.2）── */
+.app-menu { margin-top: auto; position: relative; }
+.app-menu-btn { display: flex; align-items: center; gap: var(--space-2);
+                width: 100%; padding: var(--space-2);
+                background: transparent; border: none;
+                border-radius: var(--radius-control);
+                color: var(--fg-primary); cursor: pointer;
+                font-size: var(--font-size-md); }
+.app-menu-btn:hover { background: var(--bg-raised); }
+.app-menu-btn svg:first-child { color: var(--accent); }
+.app-menu-btn .chev { color: var(--fg-secondary); margin-left: auto; }
+
+/* ── 右面板三区（spec §2.3：分区标题去线化小号暗色）── */
+.right-inner { display: flex; flex-direction: column;
+               gap: var(--space-4); }
+.ra-section h4 { margin: var(--space-4) 0 var(--space-2);
+                 font-size: var(--font-size-sm);
+                 color: var(--fg-tertiary); font-weight: 600; }
+.file-activity, .tree { list-style: none; margin: 0; padding: 0; }
+.fa-item { display: flex; gap: var(--space-2); width: 100%;
+           padding: var(--space-1) var(--space-2); border: none;
+           background: transparent; color: var(--fg-primary);
+           cursor: pointer; text-align: left;
+           font-size: var(--font-size-sm); }
+.fa-item:hover { background: var(--bg-raised); }
+.fa-path { color: var(--fg-secondary); flex: 1; overflow: hidden;
+           text-overflow: ellipsis; white-space: nowrap; }
+.bad-badge { color: var(--bad); }
+.warn-badge { color: var(--warn); font-size: var(--font-size-sm); }
+.muted { color: var(--fg-secondary); font-size: var(--font-size-sm); }
+.tree-file { border: none; background: transparent;
+             color: var(--fg-primary); cursor: pointer;
+             padding: var(--space-1) var(--space-2);
+             font-size: var(--font-size-sm); text-align: left; }
+.tree-file:hover { background: var(--bg-raised); }
+.tree-dir { color: var(--fg-secondary); font-size: var(--font-size-sm); }
+.preview pre { background: var(--bg-code);
+               border: 1px solid var(--border); /* 白名单① 代码块 */
+               border-radius: var(--radius-control);
+               padding: var(--space-2); overflow: auto;
+               font-size: var(--font-size-sm); white-space: pre-wrap; }
+.preview .back { border: none; background: transparent;
+                 color: var(--accent); cursor: pointer;
+                 padding: 0 0 var(--space-2); }
+.from-session { color: var(--fg-secondary);
+                font-size: var(--font-size-sm); }
+/* html 预览 iframe（M3 §4.2 akeel-preview；容器兜底 page 色、去描边） */
+.html-frame { width: 100%; min-height: 240px; flex: 1; border: none;
+              border-radius: var(--radius-control);
+              background: var(--bg-page); }
+
+/* ── 技能与连接器页（spec §4.4：卡片 chrome 面、图标砖、右上加号）── */
+.skills-page { flex: 1; display: flex; flex-direction: column;
+               gap: var(--space-3); padding: var(--space-4);
+               min-height: 0; }
+.skills-head { display: flex; align-items: center;
+               gap: var(--space-3); }
+.skills-head .back { display: inline-flex; align-items: center; gap: 4px;
+                     border: none; background: transparent;
+                     color: var(--accent); cursor: pointer; padding: 0; }
+.skills-head h2 { font-size: var(--font-size-xl); margin: 0;
+                  color: var(--fg-primary); }
+.skills-tabs { display: flex; gap: var(--space-2); }
+.skills-tabs .tab { background: transparent; border: none;
+                    color: var(--fg-tertiary); cursor: pointer;
+                    border-radius: var(--radius-control);
+                    padding: var(--space-1) var(--space-3);
+                    font-size: var(--font-size-md); }
+.skills-tabs .tab:hover { color: var(--fg-primary); }
+.skills-tabs .tab.active { background: var(--bg-raised);
+                           color: var(--fg-primary); }
+.skills-grid { display: grid; grid-template-columns: 1fr;
+               gap: var(--space-2); overflow-y: auto; }
+.skill-card { display: flex; align-items: center; gap: var(--space-3);
+              background: var(--bg-chrome); border: none;
+              border-radius: var(--radius-card); padding: var(--space-4);
+              transition: background-color var(--dur-fast)
+                          var(--ease-standard); }
+.skill-card:hover { background: var(--bg-raised); }
+/* 图标砖（spec §4.4）：48 方 r-control、按分区固定映射（复用语义色）；
+   近白前景走主按钮 token（hex 红线） */
+.skill-icon { width: 48px; height: 48px;
+              border-radius: var(--radius-control);
+              display: inline-flex; align-items: center;
+              justify-content: center; color: var(--btn-primary-bg);
+              flex-shrink: 0; }
+.skill-icon.accent { background: var(--accent); }
+.skill-icon.ok { background: var(--ok); }
+.skill-icon.warn { background: var(--warn); }
+.skill-main { flex: 1; min-width: 0; }
+.skill-name { color: var(--fg-primary); font-size: var(--font-size-lg);
+              font-weight: 600; display: flex; gap: var(--space-2);
+              align-items: center; overflow: hidden;
+              white-space: nowrap; }
+.skill-tag { background: var(--bg-raised); color: var(--fg-secondary);
+             border-radius: var(--radius-chip); padding: 1px 6px;
+             font-size: var(--font-size-xs); font-weight: 400; }
+.skill-desc { color: var(--fg-secondary); font-size: var(--font-size-sm);
+              margin-top: var(--space-1); overflow: hidden;
+              text-overflow: ellipsis; white-space: nowrap; }
+.skill-add { width: 36px; height: 36px; border-radius: 50%;
+             display: inline-flex; align-items: center;
+             justify-content: center; background: var(--bg-raised);
+             color: var(--fg-primary); border: none; cursor: pointer;
+             flex-shrink: 0; }
+.skill-add:hover { background: var(--bg-active); }
